@@ -1,4 +1,4 @@
-/*  Unlock BYD — Painel de Ativação + API + Arquivos  (Cloudflare Worker)
+/*  Update Lab — Painel de Ativação + API + Arquivos  (Cloudflare Worker)
  *  Bindings (ver wrangler.toml):
  *    - KV namespace  -> variável "KV"
  *    - R2 bucket     -> variável "FILES"   (catálogo, ícones e APKs)
@@ -520,7 +520,7 @@ async function handle(request, env){
 /* ======================================================================= */
 const HTML = `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Unlock BYD — Painel de Ativação</title>
+<title>Update Lab — Painel de Ativação</title>
 <style>
 :root{--bg:#0a0c10;--bg2:#0e1117;--surface:#141922;--surface2:#1a2029;--border:#232b38;--border2:#2d3747;--text:#e8ecf3;--muted:#8793a6;--faint:#5b6577;--accent:#2bb0a6;--amber:#f5a623;--amber-bg:#3a2d0f;--green:#27c08a;--green-bg:#0f2e23;--red:#ef5350;--red-bg:#331717;--shadow:0 10px 30px rgba(0,0,0,.45)}
 *{box-sizing:border-box}html,body{margin:0;padding:0}
@@ -637,14 +637,14 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 </style></head><body>
 <div id="login"><form class="card-login" onsubmit="doLogin(event)">
 <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04201d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
-<h2>Unlock BYD</h2><p>Painel de ativação de veículos</p>
+<h2>Update Lab</h2><p>Painel de ativação de veículos</p>
 <div class="field"><label>Usuário</label><input id="lu" type="text" placeholder="Digite aqui o seu usuário" autocomplete="off"></div>
 <div class="field"><label>Senha</label><input id="lp" type="password" placeholder="Digite a sua senha" autocomplete="current-password"></div>
 <div id="login-err"></div><button class="btn-login" type="submit">Entrar</button>
 </form></div>
 <div class="wrap">
 <div class="topbar"><div class="logo"><div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04201d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
-<div><h1>Painel de Ativação</h1><span>Unlock BYD</span></div></div><div class="spacer"></div>
+<div><h1>Painel de Ativação</h1><span>Update Lab</span></div></div><div class="spacer"></div>
 <div class="userbox"><button class="btn-ghost" id="cat-btn" style="display:none" onclick="openCat()">Loja</button><button class="btn-ghost" id="files-btn" style="display:none" onclick="openFiles()">Armazenamento</button><div class="av" id="whoav"></div><div class="nm" id="whoami"></div><button class="btn-ghost" onclick="logout()">Sair</button></div></div>
 <div class="stats"><div class="stat"><div class="n" id="s-total">0</div><div class="l">Veículos</div></div>
 <div class="stat pend"><div class="n" id="s-pend">0</div><div class="l">Pendentes</div></div>
@@ -707,7 +707,7 @@ function grupoBadge(g){var m={byd_simples:['BYD Simples','#8793a6'],byd_google:[
 /* versão do app / Android */
 function isOld(c){return latest>0&&(c.vc||0)<latest;}
 function verBadge(c){var col=!c.vc?'#f5a623':(isOld(c)?'#f5a623':'#27c08a');var t=c.vc?('v'+c.vc):'v12 ou anterior';
- return '<span class="pbadge" title="Versão do app Unlock BYD" style="color:'+col+';background:'+col+'22">'+t+'</span>';}
+ return '<span class="pbadge" title="Versão do app Update Lab" style="color:'+col+';background:'+col+'22">'+t+'</span>';}
 function androidName(s){var m={24:'7',25:'7.1',26:'8',27:'8.1',28:'9',29:'10',30:'11',31:'12',32:'12L',33:'13',34:'14',35:'15',36:'16'};return s?('Android '+(m[s]||('API '+s))):'';}
 function androidBadge(c){if(!c.sdk)return '';return '<span class="pbadge" style="color:#8fb3ff;background:#8fb3ff22">'+androidName(c.sdk)+'</span>';}
 function carHtml(c){var resp=c.owner?'<span class="sep">·</span> Responsável: '+respChip(c.owner):'<span class="sep">·</span> <span style="color:var(--faint)">sem responsável</span>';
@@ -760,7 +760,7 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  else h+='<button class="btn" style="width:100%;margin-top:10px;background:var(--surface2);color:var(--muted);border:1px solid var(--border)" onclick="allowRemoval(\\''+c.id+'\\')">Autorizar remoção de Device Owner</button>';
  h+='<div class="sec-title" style="margin:16px 0 6px">Device Owner <span style="color:var(--faint);font-weight:400">· via ADB</span></div>';
  h+='<div style="font-size:12.5px;margin-bottom:8px">'+(c.deviceOwner===true?('<span style="color:#27c08a;font-weight:650">● Ativo</span>'+(c.doWhen?' <span style="color:var(--faint)">· '+c.doWhen+'</span>':'')):(c.deviceOwner===false?'<span style="color:#f2c25b">○ Sem Device Owner</span>':'<span style="color:var(--faint)">estado ainda não reportado pelo carro</span>'))+(c.doDetail?'<div style="color:var(--faint);font-size:11.5px;margin-top:3px">'+esc(c.doDetail)+'</div>':'')+'</div>';
- if(c.cmdPending==='set-do') h+='<div style="color:#f2c25b;font-size:12.5px;background:var(--amber-bg);border:1px solid #5a470f;border-radius:10px;padding:10px 12px">Comando enviado — aguardando o carro aplicar. Abra o Unlock BYD no carro; se pedir, toque em "Sempre permitir".</div>';
+ if(c.cmdPending==='set-do') h+='<div style="color:#f2c25b;font-size:12.5px;background:var(--amber-bg);border:1px solid #5a470f;border-radius:10px;padding:10px 12px">Comando enviado — aguardando o carro aplicar. Abra o Update Lab no carro; se pedir, toque em "Sempre permitir".</div>';
  else if(c.deviceOwner!==true) h+='<button class="btn btn-approve" style="width:100%" onclick="setDo(\\''+c.id+'\\')">Setar Device Owner</button>';
  h+='<div class="sec-title" style="margin:20px 0 6px">Início automático <span style="color:var(--faint);font-weight:400">· via acessibilidade</span></div>';
  h+='<div style="font-size:12.5px;margin-bottom:8px;color:var(--faint)">Religa o início automático do app (abre a tela da BYD e liga o botão sozinho). Só funciona em carro já na versão nova.</div>';
@@ -897,7 +897,7 @@ var fTab='apps';
 var FTABS=[['apps','Apps','apps/','APKs e XAPKs que aparecem na loja. Depois de enviar, copie o link e cole no catálogo.'],
  ['extras','Extras','extras/','Discos, OBB e pastas data dos jogos. Use uma pasta por jogo (ex.: re4).'],
  ['icons','Ícones','icons/','Ícones dos apps (PNG).'],
- ['app','App Unlock BYD','app/',''],
+ ['app','App Update Lab','app/',''],
  ['outros','Catálogo e outros','','']];
 function tabOf(k){if(k.indexOf('apps/')===0)return 'apps';if(k.indexOf('extras/')===0)return 'extras';if(k.indexOf('icons/')===0)return 'icons';
  if(k.indexOf('app/')===0||k==='app_version.json')return 'app';return 'outros';}
@@ -925,7 +925,7 @@ function renderFiles(){var q=(document.getElementById('f-q').value||'').toLowerC
  document.getElementById('up-title').textContent='Enviar para '+info[1]+(info[3]?' — '+info[3]:'');
  var note=document.getElementById('f-note');
  if(!managed){note.style.display='block';note.innerHTML='Só arquivos <b>sem uso</b> podem ser excluídos aqui. Para trocar ou tirar arquivos de um app, use a aba <b>Loja</b>.';}
- else if(managed){note.style.display='block';note.innerHTML=fTab==='app'?'O APK do Unlock BYD e o <b>app_version.json</b> são publicados automaticamente pelo GitHub (pasta <b>dist/</b> e arquivo <b>app_version.json</b> do repositório). Não envie por aqui.'
+ else if(managed){note.style.display='block';note.innerHTML=fTab==='app'?'O APK do Update Lab e o <b>app_version.json</b> são publicados automaticamente pelo GitHub (pasta <b>dist/</b> e arquivo <b>app_version.json</b> do repositório). Não envie por aqui.'
   :'O <b>catalog.json</b> é editado pela aba <b>Loja</b> do painel (cada salvamento guarda uma cópia em <b>backups/</b>). Não envie por aqui.';}else note.style.display='none';
  var all=files.filter(function(f){return tabOf(f.key)===fTab;});
  var rows=all.filter(function(f){return !q||f.key.toLowerCase().indexOf(q)>=0;});
