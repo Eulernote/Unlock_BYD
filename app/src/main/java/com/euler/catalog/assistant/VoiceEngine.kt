@@ -172,9 +172,11 @@ class VoiceEngine(
         return arr.toString()
     }
 
-    private fun novoRecognizer(): Recognizer =
-        try { Recognizer(model, OUT_RATE.toFloat(), construirGramatica()) }
-        catch (_: Throwable) { Recognizer(model, OUT_RATE.toFloat()) }
+    // Reconhecimento LIVRE (sem gramática): a gramática deixava comandos curtos precisos, mas
+    // quebrava frases longas com palavras fora da lista (destinos do Waze, nomes de música). O
+    // modelo livre entende a frase inteira; a precisão dos comandos é recuperada no interpretador
+    // (acharApp tolerante: nome parcial, sinônimos, pronúncia aproximada).
+    private fun novoRecognizer(): Recognizer = Recognizer(model, OUT_RATE.toFloat())
 
     /**
      * Auto-concede a permissão e o AppOps do microfone pelo shell do carro (uid 2000), como o
@@ -222,13 +224,25 @@ class VoiceEngine(
             val audio = pick.rec
             try {
                 onWake()
-                CrashLog.stage(ctx, "voz: gravando (fale agora) [${pick.desc()}]")
                 val buf = ShortArray(maxOf(pick.sampleRate / 10 * pick.channels, 640))
+                // 1) mede o chão de ruído (~300 ms), alimentando o Vosk também
+                var floor = 0.0; var nf = 0
+                val tf0 = System.currentTimeMillis()
+                while (System.currentTimeMillis() - tf0 < 300) {
+                    val n = audio.read(buf, 0, buf.size); if (n <= 0) continue
+                    floor += rmsDe(buf, n, pick.channels); nf++
+                    val a16 = paraMono16k(buf, n, pick.channels, pick.sampleRate); if (a16.isNotEmpty()) rec.acceptWaveForm(a16, a16.size)
+                }
+                floor = if (nf > 0) floor / nf else 0.0012
+                val limiar = maxOf(floor * 3.5, 0.0035) // voz = acima do chão de ruído (adaptativo)
+                CrashLog.stage(ctx, "voz: fale agora (chao=${"%.4f".format(floor)} limiar=${"%.4f".format(limiar)})")
+                // 2) grava até 1,5 s de silêncio após começar a falar — permite pausas entre palavras
+                //    e entre comandos (frase longa / vários comandos de uma vez)
                 var falou = false
                 var pico = 0.0
                 val inicio = System.currentTimeMillis()
                 var ultimaFala = inicio
-                while (System.currentTimeMillis() - inicio < 8000) {
+                while (System.currentTimeMillis() - inicio < 15000) {
                     val n = audio.read(buf, 0, buf.size)
                     if (n <= 0) continue
                     val rms = rmsDe(buf, n, pick.channels)
@@ -236,9 +250,9 @@ class VoiceEngine(
                     val a16 = paraMono16k(buf, n, pick.channels, pick.sampleRate)
                     if (a16.isNotEmpty()) rec.acceptWaveForm(a16, a16.size)
                     val agora = System.currentTimeMillis()
-                    if (rms > 0.006) { falou = true; ultimaFala = agora }
-                    else if (falou && agora - ultimaFala >= 800) break
-                    else if (!falou && agora - inicio > 5000) break
+                    if (rms > limiar) { falou = true; ultimaFala = agora }
+                    else if (falou && agora - ultimaFala >= 1500) break
+                    else if (!falou && agora - inicio > 6000) break
                 }
                 val nivel = "%.4f".format(pico)
                 CrashLog.stage(ctx, "voz: captura fim (nivelMax=$nivel falou=$falou ${pick.desc()})")
