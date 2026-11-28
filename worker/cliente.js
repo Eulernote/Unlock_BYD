@@ -186,7 +186,7 @@ export async function handleClient(request, env, p, H){
     if(pass.length < 8) return H.json({error:'A senha precisa ter pelo menos 8 caracteres'}, 400);
     if(b.consent !== true) return H.json({error:'É preciso aceitar o termo de privacidade'}, 400);
     const pr = await env.KV.get('pair:' + code, {type:'json'});
-    if(!pr) return H.json({error:'Código inválido ou expirado. Peça um novo à Unlock BYD.'}, 400);
+    if(!pr) return H.json({error:'Código inválido ou expirado. Peça um novo à Upgrade Lab.'}, 400);
     const car = await H.getCar(env, pr.car);
     const m = await getMon(env, pr.car);
     if(!car || !monAny(m)) return H.json({error:'Monitoramento não está liberado para este carro'}, 400);
@@ -336,8 +336,8 @@ export async function handleClient(request, env, p, H){
 //  PWA
 // ---------------------------------------------------------------------------
 const MANIFEST = {
-  name: 'Unlock BYD',
-  short_name: 'Unlock BYD',
+  name: 'Upgrade Lab',
+  short_name: 'Upgrade Lab',
   description: 'Acompanhe o seu carro de qualquer lugar',
   id: '/c/',
   start_url: '/c/',
@@ -355,14 +355,14 @@ const MANIFEST = {
 
 // Service worker: só guarda a "casca" (página + ícones) pra abrir rápido; a API sempre vai na rede.
 const SW_JS = `
-const V = 'ubyd-c-18';
+const V = 'ubyd-c-19';
 const SHELL = ['/c/', '/c/manifest.webmanifest', '/c/icon-192.png', '/c/icon-512.png', '/c/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener('push', e => {
   e.waitUntil(self.registration.pushManager.getSubscription().then(s => s ? fetch('/c/api/push-pending', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({endpoint: s.endpoint})}).then(r => r.json()) : {msgs: []})
     .catch(() => ({msgs: []}))
-    .then(d => { const ms = (d && d.msgs) || []; if(!ms.length) ms.push({title: 'Unlock BYD', body: 'Novo aviso do seu carro. Toque para abrir.', tag: 'ubyd'});
+    .then(d => { const ms = (d && d.msgs) || []; if(!ms.length) ms.push({title: 'Upgrade Lab', body: 'Novo aviso do seu carro. Toque para abrir.', tag: 'ubyd'});
       return Promise.all(ms.map(m => self.registration.showNotification(m.title, {body: m.body, tag: m.tag + '-' + (m.ts || Date.now()), icon: '/c/icon-192.png', badge: '/c/icon-192.png', data: {url: '/c/'}}))); }));
 });
 self.addEventListener('notificationclick', e => {
@@ -381,12 +381,12 @@ const CLIENT_HTML = `<!doctype html>
 <html lang="pt-BR"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
-<title>Unlock BYD</title>
+<title>Upgrade Lab</title>
 <meta name="theme-color" content="#0A0C10">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Unlock BYD">
+<meta name="apple-mobile-web-app-title" content="Upgrade Lab">
 <link rel="manifest" href="/c/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/c/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="/c/icon-192.png">
@@ -438,7 +438,7 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
 .small{font-size:12px;color:var(--fa);margin-top:16px;text-align:center}
 .hide{display:none}
 </style></head><body><div class="wrap">
-<div class="brand"><img src="/c/icon-192.png" alt=""><div><b>Unlock BYD</b><span>O seu carro, de qualquer lugar</span></div></div>
+<div class="brand"><img src="/c/icon-192.png" alt=""><div><b>Upgrade Lab</b><span>O seu carro, de qualquer lugar</span></div></div>
 
 <div id="install" class="hint hide"><button class="x" onclick="hideInstall()">×</button><span id="install-txt"></span></div>
 
@@ -458,10 +458,10 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
 <!-- ESQUECI A SENHA -->
 <div id="v-forgot" class="card hide">
   <h2>Nova senha</h2>
-  <div id="fg1"><p class="sub">Digite o seu usuário. A Unlock BYD vai receber um código de 5 dígitos e te passar depois de confirmar que é você.</p>
+  <div id="fg1"><p class="sub">Digite o seu usuário. A Upgrade Lab vai receber um código de 5 dígitos e te passar depois de confirmar que é você.</p>
     <label>Usuário (e-mail ou telefone)</label><input id="fu" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
     <button class="btn btn-p" id="fb1" onclick="fgRequest()">Pedir código</button></div>
-  <div id="fg2" class="hide"><p class="sub">Pedido enviado. Fale com a Unlock BYD para receber o <b>código de 5 dígitos</b> e digite abaixo.</p>
+  <div id="fg2" class="hide"><p class="sub">Pedido enviado. Fale com a Upgrade Lab para receber o <b>código de 5 dígitos</b> e digite abaixo.</p>
     <label>Código</label><input id="fc" class="code" type="text" inputmode="numeric" maxlength="5" placeholder="00000">
     <button class="btn btn-p" id="fb2" onclick="fgVerify()">Confirmar código</button></div>
   <div id="fg3" class="hide"><p class="sub">Código confirmado. Crie a sua senha nova.</p>
@@ -474,12 +474,12 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
 
 <!-- VINCULAR -->
 <div id="v-pair" class="card hide">
-  <h2>Vincular meu carro</h2><p class="sub">Digite o código que a Unlock BYD te passou e crie o seu login.</p>
+  <h2>Vincular meu carro</h2><p class="sub">Digite o código que a Upgrade Lab te passou e crie o seu login.</p>
   <form onsubmit="return doPair(event)">
     <label>Código de vínculo</label><input id="pc" class="code" type="text" maxlength="9" placeholder="XXXX-XXXX" autocapitalize="characters" spellcheck="false" oninput="fmtCode(this)">
     <label>Seu usuário (e-mail ou telefone)</label><input id="pu" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
     <label>Crie uma senha (mín. 8 caracteres)</label><input id="pp" type="password" autocomplete="new-password">
-    <div class="chk"><input id="pk" type="checkbox"><span>Sou o responsável pelo veículo e autorizo a exibição das câmeras dele neste app. As imagens são transmitidas ao vivo, só quando eu abrir o app, e não são gravadas pela Unlock BYD.</span></div>
+    <div class="chk"><input id="pk" type="checkbox"><span>Sou o responsável pelo veículo e autorizo a exibição das câmeras dele neste app. As imagens são transmitidas ao vivo, só quando eu abrir o app, e não são gravadas pela Upgrade Lab.</span></div>
     <button class="btn btn-p" id="pb">Vincular</button>
   </form>
   <div class="err" id="pe"></div>
@@ -518,7 +518,7 @@ function doPair(e){e.preventDefault();var b=$('pb');$('pe').textContent='';
 function ago(ms){if(!ms)return 'sem registro';var m=Math.round((Date.now()-ms)/60000);if(m<2)return 'agora há pouco';if(m<60)return 'há '+m+' min';var h=Math.round(m/60);if(h<24)return 'há '+h+' h';return 'há '+Math.round(h/24)+' dia(s)';}
 function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" style="color:var(--mu)">Carregando…</div>';$('who').textContent=U?('Conectado como '+U):'';
  api('/c/api/me').then(function(r){
-  if(!r.cars.length){$('cars').innerHTML='<div class="card"><h2>Nenhum carro vinculado</h2><p class="sub" style="margin:0">Peça um código de vínculo à Unlock BYD e toque em "Vincular outro carro".</p></div>';return;}
+  if(!r.cars.length){$('cars').innerHTML='<div class="card"><h2>Nenhum carro vinculado</h2><p class="sub" style="margin:0">Peça um código de vínculo à Upgrade Lab e toque em "Vincular outro carro".</p></div>';return;}
   CARS=r.cars;$('cars').innerHTML=r.cars.map(function(c,i){
    var st=!c.active?'<span class="tag" style="color:var(--am)">Acesso suspenso</span>':(!(c.monitor||c.controls)?'<span class="tag">Monitoramento desligado</span>':'<span class="tag" style="color:var(--gr)">'+(c.monitor&&c.controls?'Câmeras e controles liberados':c.monitor?'Câmeras liberadas':'Controles liberados')+'</span>');
    var conn=c.online?'<span class="on">● Online agora</span>':'<span class="off">○ Desligado ou sem internet · último contato '+ago(c.seen)+'</span>';
