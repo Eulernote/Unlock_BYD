@@ -21,10 +21,23 @@ data class RegResult(val status: String, val wipe: Boolean, val plan: String, va
 object Store {
 
     // Servidor de ativação (Cloudflare Worker) da Upgrade Lab.
-    const val SERVER = "https://euler-catalog.eulerfilhogontijodamata.workers.dev"
+    // Endereço principal = domínio próprio; o antigo (workers.dev) fica de reserva: se o novo falhar
+    // (sem DNS, sem rede até ele ou erro 5xx), o app usa o antigo por 30 min e depois tenta o novo de novo.
+    const val SERVER_NEW = "https://api.upgradelab.com.br"
+    const val SERVER_OLD = "https://euler-catalog.eulerfilhogontijodamata.workers.dev"
+    @Volatile private var useOldUntil = 0L
+    val SERVER: String get() = if (System.currentTimeMillis() < useOldUntil) SERVER_OLD else SERVER_NEW
     // Desde a v13 o catálogo e a versão do app vêm do Worker (arquivos no R2), não mais do GitHub.
-    const val CATALOG_URL = "$SERVER/catalog.json"
-    const val SELF_VERSION_URL = "$SERVER/app_version.json"
+    val CATALOG_URL: String get() = "$SERVER/catalog.json"
+    val SELF_VERSION_URL: String get() = "$SERVER/app_version.json"
+
+    /** O endereço novo falhou: usa o antigo pelos próximos 30 min. */
+    fun markServerFail(url: String) {
+        if (url.contains("upgradelab.com.br")) useOldUntil = System.currentTimeMillis() + 30 * 60_000L
+    }
+    /** Mesmo caminho no endereço antigo (só para URLs do endereço novo). */
+    private fun altUrl(url: String): String? =
+        if (url.startsWith(SERVER_NEW)) SERVER_OLD + url.removePrefix(SERVER_NEW) else null
 
     /** versionCode instalado deste app (enviado no heartbeat pro painel). */
     fun ownVersionCode(ctx: Context): Int = try {
@@ -315,6 +328,12 @@ object Store {
 
     // ---- HTTP ----
     fun httpGet(urlStr: String): String? {
+        val alt = altUrl(urlStr) ?: return httpGetOnce(urlStr, false)
+        return try { httpGetOnce(urlStr, true) } catch (e: Exception) { markServerFail(urlStr); httpGetOnce(alt, false) }
+    }
+
+    /** strict = erro 5xx vira exceção (para cair no endereço de reserva). */
+    private fun httpGetOnce(urlStr: String, strict: Boolean): String? {
         var url = urlStr; var redirects = 0
         while (redirects < 6) {
             val c = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -322,12 +341,21 @@ object Store {
             }
             val code = c.responseCode
             if (code in 300..399) { val loc = c.getHeaderField("Location"); c.disconnect(); if (loc.isNullOrBlank()) return null; url = loc; redirects++; continue }
+            if (strict && code >= 500) { c.disconnect(); throw java.io.IOException("HTTP $code") }
             try { return if (code == 200) c.inputStream.bufferedReader().use { it.readText() } else null } finally { c.disconnect() }
         }
         return null
     }
 
     fun httpPostJson(urlStr: String, body: String): String? {
+        val r = postOnce(urlStr, body)
+        val alt = altUrl(urlStr)
+        if (alt != null && (r.first == -1 || r.first >= 500)) { markServerFail(urlStr); return postOnce(alt, body).second }
+        return r.second
+    }
+
+    /** (código HTTP ou -1 se não conectou, corpo se 2xx). */
+    private fun postOnce(urlStr: String, body: String): Pair<Int, String?> {
         return try {
             val c = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"; doOutput = true; instanceFollowRedirects = true
@@ -338,7 +366,7 @@ object Store {
             val code = c.responseCode
             val txt = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }
             c.disconnect()
-            if (code in 200..299) txt else null
-        } catch (e: Exception) { null }
+            Pair(code, if (code in 200..299) txt else null)
+        } catch (e: Exception) { Pair(-1, null) }
     }
 }

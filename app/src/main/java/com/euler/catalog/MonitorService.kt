@@ -232,6 +232,8 @@ class MonitorService : Service() {
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { dropped(webSocket, "fechado $code $reason") }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 // 403 = monitoramento desligado/carro inativo no painel: não insiste, o register desliga o serviço.
+                // Endereço novo inalcançável ou com erro 5xx: a próxima reconexão usa o endereço de reserva.
+                if (response == null || response.code >= 500) Store.markServerFail(webSocket.request().url.toString())
                 dropped(webSocket, "falha ${response?.code ?: ""} ${t.message}")
                 if (response?.code == 403) backoff = 10 * 60_000L
             }

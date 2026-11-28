@@ -189,10 +189,6 @@ object AppCatalog {
         } catch (e: Exception) { null }
     }
 
-    private fun httpGet(url: String): String? = try {
-        val c = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10000; readTimeout = 12000
-        }
-        c.inputStream.bufferedReader().use { it.readText() }.also { c.disconnect() }
-    } catch (e: Exception) { null }
+    // Usa o HTTP da loja, que cai no endereço de reserva se o principal falhar.
+    private fun httpGet(url: String): String? = try { Store.httpGet(url) } catch (e: Exception) { null }
 }
