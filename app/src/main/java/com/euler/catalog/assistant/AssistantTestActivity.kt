@@ -133,11 +133,32 @@ class AssistantTestActivity : Activity() {
         val e = VoiceEngine(
             ctx = this,
             onWake = { runOnUiThread { setStatus("Ouvindo o comando…") } },
-            onText = { txt -> runOnUiThread { dispatch(txt) } },
+            onText = { txt -> runOnUiThread { onVoiceResult(txt) } },
             onError = { msg -> runOnUiThread { setStatus(msg) } }
         )
         engine = e
         return e
+    }
+
+    /**
+     * Fluxo por VOZ (item 3): se entendeu, confirma por voz, executa e SOME; se não entendeu,
+     * fala "não entendi" e CONTINUA OUVINDO, esperando um novo comando. Só executa quando entende.
+     */
+    private fun onVoiceResult(frase: String) {
+        val a = CommandParser.interpretar(frase)
+        if (a.type == ActionType.UNKNOWN) {
+            setStatus("Comando: $frase\nNao entendi — ainda ouvindo…")
+            speaker?.speak("Desculpa, não entendi o que você solicitou.")
+            voiceEngine().captureOnce() // segue ouvindo um novo comando
+            return
+        }
+        setStatus("Comando: $frase\n${a.speak}")
+        speaker?.speak(a.speak) // confirma por voz (ex.: "Abrindo o Waze…")
+        Thread {
+            try { exec.execute(a) } catch (e: Throwable) { CrashLog.write(applicationContext, "execute", e) }
+        }.start()
+        // some depois de executar (deixa a voz terminar de falar)
+        saida.postDelayed({ try { finish() } catch (_: Throwable) {} }, 3000)
     }
 
     private fun dispatch(frase: String) {

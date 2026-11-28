@@ -80,6 +80,19 @@ object BydControl {
     fun setWindows(ctx: Context, df: Int, pf: Int, dt: Int, pt: Int) =
         callInt(bodywork(ctx), "setAllWindowState", df, pf, dt, pt)
 
+    /**
+     * Abre os vidros só uma fresta (~10%): a API só tem abrir/fechar/parar, então abre e para
+     * depois de um tempo curto. VENT_MS é o tempo aberto ≈ 10% (ajustável). Base da automação
+     * porta↔vidro (tirar o vácuo ao abrir a porta) que vem depois.
+     */
+    private const val VENT_MS = 600L
+    fun setWindowsVent(ctx: Context): Boolean {
+        val abriu = setWindows(ctx, 1, 1, 1, 1)
+        try { Thread.sleep(VENT_MS) } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+        val parou = setWindows(ctx, 3, 3, 3, 3)
+        return abriu && parou
+    }
+
     // --- Chave remota (ligar/desligar/travar) via serviço "auto" ---
     fun remoteKey(ctx: Context, code: Int): Boolean {
         return try {

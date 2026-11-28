@@ -112,6 +112,22 @@ object AppCatalog {
     private fun palavrasDoNome(nome: String) =
         nome.split(" ", "-", "_", ".", "+").map { it.trim() }.filter { it.length >= 3 }
 
+    /** Dobra fonética (pt-BR): aproxima como o modelo pt transcreve nomes em inglês.
+     *  Ex.: "waze"->"uase", "cineverse"->"sinevers", "youtube"->"ioutube". */
+    private fun fold(s: String): String {
+        var x = s.lowercase()
+        x = x.replace("ph", "f").replace("qu", "c").replace("ch", "x")
+        x = x.map { c ->
+            when (c) {
+                'h' -> ""; 'w' -> "u"; 'y' -> "i"; 'k' -> "c"; 'q' -> "c"
+                'z' -> "s"; 'x' -> "s"; 'ß' -> "s"
+                else -> c.toString()
+            }
+        }.joinToString("")
+        x = Regex("(.)\\1+").replace(x) { it.groupValues[1] } // tira letras dobradas
+        return x
+    }
+
     private fun levenshtein(a: String, b: String): Int {
         val d = IntArray(b.length + 1) { it }
         for (i in 1..a.length) {
@@ -158,11 +174,15 @@ object AppCatalog {
         for (p in palavras) sinonimos[p]?.let { token ->
             for ((nome, pkg) in m) if (nome.contains(token)) return nome to pkg
         }
-        // 4) aproximação por pronúncia (palavras com 5+ letras, distância <= 2)
+        // 4) aproximação por pronúncia: distância pequena na forma crua OU na dobra fonética
+        //    (a dobra ajuda nomes em inglês: cineverse~sineverse, waze~uase, etc.)
         for (p in palavras) {
-            if (p.length < 5 || p in genericas) continue
+            if (p.length < 4 || p in genericas) continue
+            val pf = fold(p)
             for ((nome, pkg) in m) for (w in palavrasDoNome(nome)) {
-                if (w.length >= 5 && levenshtein(p, w) <= 2) return nome to pkg
+                if (w.length < 4) continue
+                if (levenshtein(p, w) <= 2) return nome to pkg
+                if (levenshtein(pf, fold(w)) <= 1) return nome to pkg
             }
         }
         return null

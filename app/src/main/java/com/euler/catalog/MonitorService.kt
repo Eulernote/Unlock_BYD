@@ -240,7 +240,32 @@ class MonitorService : Service() {
 
     /** Controles do carro pedidos pelo app do cliente (liberados no painel). Roda pelo ADB (CarCtl). */
     private fun runCtl(cmd: String, n: Int, reply: (Boolean, String) -> Unit) {
-        if (cmd == "car_on" || cmd == "car_off") { reply(false, "Ligar/desligar o veículo ainda está em desenvolvimento neste carro"); return }
+        // Power e vidros: usam o BydControl (reflexão, mesmo caminho que funciona no app Hey Up),
+        // rodando aqui no mesmo processo. Antes iam pelo shell carCtl, onde power nem existia.
+        val byd = com.euler.catalog.assistant.BydControl
+        when (cmd) {
+            "car_off" -> { Thread { val ok = byd.powerOff(applicationContext); reply(ok, if (ok) "Desligando o veículo" else "Não consegui desligar o veículo") }.start(); return }
+            "car_on" -> {
+                if (Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar"); return }
+                Thread { val ok = byd.powerOn(applicationContext); reply(ok, if (ok) "Ligando o veículo" else "Não consegui ligar o veículo") }.start(); return
+            }
+            "win_open", "win_close", "win_stop", "win_vent" -> {
+                Thread {
+                    val ok = when (cmd) {
+                        "win_open" -> byd.setWindows(applicationContext, 1, 1, 1, 1)
+                        "win_close" -> byd.setWindows(applicationContext, 2, 2, 2, 2)
+                        "win_stop" -> byd.setWindows(applicationContext, 3, 3, 3, 3)
+                        else -> byd.setWindowsVent(applicationContext) // ~10% (abre e para)
+                    }
+                    reply(ok, if (ok) "ok" else "Não consegui mexer nos vidros")
+                }.start(); return
+            }
+        }
+        // compatibilidade: "win" numérico (1=abrir, 2=fechar, 3=parar) vindo do painel antigo
+        if (cmd == "win") {
+            val st = n.coerceIn(1, 3)
+            Thread { val ok = byd.setWindows(applicationContext, st, st, st, st); reply(ok, if (ok) "ok" else "Não consegui mexer nos vidros") }.start(); return
+        }
         val args = when (cmd) {
             "lock", "unlock", "flash", "find", "ac_on", "ac_off" -> cmd
             "temp" -> "temp ${n.coerceIn(17, 33)}"

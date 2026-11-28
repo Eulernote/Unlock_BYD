@@ -59,6 +59,9 @@ object AudioMic {
                 val rec = try { build(src, rate, bufSize) } catch (t: Throwable) { diag = "fonte $src@$rate: ${t.message}"; continue }
                 if (rec.state != AudioRecord.STATE_INITIALIZED) { diag = "fonte $src@$rate: não inicializou"; rel(rec); continue }
                 try { rec.startRecording() } catch (t: Throwable) { diag = "fonte $src@$rate: ${t.message}"; rel(rec); continue }
+                // Aquecimento do HAL: espera a fonte ENTREGAR FRAMES (dados). Para áudio ao vivo não
+                // exigimos som — o painel transmite o que houver na cabine, mesmo baixo. Antes a gente
+                // rejeitava por "só silêncio" (maxAbs<=30) e perdia um mic que funciona.
                 val probe = ByteArray(1920)
                 var total = 0; var maxAbs = 0; var t = 0
                 while (t < 40) {
@@ -67,16 +70,14 @@ object AudioMic {
                         total += n
                         val sh = ByteBuffer.wrap(probe, 0, n).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
                         while (sh.hasRemaining()) { val a = Math.abs(sh.get().toInt()); if (a > maxAbs) maxAbs = a }
-                        if (total > 8000 && maxAbs > 30) break
-                        if (total > 24000) break
+                        if (total > 4000) break // já está entregando frames: serve
                     } else if (n < 0 && n != AudioRecord.ERROR_INVALID_OPERATION) break
                     try { Thread.sleep(50) } catch (_: InterruptedException) {}
                     t++
                 }
                 val state = rec.recordingState
-                if (total <= 0) { diag = "fonte $src@$rate: estado=$state, sem dados"; try { rec.stop() } catch (_: Throwable) {}; rel(rec); continue }
-                if (maxAbs <= 30) { diag = "fonte $src@$rate: só silêncio (mic bloqueado no sistema)"; try { rec.stop() } catch (_: Throwable) {}; rel(rec); continue }
-                Log.i(TAG, "microfone ok fonte $src @ $rate (pico $maxAbs)")
+                if (total <= 0) { diag = "fonte $src@$rate: estado=$state, sem frames"; try { rec.stop() } catch (_: Throwable) {}; rel(rec); continue }
+                Log.i(TAG, "microfone ok fonte $src @ $rate (pico $maxAbs, bytes $total)")
                 running = true
                 val down = rate / 16000
                 thread = Thread {
