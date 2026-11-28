@@ -97,6 +97,9 @@ object AppCatalog {
         "motor" to "sound", "barulho" to "sound", "ronco" to "sound", "evsound" to "sound", "escapamento" to "sound",
         "radar" to "radar", "radares" to "radar",
         "navegador" to "waze", "navegacao" to "waze", "gps" to "waze",
+        // pronúncias aproximadas de nomes em inglês (modelo pt transcreve diferente) — palpites:
+        "uais" to "waze", "uaiz" to "waze", "uaze" to "waze", "ueise" to "waze", "guais" to "waze", "oais" to "waze",
+        "cineverse" to "cinevers", "sineverse" to "cinevers", "cineversi" to "cinevers", "siniverse" to "cinevers", "cineves" to "cinevers",
         "yt" to "youtube", "video" to "youtube", "videos" to "youtube",
         "loja" to "aurora", "lojinha" to "aurora"
     )

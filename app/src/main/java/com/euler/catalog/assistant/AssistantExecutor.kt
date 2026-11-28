@@ -74,18 +74,22 @@ class AssistantExecutor(private val ctx: Context) {
             }
             try { ctx.startActivity(i); return } catch (_: Exception) {}
         }
-        // YouTube (ou fallback): busca — pacote da loja é o ReVanced
-        val yt = Intent(Intent.ACTION_SEARCH).apply {
-            `package` = pkg ?: "app.revanced.android.youtube"
-            putExtra("query", query)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        // YouTube: abre direto na PÁGINA DE RESULTADOS dentro do app. O ACTION_SEARCH é ignorado
+        // pelo ReVanced (abre a home); o VIEW da URL de resultados com o pacote setado é confiável.
+        val ytPkg = pkg ?: "app.revanced.android.youtube"
+        val resultados = Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query))
+        val inApp = Intent(Intent.ACTION_VIEW, resultados).apply {
+            `package` = ytPkg; addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        try { ctx.startActivity(yt) } catch (e: Exception) {
-            val web = Intent(Intent.ACTION_VIEW,
-                Uri.parse("https://www.youtube.com/results?search_query=" + Uri.encode(query)))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(web)
-        }
+        try { ctx.startActivity(inApp); return } catch (_: Exception) {}
+        // alternativa: ACTION_SEARCH
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_SEARCH).apply {
+                `package` = ytPkg; putExtra("query", query); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }); return
+        } catch (_: Exception) {}
+        // fallback: navegador
+        ctx.startActivity(Intent(Intent.ACTION_VIEW, resultados).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun runAc(a: Action) {
