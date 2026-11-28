@@ -115,7 +115,7 @@ object AdbShell {
         "CUR=\$(settings get $ns ssc_whitelist); [ \"\$CUR\" = null ] && CUR=; case \",\$CUR,\" in *,$pkg,*) ;; *) settings put $ns ssc_whitelist \"\${CUR:+\$CUR,}$pkg\" ;; esac 2>/dev/null"
 
     /**
-     * Liga, em silêncio, o serviço de acessibilidade do Unlock BYD (usado pra religar o início
+     * Liga, em silêncio, o serviço de acessibilidade do Upgrade Lab (usado pra religar o início
      * automático após updates). Só funciona com shell (WRITE_SECURE_SETTINGS). Idempotente.
      */
     fun enableAccessibilityService(ctx: Context): Result {

@@ -8,7 +8,7 @@ import java.net.URL
 /**
  * Nomes e pacotes dos apps que o assistente pode abrir.
  *
- * A fonte da verdade é o MESMO catálogo da loja Unlock BYD (/catalog.json no R2) —
+ * A fonte da verdade é o MESMO catálogo da loja Upgrade Lab (/catalog.json no R2) —
  * então o pacote usado é sempre o real (ex.: o YouTube da loja é ReVanced,
  * app.revanced.android.youtube, não o do Google). Só reconhece o que está na loja;
  * o que o cliente instalar por fora não entra. Exceção: o Spotify, que é nativo do BYD.

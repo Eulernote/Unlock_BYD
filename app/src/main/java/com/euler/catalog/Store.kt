@@ -20,7 +20,7 @@ data class RegResult(val status: String, val wipe: Boolean, val plan: String, va
 /** Lógica compartilhada: ativação no servidor + catálogo + remoção de apps. */
 object Store {
 
-    // Servidor de ativação (Cloudflare Worker) da Unlock BYD.
+    // Servidor de ativação (Cloudflare Worker) da Upgrade Lab.
     const val SERVER = "https://euler-catalog.eulerfilhogontijodamata.workers.dev"
     // Desde a v13 o catálogo e a versão do app vêm do Worker (arquivos no R2), não mais do GitHub.
     const val CATALOG_URL = "$SERVER/catalog.json"

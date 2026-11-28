@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Serviço de acessibilidade do Unlock BYD, usado só para RE-HABILITAR o início automático
+  Serviço de acessibilidade do Upgrade Lab, usado só para RE-HABILITAR o início automático
   depois de cada atualização (o BYD zera a whitelist a cada instalação). É a única peça que
   roda sem depender do próprio início automático e é re-vinculada pelo sistema após o update.
   Ouve mudanças de janela de QUALQUER app (sem packageNames) pra agir na tela de início

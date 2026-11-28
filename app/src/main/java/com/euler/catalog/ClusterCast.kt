@@ -293,7 +293,7 @@ object ClusterCast {
 
     // ---------- app/tarefa em primeiro plano ----------
 
-    /** (taskId, "pacote/atividade") do app em primeiro plano, ou null. Ignora o próprio Unlock BYD. */
+    /** (taskId, "pacote/atividade") do app em primeiro plano, ou null. Ignora o próprio Upgrade Lab. */
     private fun foreground(ctx: Context): Pair<Int, String>? {
         // Vários formatos conforme o firmware (DiLink 3/4/5).
         val cmds = listOf(
@@ -315,7 +315,7 @@ object ClusterCast {
 
     // ---------- app/tarefa (fluxo BYD confirmado no ClusterCast webdelta) ----------
 
-    /** Pacote do app em primeiro plano na tela do carro (display 0). Ignora o próprio Unlock BYD. */
+    /** Pacote do app em primeiro plano na tela do carro (display 0). Ignora o próprio Upgrade Lab. */
     private fun foregroundPackage(ctx: Context): String? {
         val out = AdbShell.run(ctx, "dumpsys activity activities 2>/dev/null", 8000).output
         if (out.isBlank()) return null

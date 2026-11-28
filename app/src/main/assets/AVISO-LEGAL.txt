@@ -1,9 +1,9 @@
 ================================================================================
   AVISO LEGAL - LICENCA COMERCIAL PROPRIETARIA / PROPRIETARY COMMERCIAL LICENSE
-  Unlock BYD - aplicativo para centrais multimidia de veiculos
-  (c) Unlock BYD. Todos os direitos reservados. All rights reserved.
+  Upgrade Lab - aplicativo para centrais multimidia de veiculos
+  (c) Upgrade Lab. Todos os direitos reservados. All rights reserved.
   Documento valido em todas as pastas e copias deste software.
-  Titular: Unlock BYD [razao social / CNPJ a preencher] - contato: [e-mail].
+  Titular: Upgrade Lab [razao social / CNPJ a preencher] - contato: [e-mail].
 ================================================================================
 
 --------------------------------------------------------------------------------
@@ -15,7 +15,7 @@
    arquitetura, seus mecanismos (inclusive ofuscados), protocolos, formatos de
    dados, artes e temas, sons, fontes, textos, catalogos e os endpoints de rede,
    e obra protegida por direito autoral e licenciada de forma PROPRIETARIA e
-   COMERCIAL pela Unlock BYD ("Titular"). Nenhuma licenca, direito ou permissao
+   COMERCIAL pela Upgrade Lab ("Titular"). Nenhuma licenca, direito ou permissao
    e concedida de forma implicita. Nao ha autorizacao de uso alem da expressa e
    previamente concedida por contrato assinado com o Titular.
 
@@ -55,7 +55,7 @@
    architecture, its mechanisms (including obfuscated ones), protocols, data
    formats, artwork and themes, sounds, fonts, texts, catalogs and network
    endpoints, is a copyrighted work licensed on a PROPRIETARY and COMMERCIAL
-   basis by Unlock BYD ("Owner"). No license, right or permission is granted by
+   basis by Upgrade Lab ("Owner"). No license, right or permission is granted by
    implication. No use is authorized beyond that expressly and previously granted
    under a signed agreement with the Owner.
 

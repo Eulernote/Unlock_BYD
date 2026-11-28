@@ -133,7 +133,7 @@
                 android:resource="@xml/autostart_accessibility" />
         </service>
 
-        <!-- Carro ligou / app atualizado: checa na hora (ativação, atualização do Unlock BYD e dos apps). -->
+        <!-- Carro ligou / app atualizado: checa na hora (ativação, atualização do Upgrade Lab e dos apps). -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

@@ -12,7 +12,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
- * Re-habilita o início automático do Unlock BYD DEPOIS de cada atualização, do jeito que o
+ * Re-habilita o início automático do Upgrade Lab DEPOIS de cada atualização, do jeito que o
  * Electro faz: abre a tela de início automático da BYD, acha a LINHA do nosso app, liga o
  * botão daquela linha e fecha — tudo sozinho.
  *
@@ -51,7 +51,7 @@ class AutostartService : AccessibilityService() {
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (AUTOSTART_PKGS.none { pkg.startsWith(it) }) return
-        if (lastResult == "(ainda não rodou)") lastResult = "tela da BYD aberta ($pkg), procurando o Unlock BYD…"
+        if (lastResult == "(ainda não rodou)") lastResult = "tela da BYD aberta ($pkg), procurando o Upgrade Lab…"
         try { tryToggle() } catch (e: Exception) { lastResult = "erro ao ler a tela: ${e.javaClass.simpleName} ${e.message}" }
     }
 
@@ -63,7 +63,7 @@ class AutostartService : AccessibilityService() {
     }
 
     /**
-     * Procura a linha do Unlock BYD que esteja VISÍVEL na tela, pega o botão (switch) da MESMA
+     * Procura a linha do Upgrade Lab que esteja VISÍVEL na tela, pega o botão (switch) da MESMA
      * linha (pela posição), e liga se estiver desligado. Se a linha não estiver visível, rola.
      */
     private fun tryToggle() {

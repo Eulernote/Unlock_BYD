@@ -42,7 +42,7 @@ object Updater {
 
     private fun isInstalled(ctx: Context, pkg: String) = installedVc(ctx, pkg) >= 0
 
-    /** Atualiza o próprio Unlock BYD se houver versão nova (qualquer rede). */
+    /** Atualiza o próprio Upgrade Lab se houver versão nova (qualquer rede). */
     fun selfUpdateIfNeeded(ctx: Context) {
         val sv = Store.selfVersion()           // (versionCode, url)
         if (sv.first.toLong() > installedVc(ctx, ctx.packageName) && sv.second.isNotEmpty())

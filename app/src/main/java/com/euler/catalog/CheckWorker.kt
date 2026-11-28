@@ -18,7 +18,7 @@ class CheckWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, params) 
                 try { Store.ensureAutostartAfterUpdate(ctx) } catch (e: Exception) {}
                 // Canal de teste: se este carro foi marcado no painel, atualiza pra versão de teste.
                 try { Updater.testUpdateIfNeeded(ctx, r.testVc, r.testUrl) } catch (e: Exception) {}
-                // Auto-atualização do próprio Unlock BYD (qualquer rede).
+                // Auto-atualização do próprio Upgrade Lab (qualquer rede).
                 try { Updater.selfUpdateIfNeeded(ctx) } catch (e: Exception) {}
                 // Outros apps instalados: sempre que estiver no Wi-Fi (a cada checagem ~15 min).
                 try { if (Updater.isUnmetered(ctx)) Updater.updateInstalledApps(ctx) } catch (e: Exception) {}

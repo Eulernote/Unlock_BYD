@@ -121,7 +121,7 @@ class MainActivity : Activity() {
             if (!Store.isOnboarded(this)) { swipe.isRefreshing = false; return@setOnRefreshListener }
             Thread {
                 val r = Store.register(this)
-                // Puxar a tela também procura atualização do próprio Unlock BYD (canal de teste ou produção).
+                // Puxar a tela também procura atualização do próprio Upgrade Lab (canal de teste ou produção).
                 val own = ownVersionCode()
                 val sv = try { Store.selfVersion() } catch (e: Exception) { Pair(0, "") }
                 var tgtVc = 0; var tgtUrl = ""
@@ -130,9 +130,9 @@ class MainActivity : Activity() {
                 runOnUiThread {
                     currentPlan = r.plan; currentGrupo = r.grupo; swipe.isRefreshing = false; applyStatus(r.status, r.wipe, true)
                     if (tgtVc > own && tgtUrl.isNotEmpty() && r.status == "active") {
-                        toast("Atualização do Unlock BYD encontrada (v$tgtVc) — instalando…")
+                        toast("Atualização do Upgrade Lab encontrada (v$tgtVc) — instalando…")
                         selfLatestVc = maxOf(selfLatestVc, tgtVc); selfUrl = tgtUrl
-                        enqueue(AppEntry("Unlock BYD", packageName, tgtUrl, "", ""))
+                        enqueue(AppEntry("Upgrade Lab", packageName, tgtUrl, "", ""))
                     }
                 }
             }.start()
@@ -199,7 +199,7 @@ class MainActivity : Activity() {
         val col = LinearLayout(this); col.orientation = LinearLayout.VERTICAL; col.setPadding(dp(12), 0, 0, 0)
         // Título + versão instalada (ex.: "v15"), para conferir no carro qual versão está rodando.
         val titleRow = LinearLayout(this); titleRow.orientation = LinearLayout.HORIZONTAL; titleRow.gravity = Gravity.CENTER_VERTICAL
-        titleRow.addView(tv("Unlock BYD", 17f, TEXT, true))
+        titleRow.addView(tv("Upgrade Lab", 17f, TEXT, true))
         val ver = tv("v${ownVersionCode()}", 11f, ACCENT, true).apply {
             background = rounded(SURFACE2, 99, 1, ACCENT); setPadding(dp(8), dp(2), dp(8), dp(2))
             val vlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT); vlp.leftMargin = dp(8); layoutParams = vlp
@@ -261,8 +261,8 @@ class MainActivity : Activity() {
                 // automático se auto-curar nas próximas atualizações.
                 Thread { try { Store.ensureAutostartAfterUpdate(applicationContext) } catch (e: Exception) {} }.start() }
             "revoked" -> { Thread { Store.applyRevoke(applicationContext, wipe) }.start()
-                showLocked("Acesso revogado", "Este catálogo foi desativado para este veículo. Fale com a Unlock BYD para reativar.") }
-            "pending" -> showLocked("Aguardando ativação", "Envie o código abaixo para a Unlock BYD liberar este veículo.")
+                showLocked("Acesso revogado", "Este catálogo foi desativado para este veículo. Fale com a Upgrade Lab para reativar.") }
+            "pending" -> showLocked("Aguardando ativação", "Envie o código abaixo para a Upgrade Lab liberar este veículo.")
             "deleted" -> { Store.clearOnboarding(this); stopPolling(); currentStatus = null; showOnboarding() }
         }
     }
@@ -298,7 +298,7 @@ class MainActivity : Activity() {
      * O segredo (confirmado nos apps de referência) é o extra "Development.verify.requestCode"=1
      * no intent pra com.byd.byddevelopmenttools. Cai no menu onde se ativa a Depuração USB.
      */
-    /** Procura atualização do próprio Unlock BYD na hora (teste ou produção) e instala se achar. */
+    /** Procura atualização do próprio Upgrade Lab na hora (teste ou produção) e instala se achar. */
     private fun checkUpdatesNow() {
         toast("Procurando atualização…")
         Thread {
@@ -312,7 +312,7 @@ class MainActivity : Activity() {
                 if (tgtVc > own && tgtUrl.isNotEmpty()) {
                     toast("Atualização encontrada (v$tgtVc) — instalando…")
                     selfLatestVc = maxOf(selfLatestVc, tgtVc); selfUrl = tgtUrl
-                    enqueue(AppEntry("Unlock BYD", packageName, tgtUrl, "", ""))
+                    enqueue(AppEntry("Upgrade Lab", packageName, tgtUrl, "", ""))
                 } else {
                     toast("Você já está na versão mais recente (v$own)")
                 }
@@ -410,7 +410,7 @@ class MainActivity : Activity() {
 
     private fun showHiddenToolsMenu() {
         val items = listOf(
-            "⬆ Procurar atualização do Unlock BYD agora" to { checkUpdatesNow() },
+            "⬆ Procurar atualização do Upgrade Lab agora" to { checkUpdatesNow() },
             "📷 Teste de câmeras" to { startActivity(Intent(this, CameraTestActivity::class.java)); Unit },
             "🛡 Vigia (teste): manter acordada com o carro desligado" to { showVigiaTest() },
             "🎛 Controles do carro (teste): trancar, ar, janelas" to { showCarCtlTest() },
@@ -564,10 +564,10 @@ class MainActivity : Activity() {
             val sv = Store.selfVersion()
             runOnUiThread {
                 selfLatestVc = sv.first; selfUrl = sv.second; renderCatalog(entries)
-                // Versão nova do Unlock BYD: com Device Owner, atualiza sozinho assim que a loja abre.
+                // Versão nova do Upgrade Lab: com Device Owner, atualiza sozinho assim que a loja abre.
                 if (!selfAutoTried && selfLatestVc > ownVersionCode() && selfUrl.isNotEmpty() && dpm.isDeviceOwnerApp(packageName)) {
                     selfAutoTried = true
-                    enqueue(AppEntry("Unlock BYD", packageName, selfUrl, "", ""))
+                    enqueue(AppEntry("Upgrade Lab", packageName, selfUrl, "", ""))
                 }
             }
         }.start()
@@ -595,7 +595,7 @@ class MainActivity : Activity() {
         all.setOnClickListener { enqueueAll(visible) }
         container.addView(all)
 
-        // Carros com sistema Google: botão pra liberar a instalação de apps pelo próprio Unlock BYD.
+        // Carros com sistema Google: botão pra liberar a instalação de apps pelo próprio Upgrade Lab.
         if (Store.grupo(this) == "byd_google") {
             val lib = Button(this); lib.text = "✓ Liberar instalação nesta loja"; styleBtn(lib, SURFACE2, TEXT)
             lib.background = rounded(SURFACE2, 10, 1, BORDER); lib.setTextColor(TEXT)
@@ -657,7 +657,7 @@ class MainActivity : Activity() {
                 } else {
                     android.app.AlertDialog.Builder(this)
                         .setTitle("Aplicativo bloqueado")
-                        .setMessage("Este aplicativo não pode ser desinstalado da multimídia. Para desinstalá-lo, solicite à Unlock BYD a retirada do bloqueio.")
+                        .setMessage("Este aplicativo não pode ser desinstalado da multimídia. Para desinstalá-lo, solicite à Upgrade Lab a retirada do bloqueio.")
                         .setPositiveButton("Entendi", null)
                         .show()
                 }
@@ -781,14 +781,14 @@ class MainActivity : Activity() {
         icon.background = rounded(0xFFFFFFFF.toInt(), 12); icon.setPadding(dp(6), dp(6), dp(6), dp(6)); icon.setImageResource(R.mipmap.ic_launcher)
         val info = LinearLayout(this); info.orientation = LinearLayout.VERTICAL
         val ilp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f); ilp.leftMargin = dp(12); ilp.rightMargin = dp(10); info.layoutParams = ilp
-        info.addView(tv("Unlock BYD", 14.5f, TEXT, true))
+        info.addView(tv("Upgrade Lab", 14.5f, TEXT, true))
         info.addView(tv("Aplicativo da loja", 12f, MUTED).apply { setPadding(0, dp(3), 0, 0) })
         val st = tv(if (updatable) "Atualização disponível" else "Instalado · atualizado", 11f, if (updatable) ACCENT else GREEN).apply { setPadding(0, dp(4), 0, 0) }
         statusViews[packageName] = st; info.addView(st)
         card.addView(icon); card.addView(info)
         if (updatable) {
             val btn = Button(this); btn.text = "Atualizar"; styleBtn(btn, ACCENT, 0xFF04201D.toInt())
-            btn.setOnClickListener { enqueue(AppEntry("Unlock BYD", packageName, selfUrl, "", "")) }
+            btn.setOnClickListener { enqueue(AppEntry("Upgrade Lab", packageName, selfUrl, "", "")) }
             card.addView(btn)
         }
         return card
@@ -914,7 +914,7 @@ class MainActivity : Activity() {
     private fun avisoFifaBloqueado() {
         android.app.AlertDialog.Builder(this)
             .setTitle("FIFA 26 indisponível")
-            .setMessage("O FIFA 26 é incompatível com o GTA. Antes era oferecida a opção de instalar o FIFA 26 primeiro e depois o GTA, para os dois funcionarem. Como o GTA foi instalado primeiro, não é mais possível baixar o FIFA 26.\n\nQualquer dúvida, entre em contato com a Unlock BYD.")
+            .setMessage("O FIFA 26 é incompatível com o GTA. Antes era oferecida a opção de instalar o FIFA 26 primeiro e depois o GTA, para os dois funcionarem. Como o GTA foi instalado primeiro, não é mais possível baixar o FIFA 26.\n\nQualquer dúvida, entre em contato com a Upgrade Lab.")
             .setPositiveButton("Entendi", null)
             .show()
     }
@@ -1277,7 +1277,7 @@ class MainActivity : Activity() {
     private fun showAutostart() {
         android.app.AlertDialog.Builder(this)
             .setTitle("Início automático")
-            .setMessage("Religa o início automático do Unlock BYD — necessário para a loja continuar atualizando os apps sozinha depois de cada versão. Abre a tela da BYD e liga o botão do app automaticamente.")
+            .setMessage("Religa o início automático do Upgrade Lab — necessário para a loja continuar atualizando os apps sozinha depois de cada versão. Abre a tela da BYD e liga o botão do app automaticamente.")
             .setPositiveButton("Reativar agora") { _, _ ->
                 if (!Store.autostartAllowed(applicationContext)) { toast("Início automático é só para BYD simples (este carro é ${Store.grupo(applicationContext)})"); return@setPositiveButton }
                 toast("Reativando…")

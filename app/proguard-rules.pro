@@ -1,5 +1,5 @@
 # ============================================================================
-#  Unlock BYD - regras de ofuscacao (R8)
+#  Upgrade Lab - regras de ofuscacao (R8)
 #  Objetivo: embaralhar o NOSSO codigo (com.euler.catalog) e preservar as
 #  bibliotecas sensiveis, senao ADB/cluster/auto-update quebram.
 # ============================================================================
