@@ -6,6 +6,13 @@ workers_dev = true
 # Mantém variáveis criadas pelo painel do Cloudflare (o SECRET é "secret" e já é mantido).
 keep_vars = true
 
+# Domínio próprio (zona upgradelab.com.br no mesmo Cloudflare). O endereço workers.dev continua ativo de reserva.
+routes = [
+  { pattern = "api.upgradelab.com.br", custom_domain = true },
+  { pattern = "painel.upgradelab.com.br", custom_domain = true },
+  { pattern = "app.upgradelab.com.br", custom_domain = true },
+]
+
 [[kv_namespaces]]
 binding = "KV"
 id = "b9adb2a62add483b94a5088dac10a9b2"   # UBYD

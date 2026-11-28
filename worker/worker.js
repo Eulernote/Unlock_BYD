@@ -193,6 +193,9 @@ async function handle(request, env){
     const url = new URL(request.url);
     const p = url.pathname;
 
+    // app.upgradelab.com.br abre direto o app do cliente (PWA em /c).
+    if(url.hostname === 'app.upgradelab.com.br' && (p === '/' || p === '/index.html')) return Response.redirect(url.origin + '/c', 302);
+
     // arquivos públicos (o carro baixa daqui; não exige login)
     if(request.method === 'GET' || request.method === 'HEAD'){
       if(p === '/catalog.json' || p === '/app_version.json') return serveR2(env, p.slice(1), request);
