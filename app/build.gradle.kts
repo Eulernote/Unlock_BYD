@@ -23,8 +23,8 @@ android {
         // targetSdk 25 (v78): igual ao Electro e ao Overdrive — o firmware BYD só entrega as permissões
         // internas (ACC, bateria, ar) para apps nesse modo. Teste no Dolphin GS.
         targetSdk = 25
-        versionCode = 129
-        versionName = "13.6"
+        versionCode = 130
+        versionName = "13.7"
 
         // Multimídias dos carros são arm64 — limita os .so nativos (sherpa-onnx) a essa ABI.
         ndk {
@@ -67,7 +67,6 @@ android {
 }
 
 dependencies {
-    implementation("androidx.work:work-runtime:2.9.1")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     // Cliente ADB: shell no próprio carro via 127.0.0.1:5555 (Device Owner sem notebook, cluster).
     implementation("dev.mobile:dadb:1.2.10")

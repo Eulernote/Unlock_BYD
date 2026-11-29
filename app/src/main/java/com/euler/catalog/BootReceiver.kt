@@ -3,36 +3,28 @@ package com.euler.catalog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequest
-import androidx.work.PeriodicWorkRequest
-import androidx.work.WorkManager
-import java.util.concurrent.TimeUnit
 
 /**
- * Carro ligou (ou o app acabou de ser atualizado): faz uma checagem logo que houver internet
- * e garante que a checagem periódica (15 min) continua agendada.
+ * Carro ligou (ou o app acabou de ser atualizado): garante o MonitorService ligado. A checagem
+ * periódica (revogação/atualização) roda dentro do MonitorService — sem WorkManager, que quebra
+ * nesta ROM BYD (getProcessName null) e bloqueava o update.
  */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent?) {
         if (MonitorService.enabled(ctx)) MonitorService.sync(ctx, true)
         try {
             if (!Store.isOnboarded(ctx)) return
+            // Sobe o serviço (ele cuida das checagens). E dispara uma checagem imediata em segundo plano.
             schedule(ctx.applicationContext, now = true)
-        } catch (e: Exception) {}
+        } catch (_: Exception) {}
     }
 
     companion object {
         fun schedule(ctx: Context, now: Boolean) {
-            val net = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-            val wm = WorkManager.getInstance(ctx)
-            wm.enqueueUniquePeriodicWork("ubyd-check", ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequest.Builder(CheckWorker::class.java, 15, TimeUnit.MINUTES).setConstraints(net).build())
-            if (now) wm.enqueueUniqueWork("ubyd-check-now", ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequest.Builder(CheckWorker::class.java).setConstraints(net).setInitialDelay(20, TimeUnit.SECONDS).build())
+            // O serviço (sempre ligado quando habilitado) roda a checagem periódica. Aqui só garantimos
+            // que ele está de pé e, se now, disparamos uma checagem imediata em segundo plano.
+            try { if (MonitorService.enabled(ctx)) MonitorService.sync(ctx, true) } catch (_: Exception) {}
+            if (now) Thread { try { Checker.runOnce(ctx) } catch (_: Throwable) {} }.start()
         }
     }
 }

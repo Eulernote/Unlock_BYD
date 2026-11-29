@@ -22,6 +22,8 @@ object AudioMic {
     @Volatile private var running = false
     @Volatile private var prepared = false
     private var thread: Thread? = null
+    // Referência ao AudioRecord ativo, para liberar DE VERDADE no stop() e nunca vazar o mic no audioserver.
+    @Volatile private var active: AudioRecord? = null
 
     private fun prepare(ctx: Context) {
         try { (ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager).isMicrophoneMute = false } catch (_: Throwable) {}
@@ -81,6 +83,7 @@ object AudioMic {
                 if (total <= 0) { diag = "fonte $src@$rate: estado=$state, sem frames"; try { rec.stop() } catch (_: Throwable) {}; rel(rec); continue }
                 Log.i(TAG, "microfone ok fonte $src @ $rate (pico $maxAbs, bytes $total)")
                 running = true
+                active = rec
                 val down = rate / 16000
                 thread = Thread {
                     val inBuf = ByteArray(if (rate == 48000) 1920 else 640)
@@ -91,7 +94,7 @@ object AudioMic {
                             if (dc.state() != DataChannel.State.OPEN) break
                             if (!sendDown(dc, inBuf, n, down)) break
                         }
-                    } finally { try { rec.stop() } catch (_: Throwable) {}; rel(rec) }
+                    } finally { try { rec.stop() } catch (_: Throwable) {}; rel(rec); if (active === rec) active = null }
                 }.apply { isDaemon = true; start() }
                 return "ok (fonte $src @ $rate Hz)"
             }
@@ -165,5 +168,11 @@ object AudioMic {
         return sb.toString()
     }
 
-    fun stop() { running = false; thread = null }
+    fun stop() {
+        running = false
+        thread = null
+        // Libera o AudioRecord na hora (não espera a thread) — garante que o mic é devolvido ao sistema.
+        val a = active; active = null
+        if (a != null) { try { a.stop() } catch (_: Throwable) {}; try { a.release() } catch (_: Throwable) {} }
+    }
 }

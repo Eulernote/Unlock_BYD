@@ -126,6 +126,7 @@ class MonitorService : Service() {
         } catch (_: Exception) {}
         connect()
         ui.postDelayed(pinger, 30_000)
+        ui.postDelayed(checkTick, 25_000)
         ui.postDelayed(teleTick, 5_000)
         try { wakeLock = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "UnlockBYD:vigia").apply { setReferenceCounted(false) } } catch (_: Exception) {}
         ui.postDelayed(wakeTick, 8_000)
@@ -210,6 +211,15 @@ class MonitorService : Service() {
             // Só tenta se há rede — assim um carro com internet nunca fica "offline" esperando o backoff.
             if (running && ws == null && temRede()) { Log.i(TAG, "pinger: sem socket, reconectando"); connect() }
             if (running) ui.postDelayed(this, 30_000)
+        }
+    }
+
+    // Checagem periódica (revogação/atualização) — antes era WorkManager (que quebra nesta ROM e
+    // bloqueava o update). Agora roda aqui: 1ª vez ~25 s após subir, depois a cada 15 min.
+    private val checkTick = object : Runnable {
+        override fun run() {
+            Thread { try { Checker.runOnce(applicationContext) } catch (_: Throwable) {} }.start()
+            if (running) ui.postDelayed(this, 15 * 60_000L)
         }
     }
 

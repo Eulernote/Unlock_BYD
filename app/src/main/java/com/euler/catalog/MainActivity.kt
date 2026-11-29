@@ -28,11 +28,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.work.Constraints
-import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.PeriodicWorkRequest
-import androidx.work.WorkManager
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -214,8 +209,9 @@ class MainActivity : Activity() {
     }
 
     private fun scheduleDailyCheck() {
+        // Abrir o app dispara uma checagem/atualização agora (a periódica roda no MonitorService).
         try {
-            BootReceiver.schedule(applicationContext, now = false)
+            BootReceiver.schedule(applicationContext, now = true)
         } catch (e: Exception) {}
     }
 
