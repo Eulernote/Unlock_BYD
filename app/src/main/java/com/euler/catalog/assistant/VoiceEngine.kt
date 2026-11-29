@@ -213,12 +213,20 @@ class VoiceEngine(
             }
             // Garante permissão/AppOps do microfone pelo shell do carro ANTES de abrir.
             val permInfo = preparaMicPeloShell()
-            val pick = try { openLiveMic() } catch (e: Throwable) {
+            var pick = try { openLiveMic() } catch (e: Throwable) {
                 rec.close(); onError("Erro ao abrir o microfone: ${e.message}"); return@Thread
+            }
+            // Mic travado: tenta reiniciar o audioserver sozinho (sem reboot) e abre de novo, antes
+            // de desistir. É o que resolve o caso "trava e não volta nem desligando o carro".
+            if (pick == null) {
+                CrashLog.stage(ctx, "mic: travado -> destravando (reconhecedor do sistema)")
+                val rz = try { com.euler.catalog.MicUnstick.kick(ctx) } catch (e: Throwable) { "falhou: ${e.message}" }
+                CrashLog.stage(ctx, "mic: unstick -> $rz")
+                pick = try { openLiveMic() } catch (_: Throwable) { null }
             }
             if (pick == null) {
                 rec.close()
-                onError("Mic travou (permissao/appops OK). Reinicie a multimidia e tente. $permInfo")
+                onError("Microfone travado. Tentei destravar e não voltou — toque de novo em alguns segundos. $permInfo")
                 return@Thread
             }
             val audio = pick.rec

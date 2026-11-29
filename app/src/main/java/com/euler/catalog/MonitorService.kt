@@ -76,6 +76,13 @@ class MonitorService : Service() {
         when { c == null -> "nenhuma"; c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"; c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "dados"; c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "vpn"; else -> "outra" }
     } catch (_: Exception) { "?" }
 
+    /** true se há alguma rede ativa com internet. Usado pela vigia de reconexão. */
+    private fun temRede(): Boolean = try {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val c = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        c != null && c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } catch (_: Exception) { true } // na dúvida, tenta reconectar
+
     /** Vigia (v81, método do Electro): a cada 20 s pede ao módulo de energia para não desligar a multimídia. */
     private val wakeTick = object : Runnable {
         override fun run() {
@@ -199,6 +206,9 @@ class MonitorService : Service() {
             try { ws?.send("ping") } catch (_: Exception) {}
             // Sem "pong" do servidor há 75 s = conexão morta (o servidor responde todo "ping" na hora).
             if (ws != null && lastPong > 0 && System.currentTimeMillis() - lastPong > 75_000) reconnectNow("sem resposta do servidor")
+            // Vigia: se por algum motivo ficamos sem socket (reconnect perdido, backoff longo), reconecta já.
+            // Só tenta se há rede — assim um carro com internet nunca fica "offline" esperando o backoff.
+            if (running && ws == null && temRede()) { Log.i(TAG, "pinger: sem socket, reconectando"); connect() }
             if (running) ui.postDelayed(this, 30_000)
         }
     }
@@ -233,7 +243,9 @@ class MonitorService : Service() {
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 // 403 = monitoramento desligado/carro inativo no painel: não insiste, o register desliga o serviço.
                 dropped(webSocket, "falha ${response?.code ?: ""} ${t.message}")
-                if (response?.code == 403) backoff = 10 * 60_000L
+                // 403 (monitoramento desligado) não insiste rápido, mas 1 min — não 10 — pra não ficar
+                // "offline" por muito tempo quando o 403 é só um deploy do worker em andamento.
+                if (response?.code == 403) backoff = 60_000L
             }
         })
     }
@@ -248,6 +260,17 @@ class MonitorService : Service() {
             "car_on" -> {
                 if (Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar"); return }
                 Thread { val ok = byd.powerOn(applicationContext); reply(ok, if (ok) "Ligando o veículo" else "Não consegui ligar o veículo") }.start(); return
+            }
+            "mic_reset" -> {
+                // Destrava replicando o que a busca por voz do YouTube faz (reconhecedor do sistema).
+                Thread {
+                    try { AudioMic.stop() } catch (_: Throwable) {}
+                    val r = MicUnstick.kick(applicationContext)
+                    reply(true, "Microfone: $r")
+                }.start(); return
+            }
+            "reboot_unit" -> {
+                Thread { val r = AdbShell.rebootUnit(applicationContext); reply(r.ok, r.output) }.start(); return
             }
             "win_open", "win_close", "win_stop", "win_vent" -> {
                 Thread {
@@ -300,7 +323,9 @@ class MonitorService : Service() {
         LiveCam.stopAll()
         if (!running) return
         val wait = backoff
-        backoff = (backoff * 2).coerceAtMost(5 * 60_000L)
+        // Teto baixo (20 s): com internet, o carro reconecta rápido e nunca fica "offline" minutos a fio.
+        // Mesmo se este reconnect agendado se perder, o pinger (30 s) reconecta assim que vir socket nulo.
+        backoff = (backoff * 2).coerceAtMost(20_000L)
         ui.postDelayed({ if (running && ws == null) connect() }, wait)
     }
 

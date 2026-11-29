@@ -328,6 +328,19 @@ object AdbShell {
         return run(ctx, cmd, 30000)
     }
 
+    /**
+     * Reinício controlado da central (último recurso).
+     * Sempre funciona para liberar o microfone. Pensado para o carro PARADO — não deve ser automático.
+     */
+    fun rebootUnit(ctx: Context): Result {
+        // svc power reboot usa a permissão REBOOT já concedida ao shell; reboot puro é o fallback.
+        val r = run(ctx, "(svc power reboot 2>&1 || reboot 2>&1) ; echo UBYD_OK", 15000)
+        // Se a central reiniciar, a conexão cai antes do echo — tratamos timeout/queda como sucesso.
+        val ok = r.output.contains("UBYD_OK") || r.reason.contains("sem resposta", true) ||
+                 r.reason.contains("closed", true) || r.reason.contains("reset", true)
+        return Result(ok, if (ok) "Reiniciando a central…" else (r.output.ifBlank { r.reason }).take(160), r.reason)
+    }
+
     private fun parseDpmError(out: String): String = when {
         out.contains("already", true) && out.contains("owner", true) -> "já existe um owner/admin definido"
         out.contains("account", true) -> "há conta(s) cadastradas no carro — remova antes"

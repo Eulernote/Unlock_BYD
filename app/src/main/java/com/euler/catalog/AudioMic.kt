@@ -44,7 +44,9 @@ object AudioMic {
             .setBufferSizeInBytes(buf)
             .build()
 
-    fun start(ctx: Context, dc: DataChannel): String {
+    fun start(ctx: Context, dc: DataChannel): String = start(ctx, dc, true)
+
+    private fun start(ctx: Context, dc: DataChannel, allowReset: Boolean): String {
         stop()
         if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             prepared = false; prepare(ctx); return "liberei a permissão do microfone — toque em Ouvir de novo"
@@ -93,6 +95,12 @@ object AudioMic {
                 }.apply { isDaemon = true; start() }
                 return "ok (fonte $src @ $rate Hz)"
             }
+        }
+        // Nenhuma fonte entregou áudio: pode ser o mic travado (handle preso no audioserver depois
+        // que a BYD matou um app no meio da captura). Reinicia o audioserver uma vez e tenta de novo.
+        if (allowReset) {
+            try { MicUnstick.kick(ctx) } catch (_: Throwable) {}
+            return start(ctx, dc, false)
         }
         return diag + diagExtra(ctx)
     }
