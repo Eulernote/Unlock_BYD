@@ -293,6 +293,28 @@ async function handle(request, env){
       return json({allowed:false});
     }
 
+    // --- diagnóstico enviado pelo carro (sem login): queda do app, microfone, teste de pronúncia (v131) ---
+    if(p === '/api/diag' && request.method === 'POST'){
+      const b = await request.json().catch(()=>({}));
+      const id = String(b.id||'').trim();
+      if(!id) return json({ok:false}, 400);
+      const c = await getCar(env, id);
+      if(!c) return json({ok:false});
+      const type = ['crash','mic','pronuncia','info'].indexOf(String(b.type)) >= 0 ? String(b.type) : 'info';
+      const text = String(b.text||'').slice(0, 9000);
+      if(!text) return json({ok:false});
+      try {
+        const cur = (await env.KV.get('diag:'+id, {type:'json'})) || [];
+        const now = Date.now();
+        const last = cur[0];
+        // mesmo relatório repetido em menos de 1 min: não grava de novo (economiza escrita no KV)
+        if(last && last.t === type && last.text === text && now - last.at < 60000) return json({ok:true, dup:true});
+        cur.unshift({t:type, vc: parseInt(b.vc)||0, at: now, text: text});
+        await env.KV.put('diag:'+id, JSON.stringify(cur.slice(0, 15)));
+      } catch(e){ return json({ok:false}); }
+      return json({ok:true});
+    }
+
     // --- resultado de um comando, reportado pelo carro (sem login) ---
     if(p === '/api/cmd-result' && request.method === 'POST'){
       const b = await request.json().catch(()=>({}));
@@ -319,6 +341,19 @@ async function handle(request, env){
     // --- endpoints do painel (exigem login) ---
     const user = await authUser(env, request);
     { const mres = await handleMonitorStaff(request, env, p, user, H); if(mres) return mres; }
+
+    if(p === '/api/diag' && request.method === 'GET'){
+      if(!user) return json({error:'unauth'}, 401);
+      const id = String(url.searchParams.get('id')||'');
+      const items = ((await env.KV.get('diag:'+id, {type:'json'})) || []).map(x => ({t:x.t, vc:x.vc, when: fmt(x.at), text:x.text}));
+      return json({items: items});
+    }
+    if(p === '/api/diag-clear' && request.method === 'POST'){
+      if(!user) return json({error:'unauth'}, 401);
+      const b = await request.json().catch(()=>({}));
+      await env.KV.delete('diag:'+String(b.id||''));
+      return json({ok:true});
+    }
 
     if(p === '/api/cars' && request.method === 'GET'){
       if(!user) return json({error:'unauth'}, 401);
@@ -784,7 +819,8 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  T.hist='<div id="d-log"></div>';
  // Abas: abre na última usada (fica nela depois de uma ação que reabre a ficha).
  T.bat='<div id="d-tele"></div>';
- var TABS=[['plano','Assinatura'],['mon','Monitoramento'],['bat','Bateria'],['dono','Device Owner'],['hist','Histórico'],['teste','Teste · Excluir']];
+ T.diag='<div id="d-diag" style="font-size:12.5px;color:var(--faint)">Carregando…</div>';
+ var TABS=[['plano','Assinatura'],['mon','Monitoramento'],['bat','Bateria'],['dono','Device Owner'],['hist','Histórico'],['diag','Diagnóstico'],['teste','Teste · Excluir']];
  if(DCAR!==c.id){DCAR=c.id;DTAB='plano';}
  if(!DTAB||!T[DTAB])DTAB='plano';
  document.getElementById('d-tabs').innerHTML=TABS.map(function(t){return '<span class="chip'+(t[0]===DTAB?' on':'')+'" data-t="'+t[0]+'" onclick="detailTab(\\''+t[0]+'\\')">'+t[1]+'</span>';}).join('');
@@ -792,8 +828,25 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  var log=(c.log||[]).slice().reverse();var dl=document.getElementById('d-log');
  if(!log.length){dl.innerHTML='<div class="empty">Nenhuma ação ainda — registrado '+c.reg+', aguardando aprovação.</div>';}
  else{dl.innerHTML=log.map(function(e){var col=userColor(e.by);return '<div class="logrow"><span class="logact '+e.cls+'">'+e.acao+'</span><span class="logby">por <span style="color:'+col+';font-weight:650">'+e.by+'</span></span><span class="logwhen">'+e.when+'</span></div>';}).join('');}
- document.getElementById('detail').style.display='flex';planPreview();loadMon(c.id);var te=document.getElementById('d-tele');if(te&&window.teleWidget)teleWidget(te,function(h){return api('/api/tele?id='+encodeURIComponent(c.id)+'&h='+h);},{admin:true});}
+ document.getElementById('detail').style.display='flex';planPreview();loadMon(c.id);loadDiag(c.id);var te=document.getElementById('d-tele');if(te&&window.teleWidget)teleWidget(te,function(h){return api('/api/tele?id='+encodeURIComponent(c.id)+'&h='+h);},{admin:true});}
 var DTAB='plano',DCAR=null;
+// Diagnóstico (v131): relatórios que o carro manda — queda do app, microfone, teste de pronúncia do Hey Up.
+var DIAGN={crash:['💥 Queda do app','#ef5350'],mic:['🎤 Microfone','#f2c25b'],pronuncia:['🗣 Teste de pronúncia','#2bb0a6'],info:['ℹ Info','#9aa0a6']},DIAGD=[];
+function loadDiag(id){var el=document.getElementById('d-diag');if(!el)return;
+ api('/api/diag?id='+encodeURIComponent(id)).then(function(r){
+  DIAGD=(r&&r.items)||[];
+  if(!DIAGD.length){el.innerHTML='<div class="empty">Nenhum relatório ainda. Aparece aqui quando o app cair, quando o microfone falhar ou quando você usar “Testar pronúncia” no Hey Up.</div>';return;}
+  el.innerHTML='<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:8px"><button class="btn" style="background:var(--surface2);color:var(--muted);border:1px solid var(--border);padding:6px 12px" onclick="loadDiag(\\''+id+'\\')">Atualizar</button><button class="btn" style="background:transparent;color:var(--red);border:1px solid var(--red);padding:6px 12px" onclick="clearDiag(\\''+id+'\\')">Limpar</button></div>'+
+   DIAGD.map(function(x,i){var n=DIAGN[x.t]||DIAGN.info;return '<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px">'+
+    '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><b style="color:'+n[1]+'">'+n[0]+'</b><span style="color:var(--faint)">'+esc(x.when)+(x.vc?(' · v'+x.vc):'')+'</span></div>'+
+    '<pre style="white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px;line-height:1.45;max-height:320px;overflow:auto;color:var(--text)">'+esc(x.text)+'</pre>'+
+    '<button class="btn" style="margin-top:8px;background:var(--surface2);color:var(--text);border:1px solid var(--border);padding:6px 12px" onclick="copyDiag('+i+',this)">Copiar</button></div>';}).join('');
+ }).catch(function(){el.textContent='Não consegui carregar os relatórios.';});}
+function copyDiag(i,b){var x=DIAGD[i];if(!x)return;var t=(DIAGN[x.t]||DIAGN.info)[0]+' · '+x.when+(x.vc?(' · v'+x.vc):'')+'\\n'+x.text;
+ var ok=function(){b.textContent='Copiado ✓';setTimeout(function(){b.textContent='Copiar';},1500);};
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,function(){fallbackCopy(t);ok();});else{fallbackCopy(t);ok();}}
+function fallbackCopy(t){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy');}catch(e){}document.body.removeChild(a);}
+function clearDiag(id){if(!confirm('Apagar os relatórios de diagnóstico deste veículo?'))return;api('/api/diag-clear',{method:'POST',body:{id:id}}).then(function(){loadDiag(id);});}
 function detailTab(t){DTAB=t;document.querySelectorAll('#d-tabs .chip').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-t')===t);});
  document.querySelectorAll('#d-actions .dpane').forEach(function(x){x.style.display=x.getAttribute('data-t')===t?'block':'none';});}
 var monCodeTimer=null;

@@ -355,7 +355,7 @@ const MANIFEST = {
 
 // Service worker: só guarda a "casca" (página + ícones) pra abrir rápido; a API sempre vai na rede.
 const SW_JS = `
-const V = 'ubyd-c-19';
+const V = 'ubyd-c-20';
 const SHELL = ['/c/', '/c/manifest.webmanifest', '/c/icon-192.png', '/c/icon-512.png', '/c/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -656,7 +656,7 @@ function startLive(i){var c=CARS[i];if(!c)return;var L={i:i,done:false,ice:[]};L
    setGrid(L,m.layout==='strip4'?m.tiles:null);
    var sz=$('sz-'+i);if(sz&&m.size)sz.value=m.size;}
   else if(m.t==='stats'){L.car=m;}
-  else if(m.t==='error'){L.got=true;clearTimeout(L.wd);ov(i,m.code==='lowbat'?'🛡 Câmeras indisponíveis: bateria de tração abaixo de 5%. Carregue o carro para voltar a ver as câmeras.':'O carro avisou: '+(m.msg||'erro'));if(m.code==='lowbat')stopLive();}
+  else if(m.t==='error'){L.got=true;clearTimeout(L.wd);var em=m.code==='lowbat'?'🛡 Câmeras indisponíveis: bateria de tração abaixo de 5%. Carregue o carro para voltar a ver as câmeras.':'O carro avisou: '+(m.msg||'erro');ov(i,em);if(m.code==='lowbat'||m.code==='crashloop')stopLive(em);}
  };
  ws.onclose=function(ev){if(!L.done)stopLive(ev.code===1006?'Sem conexão com o servidor. Toque em Ver ao vivo para tentar de novo.':'Conexão encerrada. Toque em Ver ao vivo para tentar de novo.');};
  L.timer=setTimeout(function(){stopLive('Sessão encerrada após 5 minutos (para economizar dados). Toque para ver de novo.');},5*60*1000);
