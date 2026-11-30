@@ -25,6 +25,8 @@ class BootReceiver : BroadcastReceiver() {
             // que ele está de pé e, se now, disparamos uma checagem imediata em segundo plano.
             try { if (MonitorService.enabled(ctx)) MonitorService.sync(ctx, true) } catch (_: Exception) {}
             try { KeepAliveJob.schedule(ctx) } catch (_: Throwable) {}
+            // v133: e uma checagem extra assim que a rede subir (como o "ubyd-check-now" do WorkManager).
+            if (now) try { KeepAliveJob.scheduleNow(ctx) } catch (_: Throwable) {}
             if (now) Thread {
                 try { CrashReport.flush(ctx) } catch (_: Throwable) {}
                 try { Checker.runOnce(ctx) } catch (_: Throwable) {}

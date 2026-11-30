@@ -25,6 +25,23 @@ class KeepAliveJob : JobService() {
         private const val JOB_ID = 4311
         private const val PERIOD_MS = 15 * 60_000L
 
+        private const val JOB_NOW = 4312
+
+        /**
+         * Checagem única "assim que tiver internet" (o que o "ubyd-check-now" do WorkManager fazia):
+         * no boot a rede do carro demora a subir; esta espera a conexão e roda a checagem.
+         */
+        fun scheduleNow(ctx: Context) {
+            val app = ctx.applicationContext
+            val js = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
+            val info = JobInfo.Builder(JOB_NOW, ComponentName(app, KeepAliveJob::class.java))
+                .setMinimumLatency(20_000L)
+                .setOverrideDeadline(10 * 60_000L)   // mesmo sem rede detectada, roda em até 10 min
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .build()
+            try { js.schedule(info) } catch (_: Throwable) {}
+        }
+
         fun schedule(ctx: Context) {
             val app = ctx.applicationContext
             val js = app.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
@@ -42,8 +59,10 @@ class KeepAliveJob : JobService() {
         val app = applicationContext
         try { if (MonitorService.enabled(app)) MonitorService.sync(app, true) } catch (_: Throwable) {}
         Thread {
-            try { if (Store.isOnboarded(app)) Checker.runOnce(app) } catch (_: Throwable) {}
-            try { jobFinished(params, false) } catch (_: Throwable) {}
+            // Sem resposta do servidor (rede ainda subindo): pede para o sistema tentar de novo com
+            // espera crescente, como o "retry" do WorkManager. Só no job periódico.
+            val ok = try { !Store.isOnboarded(app) || Checker.runOnce(app) } catch (_: Throwable) { false }
+            try { jobFinished(params, !ok && params?.jobId == JOB_ID) } catch (_: Throwable) {}
         }.start()
         return true
     }
