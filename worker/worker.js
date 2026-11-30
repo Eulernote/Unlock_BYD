@@ -300,7 +300,7 @@ async function handle(request, env){
       if(!id) return json({ok:false}, 400);
       const c = await getCar(env, id);
       if(!c) return json({ok:false});
-      const type = ['crash','mic','pronuncia','info'].indexOf(String(b.type)) >= 0 ? String(b.type) : 'info';
+      const type = ['crash','mic','pronuncia','info','teste'].indexOf(String(b.type)) >= 0 ? String(b.type) : 'info';
       const text = String(b.text||'').slice(0, 9000);
       if(!text) return json({ok:false});
       try {
@@ -310,7 +310,7 @@ async function handle(request, env){
         // mesmo relatório repetido em menos de 1 min: não grava de novo (economiza escrita no KV)
         if(last && last.t === type && last.text === text && now - last.at < 60000) return json({ok:true, dup:true});
         cur.unshift({t:type, vc: parseInt(b.vc)||0, at: now, text: text});
-        await env.KV.put('diag:'+id, JSON.stringify(cur.slice(0, 15)));
+        await env.KV.put('diag:'+id, JSON.stringify(cur.slice(0, 40)));   // v133: 40 (sessão de teste gera muitos)
       } catch(e){ return json({ok:false}); }
       return json({ok:true});
     }
@@ -831,12 +831,12 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  document.getElementById('detail').style.display='flex';planPreview();loadMon(c.id);loadDiag(c.id);var te=document.getElementById('d-tele');if(te&&window.teleWidget)teleWidget(te,function(h){return api('/api/tele?id='+encodeURIComponent(c.id)+'&h='+h);},{admin:true});}
 var DTAB='plano',DCAR=null;
 // Diagnóstico (v131): relatórios que o carro manda — queda do app, microfone, teste de pronúncia do Hey Up.
-var DIAGN={crash:['💥 Queda do app','#ef5350'],mic:['🎤 Microfone','#f2c25b'],pronuncia:['🗣 Teste de pronúncia','#2bb0a6'],info:['ℹ Info','#9aa0a6']},DIAGD=[];
+var DIAGN={crash:['💥 Queda do app','#ef5350'],mic:['🎤 Microfone','#f2c25b'],pronuncia:['🗣 Teste de pronúncia','#2bb0a6'],info:['ℹ Info','#9aa0a6'],teste:['🧪 Teste','#4f8cff']},DIAGD=[];
 function loadDiag(id){var el=document.getElementById('d-diag');if(!el)return;
  api('/api/diag?id='+encodeURIComponent(id)).then(function(r){
   DIAGD=(r&&r.items)||[];
   if(!DIAGD.length){el.innerHTML='<div class="empty">Nenhum relatório ainda. Aparece aqui quando o app cair, quando o microfone falhar ou quando você usar “Testar pronúncia” no Hey Up.</div>';return;}
-  el.innerHTML='<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:8px"><button class="btn" style="background:var(--surface2);color:var(--muted);border:1px solid var(--border);padding:6px 12px" onclick="loadDiag(\\''+id+'\\')">Atualizar</button><button class="btn" style="background:transparent;color:var(--red);border:1px solid var(--red);padding:6px 12px" onclick="clearDiag(\\''+id+'\\')">Limpar</button></div>'+
+  el.innerHTML='<div style="display:flex;justify-content:flex-end;gap:8px;margin-bottom:8px"><button class="btn" style="background:var(--surface2);color:var(--text);border:1px solid var(--border);padding:6px 12px" onclick="copyAllDiag(this)">Copiar tudo</button><button class="btn" style="background:var(--surface2);color:var(--muted);border:1px solid var(--border);padding:6px 12px" onclick="loadDiag(\\''+id+'\\')">Atualizar</button><button class="btn" style="background:transparent;color:var(--red);border:1px solid var(--red);padding:6px 12px" onclick="clearDiag(\\''+id+'\\')">Limpar</button></div>'+
    DIAGD.map(function(x,i){var n=DIAGN[x.t]||DIAGN.info;return '<div style="border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px">'+
     '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px"><b style="color:'+n[1]+'">'+n[0]+'</b><span style="color:var(--faint)">'+esc(x.when)+(x.vc?(' · v'+x.vc):'')+'</span></div>'+
     '<pre style="white-space:pre-wrap;word-break:break-word;margin:0;font-size:12px;line-height:1.45;max-height:320px;overflow:auto;color:var(--text)">'+esc(x.text)+'</pre>'+
@@ -844,6 +844,9 @@ function loadDiag(id){var el=document.getElementById('d-diag');if(!el)return;
  }).catch(function(){el.textContent='Não consegui carregar os relatórios.';});}
 function copyDiag(i,b){var x=DIAGD[i];if(!x)return;var t=(DIAGN[x.t]||DIAGN.info)[0]+' · '+x.when+(x.vc?(' · v'+x.vc):'')+'\\n'+x.text;
  var ok=function(){b.textContent='Copiado ✓';setTimeout(function(){b.textContent='Copiar';},1500);};
+ if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,function(){fallbackCopy(t);ok();});else{fallbackCopy(t);ok();}}
+function copyAllDiag(b){var t=DIAGD.map(function(x){return (DIAGN[x.t]||DIAGN.info)[0]+' · '+x.when+(x.vc?(' · v'+x.vc):'')+'\\n'+x.text;}).join('\\n\\n========\\n\\n');
+ var ok=function(){b.textContent='Copiado ✓';setTimeout(function(){b.textContent='Copiar tudo';},1500);};
  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(t).then(ok,function(){fallbackCopy(t);ok();});else{fallbackCopy(t);ok();}}
 function fallbackCopy(t){var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy');}catch(e){}document.body.removeChild(a);}
 function clearDiag(id){if(!confirm('Apagar os relatórios de diagnóstico deste veículo?'))return;api('/api/diag-clear',{method:'POST',body:{id:id}}).then(function(){loadDiag(id);});}
