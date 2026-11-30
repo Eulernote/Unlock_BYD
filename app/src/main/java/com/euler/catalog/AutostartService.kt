@@ -32,6 +32,13 @@ class AutostartService : AccessibilityService() {
 
     override fun onServiceConnected() {
         instance = this
+        // v131: o sistema liga este serviço sozinho quando a central inicia (não depende do aviso de
+        // boot que a BYD bloqueia). Aproveitamos para subir o monitoramento e o job de checagem.
+        try {
+            val app = applicationContext
+            if (MonitorService.enabled(app)) MonitorService.sync(app, true)
+            KeepAliveJob.schedule(app)
+        } catch (_: Throwable) {}
         // Início automático é só pra BYD simples (Google/Chery/Geely ficam de fora).
         if (!Store.autostartAllowed(applicationContext)) return
         // Auto-cura: toda vez que (re)conecta — inclusive logo após uma atualização — religa

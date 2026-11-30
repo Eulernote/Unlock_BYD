@@ -6,6 +6,8 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Log
+import com.euler.catalog.MicGate
+import com.euler.catalog.MicOpen
 import org.json.JSONObject
 import org.vosk.LibVosk
 import org.vosk.LogLevel
@@ -39,8 +41,8 @@ class VoiceEngine(
 
     private val WAKE = listOf("hey up", "ei up", "reup", "re up", "rê up", " up ")
 
-    class MicPick(val rec: AudioRecord, val sampleRate: Int, val channels: Int, val source: Int) {
-        fun desc() = "fonte=$source taxa=$sampleRate canais=$channels"
+    class MicPick(val rec: AudioRecord, val sampleRate: Int, val channels: Int, val source: Int, val device: String = "padrão") {
+        fun desc() = "fonte=$source taxa=$sampleRate canais=$channels entrada=$device"
     }
 
     private fun ensureModel() {
@@ -85,61 +87,23 @@ class VoiceEngine(
         return if (c > 0) sqrt(soma / c) else 0.0
     }
 
+    /** Relatório da última tentativa de abrir o mic (vai para o erro e para o teste de pronúncia). */
+    @Volatile var lastMicLog: String = ""; private set
+
     /**
-     * Abre o microfone de verdade: unmute + rate nativo + varredura fonte×taxa×canais lendo áudio real.
+     * Abre o microfone de verdade (v131: pelo MicOpen comum, que além de fonte × taxa × canais
+     * testa cada ENTRADA de áudio do aparelho e lembra a que funcionou).
      */
     private fun openLiveMic(): MicPick? {
-        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        var mutedAntes = "?"
-        try {
-            if (am != null) {
-                mutedAntes = am.isMicrophoneMute.toString()
-                am.isMicrophoneMute = false // tira o mute (suspeito nº1 de "inicia mas vem 0")
-            }
-        } catch (_: Throwable) {}
-        val nativo = try { am?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)?.toIntOrNull() ?: 0 } catch (_: Throwable) { 0 }
-        CrashLog.stage(ctx, "mic: unmute (antes=$mutedAntes), rateNativo=$nativo")
-
-        val nativoOuPad = if (nativo > 0) nativo else 48000
-        val mono = AudioFormat.CHANNEL_IN_MONO; val estereo = AudioFormat.CHANNEL_IN_STEREO
-        // Combinações mais prováveis (src, config, nCanais, taxa), em ordem — as que já funcionaram.
-        val preferidas = listOf(
-            intArrayOf(6, mono, 1, nativoOuPad), intArrayOf(6, mono, 1, 48000), intArrayOf(6, mono, 1, 16000),
-            intArrayOf(6, estereo, 2, nativoOuPad), intArrayOf(1, mono, 1, 48000), intArrayOf(1, mono, 1, 16000),
-            intArrayOf(7, mono, 1, 48000)
-        )
-        // Duas rodadas com AQUECIMENTO do HAL: o mic do carro às vezes demora a entregar o 1º frame
-        // (cold start) ou está brevemente ocupado. Entre as rodadas, tira o mute de novo e espera.
-        repeat(2) { rodada ->
-            for (c in preferidas) {
-                val src = c[0]; val cfg = c[1]; val cnt = c[2]; val sr = c[3]
-                val minBuf = AudioRecord.getMinBufferSize(sr, cfg, AudioFormat.ENCODING_PCM_16BIT)
-                if (minBuf <= 0) continue
-                val ar = try {
-                    AudioRecord(src, sr, cfg, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf * 4, sr * cnt))
-                } catch (_: Throwable) { continue }
-                if (ar.state != AudioRecord.STATE_INITIALIZED) { try { ar.release() } catch (_: Throwable) {}; continue }
-                var frames = 0; var pico = 0.0
-                try {
-                    ar.startRecording()
-                    val buf = ShortArray(minBuf)
-                    val t0 = System.currentTimeMillis()
-                    // espera até ~900ms pelo 1º frame (aquecimento), depois confirma alguns frames
-                    while (System.currentTimeMillis() - t0 < 900 && frames < 4) {
-                        val n = ar.read(buf, 0, buf.size)
-                        if (n > 0) { frames++; val r = rmsDe(buf, n, cnt); if (r > pico) pico = r } else Thread.sleep(20)
-                    }
-                } catch (_: Throwable) {}
-                if (frames >= 2) {
-                    CrashLog.stage(ctx, "mic: ATIVO ${MicPick(ar, sr, cnt, src).desc()} frames=$frames rodada=${rodada + 1}")
-                    return MicPick(ar, sr, cnt, src)
-                }
-                try { ar.stop(); ar.release() } catch (_: Throwable) {}
-            }
-            try { am?.isMicrophoneMute = false } catch (_: Throwable) {}
-            try { Thread.sleep(500) } catch (_: Throwable) {}
+        // Uma passada só: o MicOpen já varre todas as combinações e entradas (2 passadas levavam ~30 s).
+        val log = StringBuilder()
+        val p = try { MicOpen.open(ctx, null, log) } catch (t: Throwable) { log.append("erro ${t.message}\n"); null }
+        lastMicLog = log.toString()
+        if (p != null) {
+            CrashLog.stage(ctx, "mic: ATIVO ${p.desc()}")
+            return MicPick(p.rec, p.rate, p.channels, p.source, p.device)
         }
-        CrashLog.stage(ctx, "mic: sem audio em 2 rodadas (appops=allow) -> mic ocupado/travado; reiniciar a multimidia")
+        CrashLog.stage(ctx, "mic: sem audio em nenhuma entrada")
         return null
     }
 
@@ -213,8 +177,11 @@ class VoiceEngine(
             }
             // Garante permissão/AppOps do microfone pelo shell do carro ANTES de abrir.
             val permInfo = preparaMicPeloShell()
+            if (!MicGate.acquire(OWNER_PTT, 3000)) {
+                rec.close(); onError("O microfone está em uso por: ${MicGate.holder}. Tente de novo em alguns segundos."); return@Thread
+            }
             var pick = try { openLiveMic() } catch (e: Throwable) {
-                rec.close(); onError("Erro ao abrir o microfone: ${e.message}"); return@Thread
+                MicGate.release(OWNER_PTT); rec.close(); onError("Erro ao abrir o microfone: ${e.message}"); return@Thread
             }
             // Mic travado: tenta reiniciar o audioserver sozinho (sem reboot) e abre de novo, antes
             // de desistir. É o que resolve o caso "trava e não volta nem desligando o carro".
@@ -225,8 +192,11 @@ class VoiceEngine(
                 pick = try { openLiveMic() } catch (_: Throwable) { null }
             }
             if (pick == null) {
+                MicGate.release(OWNER_PTT)
                 rec.close()
-                onError("Microfone travado. Tentei destravar e não voltou — toque de novo em alguns segundos. $permInfo")
+                val tent = lastMicLog.lines().filter { it.isNotBlank() }.takeLast(3).joinToString(" | ")
+                Thread { try { com.euler.catalog.CrashReport.send(ctx, "mic", "Hey Up (Falar agora): sem áudio. $permInfo\n$lastMicLog") } catch (_: Throwable) {} }.start()
+                onError("Microfone sem áudio em nenhuma entrada (relatório enviado ao painel). $permInfo · $tent")
                 return@Thread
             }
             val audio = pick.rec
@@ -276,6 +246,7 @@ class VoiceEngine(
             } finally {
                 try { audio.stop(); audio.release() } catch (_: Throwable) {}
                 try { rec.close() } catch (_: Throwable) {}
+                MicGate.release(OWNER_PTT)
             }
         }, "hey-up-ptt").start()
     }
@@ -299,34 +270,171 @@ class VoiceEngine(
         val rec = try { novoRecognizer() } catch (e: Throwable) {
             onError("Erro ao criar o reconhecedor: ${e.message}"); return
         }
-        val pick = try { openLiveMic() } catch (e: Throwable) {
-            rec.close(); onError("Erro ao abrir o microfone: ${e.message}"); return
-        }
-        if (pick == null) { rec.close(); onError("Mic nao entrega audio (modo ambiente)."); return }
-        val audio = pick.rec
-        val buf = ShortArray(maxOf(pick.sampleRate / 10 * pick.channels, 640))
         try {
-            CrashLog.stage(ctx, "voz: ambiente ligado (diga Hey Up) [${pick.desc()}]")
             while (running) {
-                val n = audio.read(buf, 0, buf.size)
-                if (n <= 0) continue
-                val a16 = paraMono16k(buf, n, pick.channels, pick.sampleRate)
-                if (a16.isNotEmpty() && rec.acceptWaveForm(a16, a16.size)) {
-                    val texto = textoDe(rec.result).lowercase()
-                    if (texto.isBlank()) continue
-                    val gatilho = WAKE.firstOrNull { texto.contains(it.trim()) }
-                    if (gatilho != null) {
-                        onWake()
-                        val comando = texto.substringAfter(gatilho.trim()).trim()
-                        if (comando.isNotBlank()) onText(comando)
-                    }
+                // espera o mic ficar livre (outro uso — Falar agora, áudio ao vivo — tem prioridade)
+                if (!MicGate.acquire(MicGate.AMBIENT, 1500)) continue
+                MicGate.clearYield()
+                val pick = try { openLiveMic() } catch (_: Throwable) { null }
+                if (pick == null) {
+                    MicGate.release(MicGate.AMBIENT)
+                    onError("Mic nao entrega audio (modo ambiente). Relatório enviado ao painel.")
+                    Thread { try { com.euler.catalog.CrashReport.send(ctx, "mic", "Hey Up (modo ambiente): sem áudio.\n$lastMicLog") } catch (_: Throwable) {} }.start()
+                    return
                 }
+                val audio = pick.rec
+                val buf = ShortArray(maxOf(pick.sampleRate / 10 * pick.channels, 640))
+                var erros = 0
+                try {
+                    CrashLog.stage(ctx, "voz: ambiente ligado (diga Hey Up) [${pick.desc()}]")
+                    while (running && !MicGate.yieldRequested) {
+                        val n = audio.read(buf, 0, buf.size)
+                        if (n <= 0) { if (++erros > 50) break; try { Thread.sleep(20) } catch (_: Throwable) {}; continue }
+                        erros = 0
+                        val a16 = paraMono16k(buf, n, pick.channels, pick.sampleRate)
+                        if (a16.isNotEmpty() && rec.acceptWaveForm(a16, a16.size)) {
+                            val texto = textoDe(rec.result).lowercase()
+                            if (texto.isBlank()) continue
+                            val gatilho = WAKE.firstOrNull { texto.contains(it.trim()) }
+                            if (gatilho != null) {
+                                onWake()
+                                val comando = texto.substringAfter(gatilho.trim()).trim()
+                                if (comando.isNotBlank()) onText(comando)
+                            }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    onError("Erro na captura: ${e.message}")
+                } finally {
+                    try { audio.stop(); audio.release() } catch (_: Throwable) {}
+                    MicGate.release(MicGate.AMBIENT)
+                }
+                // soltou porque outro pediu: dá a vez e volta a ouvir quando ficar livre
+                while (running && !MicGate.isFreeForAmbient()) { try { Thread.sleep(300) } catch (_: Throwable) {} ; if (MicGate.holder == null) MicGate.clearYield() }
             }
-        } catch (e: Throwable) {
-            onError("Erro na captura: ${e.message}")
         } finally {
-            try { audio.stop(); audio.release() } catch (_: Throwable) {}
             try { rec.close() } catch (_: Throwable) {}
         }
+    }
+
+    // ---------------- Teste de pronúncia (v131) ----------------
+
+    /**
+     * Grava UMA fala e devolve, por escrito, exatamente o que o reconhecedor ouviu: a frase, letra
+     * por letra, as outras possibilidades que ele considerou e o que o assistente faria com isso.
+     * Serve para descobrir como o modelo transcreve nomes em inglês (ex.: Waze) e ensinar o apelido.
+     */
+    fun testePronuncia(onResult: (String) -> Unit) {
+        Thread({
+            try { ensureModel() } catch (e: Throwable) { onResult("Erro ao iniciar a voz: ${e.message}"); return@Thread }
+            preparaMicPeloShell()
+            if (!MicGate.acquire(OWNER_TEST, 3000)) { onResult("O microfone está em uso por: ${MicGate.holder}. Tente de novo."); return@Thread }
+            val pick = try { openLiveMic() } catch (_: Throwable) { null }
+            if (pick == null) {
+                MicGate.release(OWNER_TEST)
+                onResult("Microfone sem áudio em nenhuma entrada.\n\nTentativas:\n$lastMicLog")
+                return@Thread
+            }
+            val gravado = ArrayList<ShortArray>()
+            var pico = 0.0; var falou = false
+            val audio = pick.rec
+            try {
+                onWake()
+                val buf = ShortArray(maxOf(pick.sampleRate / 10 * pick.channels, 640))
+                var floor = 0.0; var nf = 0
+                val tf0 = System.currentTimeMillis()
+                while (System.currentTimeMillis() - tf0 < 300) {
+                    val n = audio.read(buf, 0, buf.size); if (n <= 0) continue
+                    floor += rmsDe(buf, n, pick.channels); nf++
+                    paraMono16k(buf, n, pick.channels, pick.sampleRate).let { if (it.isNotEmpty()) gravado += it }
+                }
+                floor = if (nf > 0) floor / nf else 0.0012
+                val limiar = maxOf(floor * 3.5, 0.0035)
+                val inicio = System.currentTimeMillis(); var ultimaFala = inicio
+                while (System.currentTimeMillis() - inicio < 10000) {
+                    val n = audio.read(buf, 0, buf.size); if (n <= 0) continue
+                    val rms = rmsDe(buf, n, pick.channels); if (rms > pico) pico = rms
+                    paraMono16k(buf, n, pick.channels, pick.sampleRate).let { if (it.isNotEmpty()) gravado += it }
+                    val agora = System.currentTimeMillis()
+                    if (rms > limiar) { falou = true; ultimaFala = agora }
+                    else if (falou && agora - ultimaFala >= 1200) break
+                    else if (!falou && agora - inicio > 6000) break
+                }
+            } catch (e: Throwable) {
+                onResult("Erro na captura: ${e.message}")
+                return@Thread
+            } finally {
+                try { audio.stop(); audio.release() } catch (_: Throwable) {}
+                MicGate.release(OWNER_TEST)
+            }
+            onResult(analisar(gravado, pick, pico, falou))
+        }, "hey-up-teste").start()
+    }
+
+    private fun analisar(gravado: List<ShortArray>, pick: MicPick, pico: Double, falou: Boolean): String {
+        // Passada 1: várias possibilidades (alternativas). Passada 2: palavra a palavra com confiança.
+        val alts = ArrayList<Pair<String, Double>>()
+        var palavras = ""
+        try {
+            val r1 = Recognizer(model, OUT_RATE.toFloat())
+            try {
+                r1.setMaxAlternatives(5)
+                for (a in gravado) r1.acceptWaveForm(a, a.size)
+                val arr = JSONObject(r1.finalResult).optJSONArray("alternatives")
+                if (arr != null) for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val t = o.optString("text").trim()
+                    if (t.isNotEmpty() && alts.none { it.first == t }) alts += t to o.optDouble("confidence", 0.0)
+                }
+            } finally { r1.close() }
+        } catch (_: Throwable) {}
+        try {
+            val r2 = Recognizer(model, OUT_RATE.toFloat())
+            try {
+                r2.setWords(true)
+                for (a in gravado) r2.acceptWaveForm(a, a.size)
+                val j = JSONObject(r2.finalResult)
+                val res = j.optJSONArray("result")
+                if (res != null) palavras = (0 until res.length()).mapNotNull { res.optJSONObject(it) }
+                    .joinToString(" · ") { "${it.optString("word")} ${"%.0f".format(it.optDouble("conf", 0.0) * 100)}%" }
+                if (alts.isEmpty()) j.optString("text").trim().takeIf { it.isNotEmpty() }?.let { alts += it to 0.0 }
+            } finally { r2.close() }
+        } catch (_: Throwable) {}
+
+        val sb = StringBuilder()
+        if (alts.isEmpty()) {
+            sb.append("NÃO OUVI NENHUMA PALAVRA.\n")
+            sb.append(if (!falou) "Não detectei fala (nível máx ${"%.4f".format(pico)}). Fale mais perto/mais alto logo depois de tocar.\n"
+                      else "Detectei som (nível máx ${"%.4f".format(pico)}), mas o modelo não reconheceu palavras.\n")
+        } else {
+            val melhor = alts[0].first
+            sb.append("OUVI: \"").append(melhor).append("\"\n\n")
+            sb.append("LETRA POR LETRA:\n").append(soletrar(melhor)).append("\n\n")
+            if (palavras.isNotEmpty()) sb.append("PALAVRAS (confiança): ").append(palavras).append("\n\n")
+            if (alts.size > 1) {
+                sb.append("OUTRAS POSSIBILIDADES:\n")
+                alts.drop(1).forEachIndexed { i, (t, _) -> sb.append("  ${i + 2}) \"").append(t).append("\"  ->  ").append(soletrar(t)).append('\n') }
+                sb.append('\n')
+            }
+            val a = CommandParser.interpretar(melhor)
+            sb.append("O ASSISTENTE FARIA: ").append(a.type).append(" · ").append(a.speak)
+            a.pkg?.let { sb.append(" · ").append(it) }
+            a.destination?.let { sb.append(" · destino: ").append(it) }
+            sb.append('\n')
+            val app = try { AppCatalog.findInText(melhor) } catch (_: Throwable) { null }
+            sb.append("APP RECONHECIDO NA FRASE: ").append(app?.let { "${it.first} (${it.second})" } ?: "nenhum").append('\n')
+        }
+        sb.append("\nmic: ").append(pick.desc()).append(" · nível máx ${"%.4f".format(pico)}")
+        return sb.toString()
+    }
+
+    /** "abre o uais" -> "A-B-R-E  ·  O  ·  U-A-I-S" */
+    private fun soletrar(t: String): String =
+        t.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+            .joinToString("  ·  ") { w -> w.uppercase().toCharArray().joinToString("-") }
+
+    private companion object {
+        const val OWNER_PTT = "Hey Up (Falar agora)"
+        const val OWNER_TEST = "Hey Up (teste de pronúncia)"
     }
 }

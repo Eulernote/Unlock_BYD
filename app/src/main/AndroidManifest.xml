@@ -135,6 +135,12 @@
                 android:resource="@xml/autostart_accessibility" />
         </service>
 
+        <!-- v131: mantém o carro online (sobe o serviço e checa a cada 15 min), mesmo sem o aviso de boot da BYD. -->
+        <service
+            android:name=".KeepAliveJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- Carro ligou / app atualizado: checa na hora (ativação, atualização do Upgrade Lab e dos apps). -->
         <receiver
             android:name=".BootReceiver"

@@ -24,7 +24,11 @@ class BootReceiver : BroadcastReceiver() {
             // O serviço (sempre ligado quando habilitado) roda a checagem periódica. Aqui só garantimos
             // que ele está de pé e, se now, disparamos uma checagem imediata em segundo plano.
             try { if (MonitorService.enabled(ctx)) MonitorService.sync(ctx, true) } catch (_: Exception) {}
-            if (now) Thread { try { Checker.runOnce(ctx) } catch (_: Throwable) {} }.start()
+            try { KeepAliveJob.schedule(ctx) } catch (_: Throwable) {}
+            if (now) Thread {
+                try { CrashReport.flush(ctx) } catch (_: Throwable) {}
+                try { Checker.runOnce(ctx) } catch (_: Throwable) {}
+            }.start()
         }
     }
 }

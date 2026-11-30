@@ -48,64 +48,51 @@ object AudioMic {
 
     fun start(ctx: Context, dc: DataChannel): String = start(ctx, dc, true)
 
+    private const val OWNER = "áudio ao vivo (app do cliente)"
+
     private fun start(ctx: Context, dc: DataChannel, allowReset: Boolean): String {
         stop()
         if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             prepared = false; prepare(ctx); return "liberei a permissão do microfone — toque em Ouvir de novo"
         }
         prepare(ctx)
-        var diag = "sem microfone"
-        for (rate in RATES) {
-            val minBuf = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-            if (minBuf <= 0) continue
-            val bufSize = Math.max(minBuf * 4, 30720)
-            for (src in SOURCES) {
-                val rec = try { build(src, rate, bufSize) } catch (t: Throwable) { diag = "fonte $src@$rate: ${t.message}"; continue }
-                if (rec.state != AudioRecord.STATE_INITIALIZED) { diag = "fonte $src@$rate: não inicializou"; rel(rec); continue }
-                try { rec.startRecording() } catch (t: Throwable) { diag = "fonte $src@$rate: ${t.message}"; rel(rec); continue }
-                // Aquecimento do HAL: espera a fonte ENTREGAR FRAMES (dados). Para áudio ao vivo não
-                // exigimos som — o painel transmite o que houver na cabine, mesmo baixo. Antes a gente
-                // rejeitava por "só silêncio" (maxAbs<=30) e perdia um mic que funciona.
-                val probe = ByteArray(1920)
-                var total = 0; var maxAbs = 0; var t = 0
-                while (t < 40) {
-                    val n = rec.read(probe, 0, probe.size)
-                    if (n > 0) {
-                        total += n
-                        val sh = ByteBuffer.wrap(probe, 0, n).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-                        while (sh.hasRemaining()) { val a = Math.abs(sh.get().toInt()); if (a > maxAbs) maxAbs = a }
-                        if (total > 4000) break // já está entregando frames: serve
-                    } else if (n < 0 && n != AudioRecord.ERROR_INVALID_OPERATION) break
-                    try { Thread.sleep(50) } catch (_: InterruptedException) {}
-                    t++
-                }
-                val state = rec.recordingState
-                if (total <= 0) { diag = "fonte $src@$rate: estado=$state, sem frames"; try { rec.stop() } catch (_: Throwable) {}; rel(rec); continue }
-                Log.i(TAG, "microfone ok fonte $src @ $rate (pico $maxAbs, bytes $total)")
-                running = true
-                active = rec
-                val down = rate / 16000
-                thread = Thread {
-                    val inBuf = ByteArray(if (rate == 48000) 1920 else 640)
-                    try {
-                        while (running) {
-                            val n = rec.read(inBuf, 0, inBuf.size)
-                            if (n <= 0) { if (n == AudioRecord.ERROR_DEAD_OBJECT) break else continue }
-                            if (dc.state() != DataChannel.State.OPEN) break
-                            if (!sendDown(dc, inBuf, n, down)) break
-                        }
-                    } finally { try { rec.stop() } catch (_: Throwable) {}; rel(rec); if (active === rec) active = null }
-                }.apply { isDaemon = true; start() }
-                return "ok (fonte $src @ $rate Hz)"
+        // v131: um dono por vez. Se o Hey Up (modo ambiente) estiver ouvindo, ele solta o mic pra cá.
+        if (!MicGate.acquire(OWNER, 3000)) return "o microfone está em uso por: ${MicGate.holder} — tente de novo em alguns segundos"
+        val log = StringBuilder()
+        // Áudio ao vivo: mono, 48000 ou 16000 (o envio reduz para 16 kHz por média de blocos).
+        val pick = try { MicOpen.open(ctx, intArrayOf(48000, 16000), log, allowStereo = false) } catch (t: Throwable) { log.append("erro ${t.message}\n"); null }
+        if (pick == null) {
+            MicGate.release(OWNER)
+            // Nenhuma entrada entregou áudio: chuta o HAL (como a busca por voz do YouTube) e tenta 1x de novo.
+            if (allowReset) {
+                try { MicUnstick.kick(ctx) } catch (_: Throwable) {}
+                return start(ctx, dc, false)
             }
+            return "sem áudio em nenhuma entrada · " + log.lines().filter { it.isNotBlank() }.takeLast(4).joinToString(" | ") + diagExtra(ctx)
         }
-        // Nenhuma fonte entregou áudio: pode ser o mic travado (handle preso no audioserver depois
-        // que a BYD matou um app no meio da captura). Reinicia o audioserver uma vez e tenta de novo.
-        if (allowReset) {
-            try { MicUnstick.kick(ctx) } catch (_: Throwable) {}
-            return start(ctx, dc, false)
-        }
-        return diag + diagExtra(ctx)
+        val rec = pick.rec
+        val rate = pick.rate
+        Log.i(TAG, "microfone ok ${pick.desc()}")
+        running = true
+        active = rec
+        val down = rate / 16000
+        thread = Thread {
+            val inBuf = ByteArray(if (rate == 48000) 1920 else 640)
+            try {
+                while (running) {
+                    val n = rec.read(inBuf, 0, inBuf.size)
+                    if (n <= 0) { if (n == AudioRecord.ERROR_DEAD_OBJECT || n == AudioRecord.ERROR_INVALID_OPERATION) break else continue }
+                    if (dc.state() != DataChannel.State.OPEN) break
+                    if (!sendDown(dc, inBuf, n, down)) break
+                }
+            } catch (_: Throwable) {
+            } finally {
+                try { rec.stop() } catch (_: Throwable) {}; rel(rec)
+                if (active === rec) active = null
+                if (active == null) MicGate.release(OWNER)   // não solta se já existe uma captura nova
+            }
+        }.apply { isDaemon = true; start() }
+        return "ok (${pick.desc()})"
     }
 
     /** Diagnóstico extra quando a captura no app falha: AppOps do microfone e teste de captura pelo shell. */
@@ -174,5 +161,6 @@ object AudioMic {
         // Libera o AudioRecord na hora (não espera a thread) — garante que o mic é devolvido ao sistema.
         val a = active; active = null
         if (a != null) { try { a.stop() } catch (_: Throwable) {}; try { a.release() } catch (_: Throwable) {} }
+        MicGate.release(OWNER)
     }
 }

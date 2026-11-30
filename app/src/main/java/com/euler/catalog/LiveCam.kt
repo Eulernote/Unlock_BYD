@@ -79,15 +79,68 @@ object LiveCam {
 
     @Volatile var lastStatus = "parado"; private set
 
+    // v131: entrega de quadros só enquanto a fonte de vídeo está viva (evita uso depois de descartar = crash nativo).
+    private val frameLock = Object()
+    @Volatile private var frameAlive = false
+    // v131: depois de 1 queda na câmera, a próxima tentativa usa VP8 por software (sem o codificador de hardware).
+    @Volatile private var safeMode = false
+    private const val CRASH_WINDOW_MS = 30 * 60_000L
+    private const val PAUSE_MS = 15 * 60_000L
+
+    private fun fin(d: Double?): Double = if (d == null || d.isNaN() || d.isInfinite()) 0.0 else d
+
+    /**
+     * Freio de crash: se o app morreu no meio da câmera/microfone (etapa pendente de outro processo),
+     * conta a queda. 1 queda recente = modo seguro; 2 quedas em 30 min = câmera pausada por 15 min.
+     * @return mensagem para o celular quando pausada; null = pode abrir.
+     */
+    private fun breaker(ctx: Context): String? {
+        val sp = ctx.getSharedPreferences("ubyd_cam", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val pend = CrashReport.pendingFromDeadProcess(ctx)
+        var crashes = (sp.getString("crashes", "") ?: "").split(",").mapNotNull { it.toLongOrNull() }.filter { now - it < CRASH_WINDOW_MS }
+        if (pend != null && (pend.first.startsWith("câmera") || pend.first.startsWith("microfone")) &&
+            sp.getLong("handledTs", 0L) != pend.second) {
+            sp.edit().putLong("handledTs", pend.second).apply()
+            // Só conta como queda se o Android confirmar (carro desligado no meio da transmissão NÃO conta).
+            // Sem como ler o log: conta só se morreu ABRINDO (etapas de preparo), não transmitindo.
+            val caiu = CrashReport.diedByCrash(ctx, pend.pid) ?: !pend.first.startsWith("câmera: transmitindo")
+            if (caiu) {
+                crashes = crashes + pend.second
+                sp.edit().putString("lastStage", pend.first).apply()
+            }
+        }
+        sp.edit().putString("crashes", crashes.joinToString(",")).apply()
+        safeMode = crashes.isNotEmpty()
+        if (crashes.size >= 2) {
+            val falta = PAUSE_MS - (now - (crashes.maxOrNull() ?: now))
+            if (falta > 0) {
+                val min = (falta / 60_000L) + 1
+                return "As câmeras derrubaram o app do carro ${crashes.size} vezes (etapa: ${sp.getString("lastStage", "?")}). " +
+                    "Pausei as câmeras por $min min para o carro não ficar travado. O relatório já foi para o painel."
+            }
+        }
+        return null
+    }
+
     // ---------------- API usada pelo MonitorService ----------------
     /** cam: "auto", uma tag da BYD ("rvs", "front", "pano_h"…) ou "id:N". size: "auto" ou "LxA" (ex.: "1280x720"). */
     fun start(ctx: Context, v: String, ice: JSONArray?, cam: String, size: String, codec: String, send: (JSONObject) -> Unit) = exec.execute {
         try {
-            ensureFactory(ctx.applicationContext)
+            val app = ctx.applicationContext
+            // v131: freio contra o "abre e fecha" — se a câmera derrubou o app 2x seguidas, pausa.
+            val freio = breaker(app)
+            if (freio != null) { send(JSONObject().put("t", "error").put("v", v).put("code", "crashloop").put("msg", freio)); return@execute }
+            val codecUsado = if (safeMode) "VP8" else codec   // depois de 1 queda: codificador por software
+            CrashReport.mark("câmera: iniciando WebRTC" + (if (safeMode) " (modo seguro)" else ""))
+            ensureFactory(app)
+            CrashReport.mark("câmera: preparando imagem")
             ensurePipeline()
+            CrashReport.mark("câmera: abrindo câmera '$cam' ($size)")
             selectCam(cam, size)
             stopPeer(v, closeCamIfIdle = false)
-            val pc = createPeer(v, ice, codec, send) ?: throw IllegalStateException("não consegui criar a conexão WebRTC")
+            CrashReport.mark("câmera: criando conexão (codec $codecUsado)")
+            val pc = createPeer(v, ice, codecUsado, send) ?: throw IllegalStateException("não consegui criar a conexão WebRTC")
             // Canal de dados "mic" (negociado, id 0): o áudio do carro vai por aqui quando o celular pede "Ouvir".
             val dc = try { pc.createDataChannel("mic", DataChannel.Init().apply { negotiated = true; id = 0; ordered = false; maxRetransmits = 0 }) } catch (t: Throwable) { null }
             peers[v] = Peer(pc, send, dc = dc)
@@ -109,6 +162,7 @@ object LiveCam {
             timeouts[v] = t; main.postDelayed(t, MAX_SESSION_MS)
             send(info(v))
             lastStatus = "transmitindo ($camLabel ${camW}x$camH) p/ ${peers.size}"
+            CrashReport.mark("câmera: transmitindo ($camLabel ${camW}x$camH, $codecUsado)")
         } catch (t: Throwable) {
             Log.e(TAG, "start", t)
             fail(v, send, msgOf(t))
@@ -119,7 +173,9 @@ object LiveCam {
     fun switchCam(v: String, cam: String, size: String) = exec.execute {
         val p = peers[v] ?: return@execute
         try {
+            CrashReport.mark("câmera: trocando para '$cam' ($size)")
             selectCam(cam, size)
+            CrashReport.mark("câmera: transmitindo ($camLabel ${camW}x$camH)")
             for ((k, peer) in peers) peer.send(info(k))
         } catch (t: Throwable) {
             Log.e(TAG, "switch", t)
@@ -143,14 +199,22 @@ object LiveCam {
                 val c = appCtx ?: throw IllegalStateException("sem contexto")
                 val dc = p.dc ?: throw IllegalStateException("esta conexão não tem canal de áudio — feche e abra a câmera de novo")
                 if (dc.state() != DataChannel.State.OPEN) throw IllegalStateException("o canal de áudio ainda não abriu — tente de novo em 1 segundo")
-                val r = AudioMic.start(c, dc)
-                if (r.startsWith("ok")) {
-                    p.mic = true
-                    p.send(JSONObject().put("t", "mic").put("v", v).put("on", true).put("ok", true))
-                } else {
-                    p.mic = false
-                    p.send(JSONObject().put("t", "mic").put("v", v).put("on", false).put("ok", false).put("msg", r))
-                }
+                Thread({
+                    val r = try {
+                        CrashReport.mark("microfone: abrindo (áudio ao vivo)")
+                        AudioMic.start(c, dc)
+                    } catch (t: Throwable) { msgOf(t) }
+                    CrashReport.mark("câmera: transmitindo ($camLabel ${camW}x$camH)" + (if (r.startsWith("ok")) " + microfone" else ""))
+                    exec.execute {
+                        if (peers[v] !== p) { if (r.startsWith("ok") && peers.values.none { it.mic }) AudioMic.stop(); return@execute }
+                        p.mic = r.startsWith("ok")
+                        if (p.mic) p.send(JSONObject().put("t", "mic").put("v", v).put("on", true).put("ok", true))
+                        else {
+                            p.send(JSONObject().put("t", "mic").put("v", v).put("on", false).put("ok", false).put("msg", r))
+                            Thread { try { CrashReport.send(c, "mic", "Ouvir (app do cliente) falhou: $r") } catch (_: Throwable) {} }.start()
+                        }
+                    }
+                }, "live-mic").start()
             } else {
                 p.mic = false
                 if (peers.values.none { it.mic }) AudioMic.stop()
@@ -164,7 +228,7 @@ object LiveCam {
 
     /** Microfone falhou: tenta a próxima combinação (reinicia a transmissão) ou desiste depois de testar todas. */
     fun stop(v: String) = exec.execute { stopPeer(v) }
-    fun stopAll() = exec.execute { for (k in peers.keys.toList()) stopPeer(k, closeCamIfIdle = false); closeCamera() }
+    fun stopAll() = exec.execute { for (k in peers.keys.toList()) stopPeer(k, closeCamIfIdle = false); closeCamera(); CrashReport.clear() }
 
     private fun info(v: String): JSONObject {
         val cams = JSONArray(); for (c in listCams()) cams.put(c)
@@ -294,7 +358,7 @@ object LiveCam {
     /** Estatística do lado do carro: codificador usado, o que está limitando a qualidade, banda disponível. */
     private fun peerStats(v: String, p: Peer, camFps: Int) {
         try {
-            p.pc.getStats { rep ->
+            p.pc.getStats { rep -> try {
                 val m = rep.statsMap
                 val o = JSONObject().put("t", "stats").put("v", v).put("fps", camFps)
                 for (st in m.values) {
@@ -303,22 +367,22 @@ object LiveCam {
                         o.put("enc", mm["encoderImplementation"]?.toString() ?: "")
                         o.put("lim", mm["qualityLimitationReason"]?.toString() ?: "")
                         o.put("ow", (mm["frameWidth"] as? Number)?.toInt() ?: 0).put("oh", (mm["frameHeight"] as? Number)?.toInt() ?: 0)
-                        o.put("ofps", (mm["framesPerSecond"] as? Number)?.toDouble() ?: 0.0)
+                        o.put("ofps", fin((mm["framesPerSecond"] as? Number)?.toDouble()))
                         val b = (mm["bytesSent"] as? Number)?.toLong() ?: 0L
                         val prev = lastBytes[v]; lastBytes[v] = b
                         if (prev != null) o.put("kbps", (b - prev) * 8 / 2000)
                         val codecId = mm["codecId"]?.toString()
                         if (codecId != null) o.put("codec", m[codecId]?.members?.get("mimeType")?.toString() ?: "")
                     } else if (st.type == "candidate-pair" && mm["nominated"] == true && mm["state"] == "succeeded") {
-                        o.put("aob", ((mm["availableOutgoingBitrate"] as? Number)?.toDouble() ?: 0.0) / 1000)
-                        o.put("rtt", ((mm["currentRoundTripTime"] as? Number)?.toDouble() ?: 0.0) * 1000)
+                        o.put("aob", fin((mm["availableOutgoingBitrate"] as? Number)?.toDouble()) / 1000)
+                        o.put("rtt", fin((mm["currentRoundTripTime"] as? Number)?.toDouble()) * 1000)
                         val lid = mm["localCandidateId"]?.toString()
                         if (lid != null) o.put("net", m[lid]?.members?.get("candidateType")?.toString() ?: "")
                     }
                 }
                 p.send(o)
-            }
-        } catch (t: Throwable) { p.send(JSONObject().put("t", "stats").put("v", v).put("fps", camFps)) }
+            } catch (_: Throwable) {} }
+        } catch (t: Throwable) { try { p.send(JSONObject().put("t", "stats").put("v", v).put("fps", camFps)) } catch (_: Throwable) {} }
     }
 
     private fun stopPeer(v: String, closeCamIfIdle: Boolean = true) {
@@ -326,6 +390,7 @@ object LiveCam {
         peers.remove(v)?.let { try { it.pc.dispose() } catch (_: Throwable) {} }
         if (peers.values.none { it.mic }) try { AudioMic.stop() } catch (_: Throwable) {}
         if (closeCamIfIdle && peers.isEmpty()) closeCamera()
+        if (peers.isEmpty() && avm == null) CrashReport.clear()
         lastStatus = if (peers.isEmpty()) "parado" else "transmitindo p/ ${peers.size}"
     }
 
@@ -378,19 +443,26 @@ object LiveCam {
         src.capturerObserver.onCapturerStarted(true)
         // A câmera da BYD não avança o horário dos quadros: o WebRTC achava que eram repetidos e descartava
         // tudo depois do 1º (vídeo congelado, "envia 0 q/s"). Carimbamos cada quadro com o relógio do carro.
+        synchronized(frameLock) { frameAlive = true }
         h.startListening { frame ->
-            frames.incrementAndGet()
-            val r = viewRect(viewKey, frame.buffer.width, frame.buffer.height)
-            if (r != null) {
-                // Uma câmera só do 360: recorta o pedaço dela (barato: é só a matriz da textura) e escala.
-                val ow = minOf(TILE_MAX_W, r[2]); val oh = (ow.toLong() * r[3] / r[2]).toInt() / 2 * 2
-                val b = frame.buffer.cropAndScale(r[0], r[1], r[2], r[3], ow, oh)
-                try { source?.capturerObserver?.onFrameCaptured(org.webrtc.VideoFrame(b, frame.rotation, System.nanoTime())) }
-                finally { b.release() }
-            } else {
-                val stamped = org.webrtc.VideoFrame(frame.buffer, frame.rotation, System.nanoTime())
-                source?.capturerObserver?.onFrameCaptured(stamped)
-            }
+            try {
+                synchronized(frameLock) {
+                    if (!frameAlive) return@startListening
+                    frames.incrementAndGet()
+                    val obs = source?.capturerObserver ?: return@startListening
+                    val r = viewRect(viewKey, frame.buffer.width, frame.buffer.height)
+                    if (r != null) {
+                        // Uma câmera só do 360: recorta o pedaço dela (barato: é só a matriz da textura) e escala.
+                        val ow = minOf(TILE_MAX_W, r[2]); val oh = (ow.toLong() * r[3] / r[2]).toInt() / 2 * 2
+                        if (ow <= 0 || oh <= 0) return@startListening
+                        val b = frame.buffer.cropAndScale(r[0], r[1], r[2], r[3], ow, oh)
+                        try { obs.onFrameCaptured(org.webrtc.VideoFrame(b, frame.rotation, System.nanoTime())) }
+                        finally { b.release() }
+                    } else {
+                        obs.onFrameCaptured(org.webrtc.VideoFrame(frame.buffer, frame.rotation, System.nanoTime()))
+                    }
+                }
+            } catch (t: Throwable) { Log.w(TAG, "quadro: ${t.message}") }
         }
         lastFrames = frames.get()
         main.removeCallbacks(statsTick); main.postDelayed(statsTick, 2000)
@@ -493,6 +565,8 @@ object LiveCam {
 
     private fun closeCamera() {
         val had = avm != null
+        // Primeiro corta a entrega de quadros (espera um quadro em andamento terminar), DEPOIS descarta.
+        synchronized(frameLock) { frameAlive = false }
         closeAvm()
         main.removeCallbacks(statsTick)
         try { helper?.stopListening() } catch (_: Throwable) {}

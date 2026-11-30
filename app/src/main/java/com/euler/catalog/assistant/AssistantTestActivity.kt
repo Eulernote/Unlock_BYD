@@ -33,6 +33,7 @@ class AssistantTestActivity : Activity() {
     private var speaker: Speaker? = null
     private var engine: VoiceEngine? = null
     private var ambient = false
+    private var ambBtn: Button? = null
 
     private val presets = listOf(
         "fecha os vidros", "abre os vidros",
@@ -95,6 +96,7 @@ class AssistantTestActivity : Activity() {
         })
         voz.addView(Button(this).apply {
             text = "Ativar voz (Hey Up)"; isAllCaps = false
+            ambBtn = this
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener { safe {
                 if (ambient) {
@@ -106,6 +108,20 @@ class AssistantTestActivity : Activity() {
             } }
         })
         col.addView(voz)
+
+        // v131: Teste de pronúncia — mostra por escrito, letra por letra, o que o reconhecedor ouviu.
+        col.addView(Button(this).apply {
+            text = "Testar pronúncia (mostra letra por letra o que eu ouvi)"; isAllCaps = false
+            setOnClickListener { safe { ensureMic { comModelos {
+                if (ambient) { engine?.stop(); ambient = false; ambBtn?.text = "Ativar voz (Hey Up)" }
+                setStatus("TESTE DE PRONÚNCIA\nFale agora (ex.: \"abre o Waze\")…")
+                voiceEngine().testePronuncia { res ->
+                    // também vai para o painel (aba Diagnóstico), pra copiar e mandar pro Claude
+                    Thread { try { com.euler.catalog.CrashReport.send(applicationContext, "pronuncia", res) } catch (_: Throwable) {} }.start()
+                    runOnUiThread { setStatus("TESTE DE PRONÚNCIA (também enviado ao painel, aba Diagnóstico)\n\n$res") }
+                }
+            } } } }
+        })
 
         saida = TextView(this).apply {
             setTextColor(Color.parseColor("#CFCFCF")); textSize = 13f

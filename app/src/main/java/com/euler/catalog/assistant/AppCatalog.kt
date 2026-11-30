@@ -99,6 +99,8 @@ object AppCatalog {
         "navegador" to "waze", "navegacao" to "waze", "gps" to "waze",
         // pronúncias aproximadas de nomes em inglês (modelo pt transcreve diferente) — palpites:
         "uais" to "waze", "uaiz" to "waze", "uaze" to "waze", "ueise" to "waze", "guais" to "waze", "oais" to "waze",
+        "ueis" to "waze", "ueiz" to "waze", "weis" to "waze", "weiz" to "waze", "wais" to "waze", "ways" to "waze",
+        "uase" to "waze", "oeis" to "waze", "vaze" to "waze", "veis" to "waze", "ueize" to "waze", "weize" to "waze",
         "cineverse" to "cinevers", "sineverse" to "cinevers", "cineversi" to "cinevers", "siniverse" to "cinevers", "cineves" to "cinevers",
         "yt" to "youtube", "video" to "youtube", "videos" to "youtube",
         "loja" to "aurora", "lojinha" to "aurora"

@@ -89,9 +89,27 @@ object CommandParser {
         return a
     }
 
+    // v131: o modelo pt-BR não conhece a palavra "waze" e escreve como ouve. Toda forma que já vimos
+    // (e as prováveis) vira "waze" ANTES de interpretar — assim a rota ("waze pro shopping") também
+    // funciona, não só o "abrir". O botão "Testar pronúncia" do Hey Up mostra a forma nova pra entrar aqui.
+    private val WAZE_FALAS = setOf(
+        "waze", "wase", "waz", "wayz", "ways", "weis", "weiz", "weys", "weize", "wais",
+        "uais", "uaiz", "uaze", "uase", "uays", "ueis", "ueiz", "ueise", "ueize", "ueys", "uezi", "ueizi", "ueiss",
+        "oais", "oeis", "oeiz", "guais", "gueis", "vaze", "veis", "veiz"
+    )
+    private fun canonWaze(t0: String): String {
+        var t = t0
+        // duas palavras: "u ais", "u eis", "uh eis"
+        t = t.replace(Regex("\\b(u|uh|w)\\s+(ais|aiz|eis|eiz|eys|ays)\\b"), "waze")
+        // "quais"/"cais" só quando vem como nome ("o quais", "no quais", "pelo quais")
+        t = t.replace(Regex("\\b(o|no|pelo|pro|pra|do)\\s+(quais|cais|gueis)\\b"), "$1 waze")
+        return t.split(" ").joinToString(" ") { if (it in WAZE_FALAS) "waze" else it }
+    }
+
     fun interpretar(frase: String): Action {
         var t = normalizar(frase)
         t = t.replace(Regex("^(hey up|ei up|e up|ok up|up)\\b"), "").trim()
+        t = canonWaze(t)
 
         // 1. Ligar/desligar veículo
         if (Regex("\\b(liga|ligar|ligue)\\b.*\\bcarro\\b|\\bda\\s+partida\\b").containsMatchIn(t))
