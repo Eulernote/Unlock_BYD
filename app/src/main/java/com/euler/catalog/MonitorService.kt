@@ -136,6 +136,8 @@ class MonitorService : Service() {
             // v131: o app caiu da última vez? Manda o relatório (etapa + pilha) para o painel.
             try { CrashReport.flush(applicationContext) } catch (_: Throwable) {}
             try { KeepAliveJob.schedule(applicationContext) } catch (_: Throwable) {}
+            // v131: mata processos de diagnóstico de mic de versões antigas que podem ter ficado presos com o mic.
+            try { MicHub.limparSobras(applicationContext) } catch (_: Throwable) {}
             try { BydUnlock.apply(applicationContext) } catch (_: Throwable) {}
             try { val g = AdbShell.startGuard(applicationContext); VLog.add(applicationContext, "guardião: " + (if (g.output.contains("UBYD_OK")) "ativo" else "falhou ${g.reason}")) } catch (_: Throwable) {}
             try {

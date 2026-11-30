@@ -35,18 +35,13 @@ object MicUnstick {
     fun kick(ctx: Context): String {
         val app = ctx.applicationContext
         val sb = StringBuilder()
-        // Passo 1 — alternância de modo de áudio (barato, sem dependências).
+        // v131: NÃO mexe mais no modo de áudio (IN_COMMUNICATION -> NORMAL). Nenhum dos apps que
+        // funcionam neste BYD (Overdrive, Sentry, YouTube, Electro) faz isso para abrir o mic, e se o
+        // app morre no meio a central pode ficar no modo de chamada. Só informa se o mic está mudo.
         try {
             val am = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-            val prev = am.mode
-            try { am.isMicrophoneMute = false } catch (_: Throwable) {}
-            try { am.mode = AudioManager.MODE_IN_COMMUNICATION } catch (_: Throwable) {}
-            try { Thread.sleep(250) } catch (_: Throwable) {}
-            try { am.mode = AudioManager.MODE_NORMAL } catch (_: Throwable) {}
-            // restaura o modo anterior se não era NORMAL
-            if (prev != AudioManager.MODE_NORMAL) try { am.mode = prev } catch (_: Throwable) {}
-            sb.append("modo-audio ok")
-        } catch (t: Throwable) { sb.append("modo-audio: ${t.message}") }
+            sb.append("modo=${am.mode} mudo=${am.isMicrophoneMute}")
+        } catch (t: Throwable) { sb.append("modo: ${t.message}") }
 
         // Passo 2 — sessão curta do reconhecedor do sistema (o "chute" que o YouTube dá).
         val rec = kickRecognizer(app)
