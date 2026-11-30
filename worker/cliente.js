@@ -560,8 +560,16 @@ function enablePush(){var b=$('pushbtn');b.disabled=true;
 /* controles do carro */
 var CTL={};
 function acOf(i){var c=CARS[i];return (c&&c.ac)||null;}
-function ctlState(i){var s=CTL[i];if(!s){s=CTL[i]={temp:22,fan:3,on:false,touched:0};}
- var a=acOf(i);if(a&&Date.now()-s.touched>3000){if(a.temp!=null)s.temp=a.temp;if(a.fan!=null)s.fan=a.fan;if(a.on!=null)s.on=a.on;}
+/* v134: o valor escolhido vale até o carro CONFIRMAR o mesmo valor (ou 20s). Antes bastavam 3s e a
+   leitura antiga do carro sobrescrevia a escolha (ex.: ventilação voltava de 5 para 2). */
+function acWant(s,field,val){var w=s.want&&s.want[field];
+ if(!w)return true;                         /* sem alvo pendente: aceita o que o carro mandou */
+ if(val===w.val){delete s.want[field];return true;} /* carro confirmou o alvo */
+ if(Date.now()<w.until)return false;        /* ainda esperando confirmação: mantém o alvo escolhido */
+ delete s.want[field];return true;}         /* 20s sem confirmar: desiste e aceita o carro */
+function ctlState(i){var s=CTL[i];if(!s){s=CTL[i]={temp:22,fan:3,on:false,touched:0,want:{}};}
+ if(!s.want)s.want={};
+ var a=acOf(i);if(a){if(a.temp!=null&&acWant(s,'temp',a.temp))s.temp=a.temp;if(a.fan!=null&&acWant(s,'fan',a.fan))s.fan=a.fan;if(a.on!=null&&acWant(s,'on',!!a.on))s.on=!!a.on;}
  return s;}
 function ctlPanel(i){var s=ctlState(i);
  var b=function(cmd,n,t,cls){return '<button class="cb'+(cls?' '+cls:'')+'" onclick="ctl('+i+',\\''+cmd+'\\','+(n==null?'null':n)+')">'+t+'</button>';};
@@ -582,15 +590,15 @@ function ctlPanel(i){var s=ctlState(i);
   '<div class="ctlh" style="margin-top:14px">🛠 Avançado</div>'+
   '<div class="cg">'+b('reboot_unit',null,'🔁 Reiniciar central')+'</div>'+
   '<div class="dot" id="cs-'+i+'" style="min-height:18px;margin-top:6px"></div></div>';}
-function applyAc(i,ac){if(!ac)return;var c=CARS[i];if(c)c.ac=ac;var s=CTL[i];if(!s)s=ctlState(i);if(Date.now()-s.touched<3000)return;
- if(ac.temp!=null){s.temp=ac.temp;var e=$('ct-'+i);if(e)e.textContent=ac.temp+' °C';}
- if(ac.fan!=null){s.fan=ac.fan;var f=$('cf-'+i);if(f)f.textContent=ac.fan;}
- if(ac.on!=null){s.on=!!ac.on;var on=$('ac-on-'+i),off=$('ac-off-'+i);if(on)on.classList.toggle('cp',s.on);if(off)off.classList.toggle('cp',!s.on);}}
+function applyAc(i,ac){if(!ac)return;var c=CARS[i];if(c)c.ac=ac;var s=CTL[i];if(!s)s=ctlState(i);if(!s.want)s.want={};
+ if(ac.temp!=null&&acWant(s,'temp',ac.temp)){s.temp=ac.temp;var e=$('ct-'+i);if(e)e.textContent=ac.temp+' °C';}
+ if(ac.fan!=null&&acWant(s,'fan',ac.fan)){s.fan=ac.fan;var f=$('cf-'+i);if(f)f.textContent=ac.fan;}
+ if(ac.on!=null&&acWant(s,'on',!!ac.on)){s.on=!!ac.on;var on=$('ac-on-'+i),off=$('ac-off-'+i);if(on)on.classList.toggle('cp',s.on);if(off)off.classList.toggle('cp',!s.on);}}
 var CTLN={ac_on:'Ligando o ar',ac_off:'Desligando o ar',car_on:'Ligando o veículo',car_off:'Desligando o veículo',temp:'Ajustando a temperatura',fan:'Ajustando a velocidade',lock:'Trancando',unlock:'Destrancando',flash:'Piscando os faróis',find:'Piscando e buzinando',win:'Movendo as janelas',mic_reset:'Reiniciando o microfone',reboot_unit:'Reiniciando a central'};
-function ctl(i,cmd,n){var c=CARS[i],s=ctlState(i);if(!c)return;var st=$('cs-'+i);s.touched=Date.now();
- if(cmd==='ac_on'||cmd==='ac_off'){s.on=(cmd==='ac_on');var on=$('ac-on-'+i),off=$('ac-off-'+i);if(on)on.classList.toggle('cp',s.on);if(off)off.classList.toggle('cp',!s.on);}
- if(cmd==='temp'){s.temp=Math.max(17,Math.min(33,s.temp+n));n=s.temp;$('ct-'+i).textContent=n+' °C';}
- if(cmd==='fan'){s.fan=Math.max(1,Math.min(7,s.fan+n));n=s.fan;$('cf-'+i).textContent=n;}
+function ctl(i,cmd,n){var c=CARS[i],s=ctlState(i);if(!c)return;var st=$('cs-'+i);s.touched=Date.now();if(!s.want)s.want={};var ALVO=20000;
+ if(cmd==='ac_on'||cmd==='ac_off'){s.on=(cmd==='ac_on');s.want.on={val:s.on,until:Date.now()+ALVO};var on=$('ac-on-'+i),off=$('ac-off-'+i);if(on)on.classList.toggle('cp',s.on);if(off)off.classList.toggle('cp',!s.on);}
+ if(cmd==='temp'){s.temp=Math.max(17,Math.min(33,s.temp+n));n=s.temp;s.want.temp={val:s.temp,until:Date.now()+ALVO};$('ct-'+i).textContent=n+' °C';}
+ if(cmd==='fan'){s.fan=Math.max(1,Math.min(7,s.fan+n));n=s.fan;s.want.fan={val:s.fan,until:Date.now()+ALVO};$('cf-'+i).textContent=n;}
  if(cmd==='win'&&n===1&&!confirm('Abrir as janelas do carro?'))return;
  if(cmd==='reboot_unit'&&!confirm('Reiniciar a central do carro? A tela vai desligar e voltar em ~1 min. Faça só com o carro parado.'))return;
  clearTimeout(s.deb);s.deb=setTimeout(function(){

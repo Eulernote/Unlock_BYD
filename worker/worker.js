@@ -300,7 +300,7 @@ async function handle(request, env){
       if(!id) return json({ok:false}, 400);
       const c = await getCar(env, id);
       if(!c) return json({ok:false});
-      const type = ['crash','mic','pronuncia','info','teste'].indexOf(String(b.type)) >= 0 ? String(b.type) : 'info';
+      const type = ['crash','mic','pronuncia','info','teste','completo'].indexOf(String(b.type)) >= 0 ? String(b.type) : 'info';
       const text = String(b.text||'').slice(0, 9000);
       if(!text) return json({ok:false});
       try {
@@ -311,6 +311,21 @@ async function handle(request, env){
         if(last && last.t === type && last.text === text && now - last.at < 60000) return json({ok:true, dup:true});
         cur.unshift({t:type, vc: parseInt(b.vc)||0, at: now, text: text});
         await env.KV.put('diag:'+id, JSON.stringify(cur.slice(0, 40)));   // v133: 40 (sessão de teste gera muitos)
+      } catch(e){ return json({ok:false}); }
+      return json({ok:true});
+    }
+
+    // --- posição do veículo ao vivo (reportada pelo carro, sem login) ---
+    if(p === '/api/pos' && request.method === 'POST'){
+      const b = await request.json().catch(()=>({}));
+      const id = String(b.id||'').trim();
+      if(!id) return json({ok:false}, 400);
+      const c = await getCar(env, id);
+      if(!c) return json({ok:false});
+      const lat = Number(b.lat), lng = Number(b.lng);
+      if(!isFinite(lat) || !isFinite(lng)) return json({ok:false});
+      try {
+        await env.KV.put('pos:'+id, JSON.stringify({lat:lat, lng:lng, acc:Number(b.acc)||0, spd:Number(b.spd)||0, fix:parseInt(b.fix)||0, at: Date.now()}), {expirationTtl: 86400});
       } catch(e){ return json({ok:false}); }
       return json({ok:true});
     }
@@ -347,6 +362,12 @@ async function handle(request, env){
       const id = String(url.searchParams.get('id')||'');
       const items = ((await env.KV.get('diag:'+id, {type:'json'})) || []).map(x => ({t:x.t, vc:x.vc, when: fmt(x.at), text:x.text}));
       return json({items: items});
+    }
+    if(p === '/api/pos' && request.method === 'GET'){
+      if(!user) return json({error:'unauth'}, 401);
+      const id = String(url.searchParams.get('id')||'');
+      const pos = await env.KV.get('pos:'+id, {type:'json'});
+      return json({pos: pos || null});
     }
     if(p === '/api/diag-clear' && request.method === 'POST'){
       if(!user) return json({error:'unauth'}, 401);
@@ -806,6 +827,7 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  else h+='<button class="btn" style="width:100%;background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="enableAutostart(\\''+c.id+'\\')">Reativar início automático</button>';
  T.dono=h;h='';
  h+='<div class="sec-title" style="margin:0 0 6px">Monitoramento <span style="color:var(--faint);font-weight:400">· app do cliente</span></div><div id="d-mon" style="font-size:12.5px;color:var(--faint)">Carregando…</div>';
+ h+='<div class="sec-title" style="margin:14px 0 6px">Posição do veículo</div><div id="d-pos" style="font-size:12.5px;color:var(--faint)">Carregando…</div>';
  T.mon=h;h='';
  h+='<div class="sec-title" style="margin:0 0 6px">Canal de teste</div>';
  h+='<div style="font-size:12.5px;margin-bottom:8px">'+(c.test?('<span style="color:#f5a623;font-weight:650">● Recebe a versão de teste</span>'+(testLatest?(' <span style="color:var(--faint)">(v'+testLatest+(c.vc?(c.vc>=testLatest?' — já atualizado':' — carro na v'+c.vc):'')+')</span>'):'')):'<span style="color:var(--faint)">usa a versão normal</span>')+'</div>';
@@ -828,14 +850,15 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  var log=(c.log||[]).slice().reverse();var dl=document.getElementById('d-log');
  if(!log.length){dl.innerHTML='<div class="empty">Nenhuma ação ainda — registrado '+c.reg+', aguardando aprovação.</div>';}
  else{dl.innerHTML=log.map(function(e){var col=userColor(e.by);return '<div class="logrow"><span class="logact '+e.cls+'">'+e.acao+'</span><span class="logby">por <span style="color:'+col+';font-weight:650">'+e.by+'</span></span><span class="logwhen">'+e.when+'</span></div>';}).join('');}
- document.getElementById('detail').style.display='flex';planPreview();loadMon(c.id);loadDiag(c.id);var te=document.getElementById('d-tele');if(te&&window.teleWidget)teleWidget(te,function(h){return api('/api/tele?id='+encodeURIComponent(c.id)+'&h='+h);},{admin:true});}
+ document.getElementById('detail').style.display='flex';planPreview();loadMon(c.id);loadPos(c.id);loadDiag(c.id);var te=document.getElementById('d-tele');if(te&&window.teleWidget)teleWidget(te,function(h){return api('/api/tele?id='+encodeURIComponent(c.id)+'&h='+h);},{admin:true});}
 var DTAB='plano',DCAR=null;
 // Diagnóstico (v131): relatórios que o carro manda — queda do app, microfone, teste de pronúncia do Hey Up.
-var DIAGN={crash:['💥 Queda do app','#ef5350'],mic:['🎤 Microfone','#f2c25b'],pronuncia:['🗣 Teste de pronúncia','#2bb0a6'],info:['ℹ Info','#9aa0a6'],teste:['🧪 Teste','#4f8cff']},DIAGD=[];
+var DIAGN={crash:['💥 Queda do app','#ef5350'],mic:['🎤 Microfone','#f2c25b'],pronuncia:['🗣 Teste de pronúncia','#2bb0a6'],info:['ℹ Info','#9aa0a6'],teste:['🧪 Teste','#4f8cff'],completo:['🧪 Diagnóstico completo','#7c5cff']},DIAGD=[];
 function diagLinha(x){var n=DIAGN[x.t]||DIAGN.info;var t=String(x.text||'');var l1=t.split('\\n')[0];
  if(x.t==='teste')return l1;            /* já começa com ✅/❌ */
  if(x.t==='crash')return '❌ '+n[0]+' — '+l1;
  if(x.t==='mic')return (/LIBERADO|amostras=[1-9]/.test(t)?'✅ ':'❌ ')+n[0]+' — '+l1;
+ if(x.t==='completo'){var okc=(t.match(/✅/g)||[]).length,ruc=(t.match(/❌/g)||[]).length;return '🧪 '+n[0]+' — '+okc+' ok / '+ruc+' falha';}
  return 'ℹ '+n[0]+' — '+l1;}
 /* Relatório único da sessão: tudo que foi testado, em ordem, num texto só (resumo + detalhes). */
 function diagRelatorio(){var it=DIAGD.slice().reverse();if(!it.length)return '';
@@ -898,6 +921,15 @@ function loadMon(id){var el=document.getElementById('d-mon');if(!el)return;
   } else h+='<div style="color:var(--faint)">Ligue câmeras ou controles para gerar o código de vínculo do cliente.</div>';
   el.innerHTML=h;el.style.color='var(--text)';
  }).catch(function(){el.textContent='Não consegui carregar.';});}
+function loadPos(id){var el=document.getElementById('d-pos');if(!el)return;
+ api('/api/pos?id='+encodeURIComponent(id)).then(function(r){var p=r&&r.pos;
+  if(!p){el.textContent='Sem posição recebida ainda (precisa de GPS no carro e app v134+).';return;}
+  var idade=Math.max(0,Math.round((Date.now()-(p.at||0))/1000)),q=(idade<120?(idade+' s'):(Math.round(idade/60)+' min'));
+  var ll=(p.lat).toFixed(5)+', '+(p.lng).toFixed(5);
+  el.innerHTML='<div style="color:var(--text)"><b>📍 '+ll+'</b> <span style="color:var(--faint)">· ±'+Math.round(p.acc||0)+' m · há '+q+'</span></div>'+
+   '<a href="https://www.google.com/maps?q='+p.lat+','+p.lng+'" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;color:#4f8cff">Ver no mapa ↗</a>';
+  el.style.color='var(--text)';
+ }).catch(function(){el.textContent='Não consegui carregar a posição.';});}
 function monToggle(id,k,on){var b={id:id};b[k]=on;api('/api/monitor',{method:'POST',body:b}).then(function(){toast((k==='ctl'?'Controles ':'Câmeras ')+(on?'liberados':'desligados'));loadMon(id);}).catch(function(){toast('Falha ao alterar');});}
 function monUnlink(id,u){u=decodeURIComponent(u);if(!confirm('Remover o celular '+u+' deste carro?'))return;api('/api/monitor-unlink',{method:'POST',body:{id:id,user:u}}).then(function(){toast('Celular removido');loadMon(id);}).catch(function(){toast('Falha ao remover');});}
 function genCode(id){api('/api/pair-code',{method:'POST',body:{id:id}}).then(function(r){var el=document.getElementById('mon-code');if(!el)return;
