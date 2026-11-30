@@ -33,6 +33,15 @@
     <uses-permission android:name="android.permission.BYDAUTO_DOOR_LOCK_GET" />
     <uses-permission android:name="android.permission.BYDAUTO_LIGHT_GET" />
     <uses-permission android:name="android.permission.BYDAUTO_LIGHT_SET" />
+    <!-- v134: permissões do DiLink5 / DiLink100 (carro "Google"). Inofensivas no DiLink3. -->
+    <uses-permission android:name="android.permission.BYDAUTO_DOOR_LOCK_SET" />
+    <uses-permission android:name="android.permission.BYDAUTO_DOOR_LOCK_COMMON" />
+    <uses-permission android:name="android.permission.BYDAUTO_VEHICLE_DATA_GET" />
+    <uses-permission android:name="android.permission.BYDAUTO_VEHICLE_DATA_SET" />
+    <!-- v134: localização (posição do veículo ao vivo no painel). -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Projeção no cluster: ícone flutuante sobre a tela + serviço em primeiro plano. -->

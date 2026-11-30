@@ -122,14 +122,37 @@ object MicHub {
 
     // ---------------- interno ----------------
 
+    @Volatile private var tentouGrantMic = false
+    /** v134: o Android recusou por falta de permissão → libera sozinho (Device Owner + shell) e deixa tentar de novo. */
+    private fun garantirMic(ctx: Context): String {
+        if (tentouGrantMic) return "já tentado neste processo"
+        tentouGrantMic = true
+        return try {
+            try {
+                if (AdbShell.isDeviceOwner(ctx)) {
+                    val dpm = ctx.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                    val admin = android.content.ComponentName(ctx, CatalogAdminReceiver::class.java)
+                    dpm.setPermissionGrantState(admin, ctx.packageName, android.Manifest.permission.RECORD_AUDIO,
+                        android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
+                }
+            } catch (_: Throwable) {}
+            val r = AdbShell.run(ctx, "pm grant ${ctx.packageName} android.permission.RECORD_AUDIO 2>&1 | head -1; " +
+                "appops set ${ctx.packageName} RECORD_AUDIO allow 2>/dev/null; echo UBYD_OK", 12000)
+            if (r.output.contains("UBYD_OK")) "ok" else r.output.take(120)
+        } catch (t: Throwable) { "falhou: ${t.javaClass.simpleName} ${t.message}" }
+    }
+
     /** Chamado com o lock. Abre a principal; se não entregar áudio, a reserva; e a principal de novo. */
     private fun startLocked(ctx: Context): String? {
         val am = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         val modo = try { am?.mode ?: 0 } catch (_: Throwable) { 0 }
         // Como o Sentry: durante uma ligação o mic é do telefone — não disputa.
         if (modo == AudioManager.MODE_IN_CALL) return "o carro está em ligação (modo de áudio $modo) — microfone cedido ao telefone"
-        if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
-            return "sem permissão de microfone"
+        if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            val lib = garantirMic(ctx)   // v134: tenta liberar sozinho e tentar de novo
+            if (ctx.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                return "sem permissão de microfone (liberação automática: $lib)"
+        }
         val tent = StringBuilder()
         for (c in listOf(PRINCIPAL, RESERVA, PRINCIPAL)) {
             val e = tryStart(c)

@@ -406,10 +406,33 @@ class MainActivity : Activity() {
 
     private fun showHiddenToolsMenu() {
         val items = listOf(
+            "🧪 DIAGNÓSTICO COMPLETO (testa tudo e manda ao painel)" to {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Diagnóstico completo")
+                    .setMessage("Vai testar tudo (plataforma, microfone, câmeras, ar, travas, localização, telemetria, cluster) e mandar o relatório inteiro para o painel adm.\n\nIsso ACIONA o ar e as travas no carro. Leva ~30s. Continuar?")
+                    .setPositiveButton("Testar tudo") { _, _ ->
+                        toast("Rodando diagnóstico completo…")
+                        FullDiag.rodarEEnviar(applicationContext, true,
+                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) } })
+                    }
+                    .setNeutralButton("Só ler (não aciona)") { _, _ ->
+                        toast("Rodando diagnóstico completo (leitura)…")
+                        FullDiag.rodarEEnviar(applicationContext, false,
+                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) } })
+                    }
+                    .setNegativeButton("Cancelar", null).show()
+                Unit
+            },
             "⬆ Procurar atualização do Upgrade Lab agora" to { checkUpdatesNow() },
             "📷 Teste de câmeras" to { startActivity(Intent(this, CameraTestActivity::class.java)); Unit },
             "🛡 Vigia (teste): manter acordada com o carro desligado" to { showVigiaTest() },
             "🎛 Controles do carro (teste): trancar, ar, janelas" to { showCarCtlTest() },
+            ("🗣 Hey Up sempre ligado: " + (if (com.euler.catalog.assistant.HeyUp.habilitado(this)) "DESLIGAR" else "LIGAR")) to {
+                val novo = !com.euler.catalog.assistant.HeyUp.habilitado(this)
+                com.euler.catalog.assistant.HeyUp.setHabilitado(applicationContext, novo)
+                toast(if (novo) "Hey Up sempre ligado ✓ — diga \"Hey Up\"" else "Hey Up sempre ligado desligado")
+                Unit
+            },
             "🎤 Teste de microfone (SEM câmera)" to {
                 toast("Testando o microfone… fale perto do microfone do teto")
                 Thread { val r = AudioMic.probe(applicationContext); runOnUiThread { android.app.AlertDialog.Builder(this).setTitle("Microfone sem câmera").setMessage(r).setPositiveButton("OK", null).show() } }.start()

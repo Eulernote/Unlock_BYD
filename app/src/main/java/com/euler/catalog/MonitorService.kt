@@ -139,6 +139,10 @@ class MonitorService : Service() {
             try { KeepAliveJob.schedule(applicationContext) } catch (_: Throwable) {}
             // v131: mata processos de diagnóstico de mic de versões antigas que podem ter ficado presos com o mic.
             try { MicHub.limparSobras(applicationContext) } catch (_: Throwable) {}
+            // v134: garante a permissão de localização (posição ao vivo). Device Owner concede sem pop-up.
+            try { LivePos.garantirPermissao(applicationContext) } catch (_: Throwable) {}
+            // v134: Hey Up sempre ligado — assim que tiver microfone, responde sozinho ao "Hey Up".
+            try { com.euler.catalog.assistant.HeyUp.ligar(applicationContext) } catch (_: Throwable) {}
             val lib = try { BydUnlock.apply(applicationContext) } catch (t: Throwable) { "falhou: ${t.message}" }
             var guard = "?"
             try { val g = AdbShell.startGuard(applicationContext); guard = if (g.output.contains("UBYD_OK")) "ativo" else "falhou ${g.reason}"; VLog.add(applicationContext, "guardião: $guard") } catch (t: Throwable) { guard = "falhou ${t.message}" }
@@ -213,7 +217,13 @@ class MonitorService : Service() {
                     }
                     val vig = try { Vigia.tick(applicationContext, t) } catch (e: Exception) { "erro" }
                     t.put("vig", vig)
-                    if (t.has("soc") || t.has("v12")) ws?.send(t.toString())
+                    // v134: posição do veículo ao vivo (vai junto com a telemetria para o painel/cliente).
+                    try { LivePos.lerAgora(applicationContext)?.let { p ->
+                        t.put("lat", p.optDouble("lat")).put("lng", p.optDouble("lng"))
+                            .put("gpsAcc", p.optDouble("acc")).put("spd", p.optDouble("spd")).put("fix", p.optLong("fix"))
+                    } } catch (_: Throwable) {}
+                    if (t.has("soc") || t.has("v12") || t.has("lat")) ws?.send(t.toString())
+                    if (t.has("lat")) try { LivePos.enviar(applicationContext) } catch (_: Throwable) {}
                     if (vig.startsWith("cut_")) Vigia.release(applicationContext, vig) // avisou o servidor; agora solta
                 } catch (_: Exception) {}
             }.start()
@@ -336,6 +346,11 @@ class MonitorService : Service() {
             val r = try { AdbShell.carCtl(applicationContext, args) } catch (e: Exception) { AdbShell.Result(false, e.message ?: "erro") }
             Log.i(TAG, "ctl $args -> ${r.ok} ${r.output}")
             reply(r.ok, if (r.ok) r.output.take(200) else (r.output.ifBlank { r.reason }).take(200))
+            // v134: logo após um comando de ar, manda o estado novo (o cliente confirma e não "volta sozinho").
+            if (cmd == "ac_on" || cmd == "ac_off" || cmd == "temp" || cmd == "fan") {
+                try { Thread.sleep(500); val a = CarCtl.acState(applicationContext)
+                    if (a != null) { lastAc = a.optBoolean("on").toString() + "/" + a.optInt("temp", -1) + "/" + a.optInt("fan", -1); ws?.send(a.toString()) } } catch (_: Throwable) {}
+            }
         }.start()
     }
 

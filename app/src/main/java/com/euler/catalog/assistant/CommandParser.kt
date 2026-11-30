@@ -103,13 +103,29 @@ object CommandParser {
         t = t.replace(Regex("\\b(u|uh|w)\\s+(ais|aiz|eis|eiz|eys|ays)\\b"), "waze")
         // "quais"/"cais" só quando vem como nome ("o quais", "no quais", "pelo quais")
         t = t.replace(Regex("\\b(o|no|pelo|pro|pra|do)\\s+(quais|cais|gueis)\\b"), "$1 waze")
+        // v134: no DiLink5 "abre o waze" vira "abre o ex" / "dos o ex". Só vira waze quando vem como nome.
+        t = t.replace(Regex("\\b(o|no|pelo|pro|pra|do|dos|ao)\\s+(ex|eks|hex|éx)\\b"), "$1 waze")
         return t.split(" ").joinToString(" ") { if (it in WAZE_FALAS) "waze" else it }
+    }
+
+    /** v134: apelidos que o reconhecedor troca em alguns carros (Song Google). Mídia e verbo "abrir". */
+    private fun canonApps(t0: String): String {
+        var t = t0
+        // "abril" (mês) no lugar do verbo "abrir"
+        t = t.replace(Regex("\\babril\\b"), "abrir")
+        // YouTube: "outubro", "o tubo", "o tubu", "yo tube"
+        t = t.replace(Regex("\\boutubro\\b"), "youtube")
+        t = t.replace(Regex("\\b(o|no|yo|y)\\s+(tubo|tubu|tube|tiube)\\b"), "youtube")
+        // Spotify: "pote pai", "spote pai", "pote fai", "pote pay", "esporte pai"
+        t = t.replace(Regex("\\b(e?s?pote|esporte)\\s+(pai|fai|pay|fay|pah)\\b"), "spotify")
+        return t
     }
 
     fun interpretar(frase: String): Action {
         var t = normalizar(frase)
         t = t.replace(Regex("^(hey up|ei up|e up|ok up|up)\\b"), "").trim()
         t = canonWaze(t)
+        t = canonApps(t)
 
         // 1. Ligar/desligar veículo
         if (Regex("\\b(liga|ligar|ligue)\\b.*\\bcarro\\b|\\bda\\s+partida\\b").containsMatchIn(t))
