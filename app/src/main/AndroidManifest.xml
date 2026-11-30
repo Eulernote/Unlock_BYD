@@ -3,6 +3,11 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- v133: obrigatória para o WebRTC (câmeras ao vivo) ler o estado da rede. Vinha "de carona" no
+         WorkManager; quando ele saiu na v130, o WebRTC passou a abortar o app ao abrir as câmeras
+         ("Check failed: !env->ExceptionCheck()" em NetworkMonitorAutoDetect.getNetworkState). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Assistente: achar apps nativos do BYD (rádio, configurações) pelo nome visível. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Teste de câmeras (v59): ler as câmeras do veículo (360°/AVM). -->

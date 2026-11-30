@@ -134,10 +134,24 @@ object CrashReport {
     fun audioLog(ctx: Context): String =
         sh(ctx, "logcat -d -b main,system -t 6000 2>/dev/null | grep -iE 'AudioRecord|AudioPolicy|APM_|AudioFlinger|startInput|RECORD_AUDIO|app op|AudioSystem|AudioService' | tail -n 60")
 
+    /**
+     * v133: com que pacote o processo do app está se identificando para o Android. Tem que ser
+     * com.euler.catalog. Se aparecer "android", algo rodou ActivityThread.systemMain() aqui dentro
+     * e o Android vai recusar o microfone (e outras coisas) para o app.
+     */
+    fun identidade(ctx: Context): String {
+        val op = try {
+            Class.forName("android.app.ActivityThread").getMethod("currentOpPackageName").invoke(null) as? String
+        } catch (t: Throwable) { "? (${t.javaClass.simpleName})" }
+        val proc = try { if (android.os.Build.VERSION.SDK_INT >= 28) android.app.Application.getProcessName() else "?" } catch (_: Throwable) { "?" }
+        val ok = op == ctx.packageName
+        return "identidade do app: opPackage=$op · processo=$proc " + (if (ok) "(OK)" else "(ERRADO — o Android vai recusar o microfone)")
+    }
+
     /** Estado do microfone no sistema: permissão, AppOps, entradas abertas e quem está gravando. */
     fun audioState(ctx: Context): String {
         val pkg = ctx.packageName
-        return sh(ctx, "echo '-- permissão'; dumpsys package $pkg 2>/dev/null | grep -iE 'RECORD_AUDIO|targetSdk' | head -n 6; " +
+        return identidade(ctx) + "\n" + sh(ctx, "echo '-- permissão'; dumpsys package $pkg 2>/dev/null | grep -iE 'RECORD_AUDIO|targetSdk' | head -n 6; " +
             "echo '-- appops'; cmd appops get $pkg RECORD_AUDIO 2>/dev/null; appops get --uid $pkg RECORD_AUDIO 2>/dev/null | head -n 3; " +
             "echo '-- audio_policy'; dumpsys media.audio_policy 2>/dev/null | grep -iE -A8 'Inputs dump|AudioRecord|Record clients|Input [0-9]' | head -n 80; " +
             "echo '-- audio_flinger'; dumpsys media.audio_flinger 2>/dev/null | grep -iE -A14 'Input thread' | head -n 70; " +

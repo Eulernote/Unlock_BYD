@@ -62,6 +62,9 @@
 
 -keep class com.euler.catalog.MicShell { *; }
 
+# v133: liberacoes da BYD com contexto do sistema rodam via app_process pelo nome da classe. NAO ofuscar.
+-keep class com.euler.catalog.BydUnlock { *; }
+
 # ---- Vosk (reconhecimento de voz offline, Kaldi): classes usadas via JNI/JNA. NAO ofuscar. ----
 -keep class org.vosk.** { *; }
 -dontwarn org.vosk.**

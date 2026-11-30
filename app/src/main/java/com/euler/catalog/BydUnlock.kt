@@ -11,6 +11,15 @@ import android.os.Build
  *  2) bg_datacache.setAppOpsData(uid, 0) (Android ≤ 11) / byd_datacached.setAppStartupData(uid, 0) (Android 12+)
  *     → libera o app no cache de permissões da BYD (leituras da bateria, ar, etc.).
  * Feitas com o contexto do sistema (ActivityThread.systemMain) e com as APIs escondidas liberadas.
+ *
+ * v133 — IMPORTANTE: o systemMain() NUNCA pode rodar dentro do processo do app. Ele cria um
+ * ActivityThread "do sistema" e o registra como o ActivityThread ATUAL do processo. Daí em diante o
+ * app inteiro passa a se identificar como pacote "android":
+ *   - todo AudioRecord sai com opPackageName "android" → o Android recusa ("Request denied by app op:
+ *     27 · recording not allowed for uid 10067") → era o "microfone travado" desde a v77;
+ *   - Application.getProcessName() volta nulo → era o crash do WorkManager da v128.
+ * O Overdrive faz isso no daemon dele, num processo separado. Agora nós também: a parte do sistema
+ * roda pelo shell do carro (app_process, como o CarCtl), nunca aqui dentro.
  */
 object BydUnlock {
     /** Contexto que responde "permitido" para checagens de permissão feitas do lado do app. */
@@ -37,34 +46,42 @@ object BydUnlock {
             if (Build.VERSION.SDK_INT >= 28) org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("")
             out.append("APIs escondidas: liberadas\n")
         } catch (t: Throwable) { out.append("APIs escondidas: ${t.javaClass.simpleName}\n") }
-        val sys = systemPkgContext(ctx, out)
-        for ((nome, c) in listOfNotNull(sys?.let { "sistema" to it }, "app" to ctx.applicationContext)) {
-            val a = accWhitelist(c, pkg)
-            val d = datacache(c, pkg)
-            out.append("[$nome] ACC lista branca: $a\n[$nome] cache BYD: $d\n")
-            if (a.startsWith("OK") && d.startsWith("OK")) break
+        // 1) pelo próprio app (contexto normal, sem mexer na identidade do processo)
+        val a = accWhitelist(ctx.applicationContext, pkg)
+        val d = datacache(ctx.applicationContext, pkg)
+        out.append("[app] ACC lista branca: $a\n[app] cache BYD: $d\n")
+        // 2) se não deu, com o contexto do sistema — num processo SEPARADO, pelo shell do carro
+        if (!(a.startsWith("OK") && d.startsWith("OK"))) {
+            val r = try {
+                val apk = ctx.applicationInfo.sourceDir
+                AdbShell.run(ctx, "CLASSPATH=$apk app_process /system/bin com.euler.catalog.BydUnlock $pkg 2>&1 | grep UBYD_RES | tail -n 1", 25000).output
+                    .substringAfter("UBYD_RES ", "").trim().ifBlank { "sem resposta do shell" }
+            } catch (t: Throwable) { "shell: ${err(t)}" }
+            out.append("[sistema, pelo shell] $r\n")
         }
         lastLog = out.toString().trim()
         return lastLog
     }
 
-    private fun err(t: Throwable): String { val c = t.cause ?: t; return "${c.javaClass.simpleName}: ${(c.message ?: "").take(140)}" }
-
-    private fun systemPkgContext(ctx: Context, out: StringBuilder): Context? {
-        var result: Context? = null
-        val th = Thread {
-            try {
-                if (android.os.Looper.myLooper() == null) android.os.Looper.prepare()
-                val at = Class.forName("android.app.ActivityThread")
-                val main = at.getMethod("systemMain").invoke(null)
-                val sys = at.getMethod("getSystemContext").invoke(main) as Context
-                result = sys.createPackageContext(ctx.packageName, Context.CONTEXT_INCLUDE_CODE or Context.CONTEXT_IGNORE_SECURITY)
-            } catch (t: Throwable) { out.append("contexto do sistema: ${err(t)}\n") }
-        }
-        th.start(); th.join(10_000)
-        if (th.isAlive) { th.interrupt(); out.append("contexto do sistema: demorou demais\n") }
-        return result
+    /** Roda pelo shell do carro (app_process), num processo próprio: aqui o systemMain() é seguro. */
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val out = try {
+            if (android.os.Looper.myLooper() == null) try { android.os.Looper.prepareMainLooper() } catch (_: Throwable) {}
+            if (Build.VERSION.SDK_INT >= 28) try { org.lsposed.hiddenapibypass.HiddenApiBypass.addHiddenApiExemptions("") } catch (_: Throwable) {}
+            val pkg = args.getOrNull(0) ?: "com.euler.catalog"
+            val at = Class.forName("android.app.ActivityThread")
+            val main = at.getMethod("systemMain").invoke(null)
+            val sys = at.getMethod("getSystemContext").invoke(main) as Context
+            val c = try { sys.createPackageContext(pkg, Context.CONTEXT_INCLUDE_CODE or Context.CONTEXT_IGNORE_SECURITY) } catch (_: Throwable) { sys }
+            "ACC lista branca: ${accWhitelist(c, pkg)} · cache BYD: ${datacache(c, pkg)}"
+        } catch (t: Throwable) { "ERRO ${err(t)}" }
+        println("UBYD_RES $out")
+        System.out.flush()
+        System.exit(0)
     }
+
+    private fun err(t: Throwable): String { val c = t.cause ?: t; return "${c.javaClass.simpleName}: ${(c.message ?: "").take(140)}" }
 
     private fun accWhitelist(c: Context, pkg: String): String { return try {
         val svc = BypassCtx(c).getSystemService("accmodemanager") ?: return "serviço não existe"
