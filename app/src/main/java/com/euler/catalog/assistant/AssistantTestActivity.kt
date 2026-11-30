@@ -109,6 +109,35 @@ class AssistantTestActivity : Activity() {
         })
         col.addView(voz)
 
+        // v132: diagnóstico completo do microfone e do WebRTC, direto para a aba Diagnóstico do painel
+        // (substitui os comandos que antes era preciso rodar por ADB).
+        col.addView(Button(this).apply {
+            text = "Enviar diagnóstico completo ao painel"; isAllCaps = false
+            setOnClickListener { safe {
+                setStatus("Coletando diagnóstico (uns 20 segundos)…")
+                Thread {
+                    val app = applicationContext
+                    val sb = StringBuilder()
+                    val tap = try { com.euler.catalog.MicHub.open(app, "diagnóstico") } catch (_: Throwable) { null }
+                    var amostras = 0; var pico = 0
+                    if (tap != null) {
+                        val ate = android.os.SystemClock.elapsedRealtime() + 1500
+                        while (android.os.SystemClock.elapsedRealtime() < ate) {
+                            val b = tap.read(200) ?: continue
+                            amostras += b.size; for (x in b) { val a = Math.abs(x.toInt()); if (a > pico) pico = a }
+                        }
+                        tap.close()
+                    }
+                    sb.append("MICROFONE: ").append(if (tap == null) "não abriu — ${com.euler.catalog.MicHub.lastInfo}" else "abriu · amostras=$amostras pico=$pico").append("\n\n")
+                    sb.append("LOG DE ÁUDIO:\n").append(com.euler.catalog.CrashReport.audioLog(app).takeLast(2800)).append("\n\n")
+                    sb.append("ESTADO DO SISTEMA:\n").append(com.euler.catalog.CrashReport.audioState(app).take(3200)).append("\n\n")
+                    sb.append("LOG DO WEBRTC:\n").append(com.euler.catalog.CrashReport.webrtcLog(app).takeLast(1800))
+                    val ok = com.euler.catalog.CrashReport.send(app, "info", sb.toString())
+                    runOnUiThread { setStatus(if (ok) "Diagnóstico enviado — veja na aba Diagnóstico do painel.\n\n" + sb.toString().take(1500) else "Não consegui enviar (sem internet?).\n\n" + sb.toString().take(1500)) }
+                }.start()
+            } }
+        })
+
         // v131: Teste de pronúncia — mostra por escrito, letra por letra, o que o reconhecedor ouviu.
         col.addView(Button(this).apply {
             text = "Testar pronúncia (mostra letra por letra o que eu ouvi)"; isAllCaps = false

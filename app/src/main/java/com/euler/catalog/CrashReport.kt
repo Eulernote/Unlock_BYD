@@ -106,13 +106,42 @@ object CrashReport {
             // não apaga aqui: o LiveCam usa essa marca para o "freio" de câmera. Ele limpa quando decidir.
         }
         if (sb.isEmpty()) return
+        // Motivo escrito pelo WebRTC antes de abortar (fica no log principal, não no de crash).
+        if (pend?.first?.startsWith("câmera") == true || pend?.first?.startsWith("microfone") == true)
+            sb.append("\nLOG DO WEBRTC (motivo da queda):\n").append(webrtcLog(app).takeLast(4500)).append('\n')
         // Pilha nativa / erro do sistema: buffer de crash do logcat (o shell do carro tem acesso).
         try {
             val r = AdbShell.run(app, "logcat -b crash -d -t 120 2>/dev/null | tail -n 120", 15000)
             val out = r.output.trim()
-            if (out.isNotBlank()) sb.append("\nLOGCAT (crash):\n").append(out.takeLast(7000))
+            if (out.isNotBlank()) sb.append("\nLOGCAT (crash):\n").append(out.takeLast(3500))
         } catch (_: Throwable) {}
         send(app, "crash", sb.toString())
+    }
+
+    // ---------------- Coleta automática pelo shell do carro (v132) ----------------
+    // Antes era preciso rodar estes comandos à mão por ADB; agora vão junto nos relatórios.
+
+    private fun sh(ctx: Context, cmd: String, timeoutMs: Int = 15000): String = try {
+        AdbShell.run(ctx.applicationContext, cmd, timeoutMs).output.trim()
+    } catch (t: Throwable) { "(shell falhou: ${t.message})" }
+
+    /** Motivo exato de uma queda do WebRTC: ele escreve no log (tag "rtc") antes de fechar o app. */
+    fun webrtcLog(ctx: Context): String =
+        sh(ctx, "logcat -d -b main -s rtc:V 2>/dev/null | tail -n 40; echo '-- erros webrtc'; " +
+            "logcat -d -b main -t 8000 2>/dev/null | grep -E 'Check failed|Fatal error|org.webrtc|PeerConnection|NetworkMonitor' | tail -n 25")
+
+    /** Por que o Android recusa/aceita a gravação: linhas do log de áudio. */
+    fun audioLog(ctx: Context): String =
+        sh(ctx, "logcat -d -b main,system -t 6000 2>/dev/null | grep -iE 'AudioRecord|AudioPolicy|APM_|AudioFlinger|startInput|RECORD_AUDIO|app op|AudioSystem|AudioService' | tail -n 60")
+
+    /** Estado do microfone no sistema: permissão, AppOps, entradas abertas e quem está gravando. */
+    fun audioState(ctx: Context): String {
+        val pkg = ctx.packageName
+        return sh(ctx, "echo '-- permissão'; dumpsys package $pkg 2>/dev/null | grep -iE 'RECORD_AUDIO|targetSdk' | head -n 6; " +
+            "echo '-- appops'; cmd appops get $pkg RECORD_AUDIO 2>/dev/null; appops get --uid $pkg RECORD_AUDIO 2>/dev/null | head -n 3; " +
+            "echo '-- audio_policy'; dumpsys media.audio_policy 2>/dev/null | grep -iE -A8 'Inputs dump|AudioRecord|Record clients|Input [0-9]' | head -n 80; " +
+            "echo '-- audio_flinger'; dumpsys media.audio_flinger 2>/dev/null | grep -iE -A14 'Input thread' | head -n 70; " +
+            "echo '-- gravações'; dumpsys audio 2>/dev/null | grep -iE -A10 'RecordActivityMonitor' | head -n 25", 25000)
     }
 
     /** Envia um relatório ao painel (aba Diagnóstico). type: crash | mic | pronuncia | info. */

@@ -64,16 +64,34 @@ object MicHub {
     fun open(ctx: Context, name: String): Tap? {
         val app = ctx.applicationContext
         limparSobras(app)
+        var err = ""
         synchronized(lock) {
             val t = Tap(name)
             taps += t
             if (running && rec != null) return t
-            val err = startLocked(app)
-            if (err == null) return t
+            val e = startLocked(app)
+            if (e == null) return t
             taps.remove(t)
-            lastInfo = err
-            return null
+            lastInfo = e
+            err = e
         }
+        relatarFalha(app, name, err)
+        return null
+    }
+
+    @Volatile private var ultimoRelato = 0L
+    /** v132: quando o Android recusa o mic, manda sozinho ao painel o log de áudio e o estado do sistema (no máx. 1x a cada 2 min). */
+    private fun relatarFalha(ctx: Context, quem: String, err: String) {
+        val agora = SystemClock.elapsedRealtime()
+        if (ultimoRelato != 0L && agora - ultimoRelato < 120_000L) return
+        ultimoRelato = agora
+        Thread {
+            try {
+                val txt = "Falha ao abrir o microfone ($quem): $err\n\nLOG DE ÁUDIO (motivo da recusa):\n" +
+                    CrashReport.audioLog(ctx).takeLast(4500) + "\n\nESTADO DO SISTEMA:\n" + CrashReport.audioState(ctx).take(4000)
+                CrashReport.send(ctx, "mic", txt)
+            } catch (_: Throwable) {}
+        }.start()
     }
 
     private fun detach(t: Tap) { taps.remove(t) }   // a thread de leitura desliga sozinha depois de 3 s sem torneira
@@ -268,7 +286,8 @@ object MicDoctor {
         val det = if (tap == null) MicHub.lastInfo else "amostras=$amostras pico=$pico" + (if (pico == 0) " (só zeros: o Android está silenciando o app)" else "")
         try { MicHub.reopenIfNeeded(app) } catch (_: Throwable) {}
         rep.insert(0, "Microfone: " + (if (ok) "LIBERADO" else "AINDA SEM ÁUDIO") + " · " + det + "\n")
-        val full = rep.toString() + "\nEstado do sistema:\n" + estado
+        val full = rep.toString() + "\nEstado do sistema:\n" + estado.take(1500) +
+            "\n\nLOG DE ÁUDIO:\n" + CrashReport.audioLog(app).takeLast(3000) + "\n\nDETALHES:\n" + CrashReport.audioState(app).take(3500)
         Thread { try { CrashReport.send(app, "mic", full) } catch (_: Throwable) {} }.start()
         return (if (ok) "liberado ($det)" else "ainda sem áudio ($det)") +
             (if (outros.isNotEmpty()) " · fechei ${outros.joinToString()}" else "") + " · detalhes na aba Diagnóstico"
