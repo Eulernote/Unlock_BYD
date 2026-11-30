@@ -179,7 +179,10 @@ class AssistantTestActivity : Activity() {
             ctx = this,
             onWake = { runOnUiThread { setStatus("Ouvindo o comando…") } },
             onText = { txt -> runOnUiThread { onVoiceResult(txt) } },
-            onError = { msg -> runOnUiThread { setStatus(msg) } }
+            onError = { msg ->
+                com.euler.catalog.CrashReport.teste(applicationContext, "Hey Up (voz) — erro", false, msg)
+                runOnUiThread { setStatus(msg) }
+            }
         )
         engine = e
         return e
@@ -192,6 +195,7 @@ class AssistantTestActivity : Activity() {
     private fun onVoiceResult(frase: String) {
         val a = CommandParser.interpretar(frase)
         if (a.type == ActionType.UNKNOWN) {
+            com.euler.catalog.CrashReport.teste(applicationContext, "Hey Up ouviu, mas não entendeu o comando", false, "ouvi: \"$frase\"")
             setStatus("Comando: $frase\nNao entendi — ainda ouvindo…")
             speaker?.speak("Desculpa, não entendi o que você solicitou.")
             voiceEngine().captureOnce() // segue ouvindo um novo comando
@@ -200,7 +204,9 @@ class AssistantTestActivity : Activity() {
         setStatus("Comando: $frase\n${a.speak}")
         speaker?.speak(a.speak) // confirma por voz (ex.: "Abrindo o Waze…")
         Thread {
-            try { exec.execute(a) } catch (e: Throwable) { CrashLog.write(applicationContext, "execute", e) }
+            val falou = try { exec.execute(a) } catch (e: Throwable) { CrashLog.write(applicationContext, "execute", e); "Erro: ${e.message}" }
+            com.euler.catalog.CrashReport.teste(applicationContext, "Hey Up por voz", !pareceFalha(falou),
+                "ouvi: \"$frase\"\nação: ${a.type} · ${a.speak}" + (a.pkg?.let { " · $it" } ?: "") + (a.destination?.let { " · destino: $it" } ?: "") + "\nresultado: $falou")
         }.start()
         // some depois de executar (deixa a voz terminar de falar)
         saida.postDelayed({ try { finish() } catch (_: Throwable) {} }, 3000)
@@ -221,12 +227,18 @@ class AssistantTestActivity : Activity() {
             val falou = try { exec.execute(a) } catch (e: Throwable) {
                 CrashLog.write(applicationContext, "execute", e); "Erro: ${e.message}"
             }
+            com.euler.catalog.CrashReport.teste(applicationContext, "Hey Up (botão): $frase", !pareceFalha(falou), detalhe + "\nresultado: $falou")
             runOnUiThread { setStatus(detalhe + "\n>> " + falou) }
             speaker?.speak(falou)
         }.start()
     }
 
     private fun setStatus(s: String) { saida.text = s }
+
+    private fun pareceFalha(r: String): Boolean {
+        val x = r.lowercase()
+        return x.startsWith("erro") || x.contains("não consegui") || x.contains("nao consegui") || x.contains("falhou") || x.contains("exception")
+    }
 
     private fun safe(block: () -> Unit) {
         try { block() } catch (e: Throwable) {

@@ -130,7 +130,7 @@ object LiveCam {
             val app = ctx.applicationContext
             // v131: freio contra o "abre e fecha" — se a câmera derrubou o app 2x seguidas, pausa.
             val freio = breaker(app)
-            if (freio != null) { send(JSONObject().put("t", "error").put("v", v).put("code", "crashloop").put("msg", freio)); return@execute }
+            if (freio != null) { CrashReport.teste(app, "Câmera pausada pelo freio", false, freio); send(JSONObject().put("t", "error").put("v", v).put("code", "crashloop").put("msg", freio)); return@execute }
             val codecUsado = if (safeMode) "VP8" else codec   // depois de 1 queda: codificador por software
             CrashReport.mark("câmera: iniciando WebRTC" + (if (safeMode) " (modo seguro)" else ""))
             ensureFactory(app)
@@ -163,6 +163,7 @@ object LiveCam {
             send(info(v))
             lastStatus = "transmitindo ($camLabel ${camW}x$camH) p/ ${peers.size}"
             CrashReport.mark("câmera: transmitindo ($camLabel ${camW}x$camH, $codecUsado)")
+            CrashReport.teste(app, "Câmera abriu", true, "câmera=$camLabel (pedida: $cam) ${camW}x$camH codec=$codecUsado" + (if (safeMode) " (modo seguro)" else "") + " · câmeras do carro: ${listCams().joinToString()}")
         } catch (t: Throwable) {
             Log.e(TAG, "start", t)
             fail(v, send, msgOf(t))
@@ -208,10 +209,10 @@ object LiveCam {
                     exec.execute {
                         if (peers[v] !== p) { if (r.startsWith("ok") && peers.values.none { it.mic }) AudioMic.stop(); return@execute }
                         p.mic = r.startsWith("ok")
-                        if (p.mic) p.send(JSONObject().put("t", "mic").put("v", v).put("on", true).put("ok", true))
+                        if (p.mic) { p.send(JSONObject().put("t", "mic").put("v", v).put("on", true).put("ok", true)); CrashReport.teste(c, "Ouvir (áudio ao vivo)", true, r) }
                         else {
                             p.send(JSONObject().put("t", "mic").put("v", v).put("on", false).put("ok", false).put("msg", r))
-                            Thread { try { CrashReport.send(c, "mic", "Ouvir (app do cliente) falhou: $r") } catch (_: Throwable) {} }.start()
+                            CrashReport.teste(c, "Ouvir (áudio ao vivo)", false, r)
                         }
                     }
                 }, "live-mic").start()
@@ -258,6 +259,7 @@ object LiveCam {
 
     // ---------------- internos ----------------
     private fun fail(v: String, send: (JSONObject) -> Unit, msg: String) {
+        appCtx?.let { CrashReport.teste(it, "Câmera falhou", false, msg) }
         try { send(JSONObject().put("t", "error").put("v", v).put("msg", msg)) } catch (_: Throwable) {}
         exec.execute { stopPeer(v) }
     }

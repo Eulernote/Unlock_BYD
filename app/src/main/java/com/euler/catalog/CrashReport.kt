@@ -158,7 +158,18 @@ object CrashReport {
             "echo '-- gravações'; dumpsys audio 2>/dev/null | grep -iE -A10 'RecordActivityMonitor' | head -n 25", 25000)
     }
 
-    /** Envia um relatório ao painel (aba Diagnóstico). type: crash | mic | pronuncia | info. */
+    /**
+     * v133: resultado de qualquer coisa testada no carro — dando certo OU não — vai para a aba
+     * Diagnóstico (tipo "teste"). Não trava quem chama (envia numa thread).
+     */
+    fun teste(ctx: Context, assunto: String, ok: Boolean, detalhe: String) {
+        val app = ctx.applicationContext
+        Thread {
+            try { send(app, "teste", (if (ok) "✅ " else "❌ ") + assunto + "\n" + detalhe.take(6000)) } catch (_: Throwable) {}
+        }.start()
+    }
+
+    /** Envia um relatório ao painel (aba Diagnóstico). type: crash | mic | pronuncia | info | teste. */
     fun send(ctx: Context, type: String, text: String): Boolean = try {
         val body = JSONObject().put("id", Store.carId(ctx)).put("type", type).put("vc", vc(ctx))
             .put("text", text.take(9000)).toString()

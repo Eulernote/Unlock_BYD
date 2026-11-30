@@ -68,6 +68,7 @@ class MonitorService : Service() {
         }
     }
     private var wakeLock: android.os.PowerManager.WakeLock? = null
+    @Volatile private var teleRelatado = false
     private var beat = 0
     private var scrRx: android.content.BroadcastReceiver? = null
     private fun netName(): String = try {
@@ -138,8 +139,17 @@ class MonitorService : Service() {
             try { KeepAliveJob.schedule(applicationContext) } catch (_: Throwable) {}
             // v131: mata processos de diagnóstico de mic de versões antigas que podem ter ficado presos com o mic.
             try { MicHub.limparSobras(applicationContext) } catch (_: Throwable) {}
-            try { BydUnlock.apply(applicationContext) } catch (_: Throwable) {}
-            try { val g = AdbShell.startGuard(applicationContext); VLog.add(applicationContext, "guardião: " + (if (g.output.contains("UBYD_OK")) "ativo" else "falhou ${g.reason}")) } catch (_: Throwable) {}
+            val lib = try { BydUnlock.apply(applicationContext) } catch (t: Throwable) { "falhou: ${t.message}" }
+            var guard = "?"
+            try { val g = AdbShell.startGuard(applicationContext); guard = if (g.output.contains("UBYD_OK")) "ativo" else "falhou ${g.reason}"; VLog.add(applicationContext, "guardião: $guard") } catch (t: Throwable) { guard = "falhou ${t.message}" }
+            // v133: relatório de início — identidade do app, liberações da BYD (app e shell) e guardião.
+            try {
+                val ident = CrashReport.identidade(applicationContext)
+                val libOk = lib.contains("ACC lista branca: OK") && lib.contains("cache BYD: OK")
+                CrashReport.teste(applicationContext, "Serviço iniciado (v${try { packageManager.getPackageInfo(packageName, 0).versionCode } catch (_: Exception) { 0 }})",
+                    libOk && ident.contains("(OK)") && guard == "ativo",
+                    "$ident\nguardião: $guard · rede: ${netName()}\n\nLiberações da BYD:\n$lib")
+            } catch (_: Throwable) {}
             try {
                 val pkg = packageName
                 AdbShell.run(applicationContext, CarCtl.PERMS
@@ -196,6 +206,10 @@ class MonitorService : Service() {
                         lastGrant = System.currentTimeMillis()
                         AdbShell.run(applicationContext, CarCtl.PERMS.joinToString("; ") { "pm grant $packageName android.permission.$it 2>/dev/null" } + "; echo ok", 20000)
                         t = Telemetry.read(applicationContext)
+                    }
+                    if (!teleRelatado) {
+                        teleRelatado = true
+                        CrashReport.teste(applicationContext, "Leitura da bateria (telemetria)", t.has("soc") || t.has("v12"), t.toString().take(800))
                     }
                     val vig = try { Vigia.tick(applicationContext, t) } catch (e: Exception) { "erro" }
                     t.put("vig", vig)
@@ -266,7 +280,12 @@ class MonitorService : Service() {
     }
 
     /** Controles do carro pedidos pelo app do cliente (liberados no painel). Roda pelo ADB (CarCtl). */
-    private fun runCtl(cmd: String, n: Int, reply: (Boolean, String) -> Unit) {
+    private fun runCtl(cmd: String, n: Int, reply0: (Boolean, String) -> Unit) {
+        // v133: todo comando vai para a aba Diagnóstico com o resultado (certo ou errado).
+        val reply: (Boolean, String) -> Unit = { ok, msg ->
+            try { CrashReport.teste(applicationContext, "Comando do carro: $cmd" + (if (n != 0) " $n" else ""), ok, msg) } catch (_: Throwable) {}
+            reply0(ok, msg)
+        }
         // Power e vidros: usam o BydControl (reflexão, mesmo caminho que funciona no app Hey Up),
         // rodando aqui no mesmo processo. Antes iam pelo shell carCtl, onde power nem existia.
         val byd = com.euler.catalog.assistant.BydControl
