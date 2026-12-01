@@ -3,6 +3,7 @@ package com.euler.catalog
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -181,7 +182,34 @@ class MonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (ws == null) connect()
+        // Reforça o guardião (só sobe se estiver morto) e re-arma o alarme de resgate.
+        try { Thread { AdbShell.ensureGuard(applicationContext) }.start() } catch (_: Throwable) {}
+        agendarRestart(120_000L)
         return START_STICKY
+    }
+
+    /** Religa o serviço se a central matar o app enquanto ele NÃO está em primeiro plano/aberto.
+     *  Fica sempre ~2 min à frente; o pinger (30 s) o empurra, então só dispara se o serviço morrer.
+     *  É a rede que fecha a janela de 15 min do job quando a ROM mata o processo (sem force-stop). */
+    private fun agendarRestart(delayMs: Long) {
+        try {
+            val am = getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+            val i = Intent(this, MonitorService::class.java)
+            val fl = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+            val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(this, 71, i, fl)
+                     else PendingIntent.getService(this, 71, i, fl)
+            val at = System.currentTimeMillis() + delayMs
+            if (Build.VERSION.SDK_INT >= 23) am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, pi)
+            else am.setExact(android.app.AlarmManager.RTC_WAKEUP, at, pi)
+        } catch (_: Throwable) {}
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Algumas ROMs BYD encerram o serviço em primeiro plano quando a "tarefa" do app é fechada.
+        // Religa já (alarme em 2 s) e reforça o guardião — assim o carro não cai para offline.
+        try { agendarRestart(2_000L) } catch (_: Throwable) {}
+        try { Thread { AdbShell.ensureGuard(applicationContext) }.start() } catch (_: Throwable) {}
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -241,6 +269,9 @@ class MonitorService : Service() {
             // Vigia: se por algum motivo ficamos sem socket (reconnect perdido, backoff longo), reconecta já.
             // Só tenta se há rede — assim um carro com internet nunca fica "offline" esperando o backoff.
             if (running && ws == null && temRede()) { Log.i(TAG, "pinger: sem socket, reconectando"); connect() }
+            // Empurra o alarme de resgate 2 min pra frente. Enquanto o serviço vive, nunca dispara;
+            // se a ROM matar o processo, o alarme religa o serviço em ~2 min (sem esperar o job de 15 min).
+            agendarRestart(120_000L)
             if (running) ui.postDelayed(this, 30_000)
         }
     }

@@ -38,6 +38,9 @@ class AutostartService : AccessibilityService() {
             val app = applicationContext
             if (MonitorService.enabled(app)) MonitorService.sync(app, true)
             KeepAliveJob.schedule(app)
+            // O sistema RE-VINCULA este serviço de acessibilidade após boot/atualização mesmo sem
+            // início automático: é o gancho mais confiável pós-reboot. Aproveita pra re-armar o guardião.
+            if (MonitorService.enabled(app)) Thread { try { AdbShell.ensureGuard(app) } catch (_: Throwable) {} }.start()
         } catch (_: Throwable) {}
         // Início automático é só pra BYD simples (Google/Chery/Geely ficam de fora).
         if (!Store.autostartAllowed(applicationContext)) return

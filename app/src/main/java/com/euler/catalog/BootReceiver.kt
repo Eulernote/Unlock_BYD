@@ -25,6 +25,8 @@ class BootReceiver : BroadcastReceiver() {
             // que ele está de pé e, se now, disparamos uma checagem imediata em segundo plano.
             try { if (MonitorService.enabled(ctx)) MonitorService.sync(ctx, true) } catch (_: Exception) {}
             try { KeepAliveJob.schedule(ctx) } catch (_: Throwable) {}
+            // Pós-boot o guardião do shell morreu junto com a central: re-arma ele aqui também.
+            if (MonitorService.enabled(ctx)) try { Thread { AdbShell.ensureGuard(ctx.applicationContext) }.start() } catch (_: Throwable) {}
             // v133: e uma checagem extra assim que a rede subir (como o "ubyd-check-now" do WorkManager).
             if (now) try { KeepAliveJob.scheduleNow(ctx) } catch (_: Throwable) {}
             if (now) Thread {

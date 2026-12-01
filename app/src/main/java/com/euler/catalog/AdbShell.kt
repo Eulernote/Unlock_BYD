@@ -188,12 +188,24 @@ object AdbShell {
             "while true; do",
             "  [ -f $WD.stop ] && { echo \"\$(date +%T) guardião parado\" >> \$L; rm -f $WD.pid; exit 0; }",
             "  if ! pidof \$P >/dev/null 2>&1; then echo \"\$(date +%T) app encerrado pela BYD -> religando\" >> \$L; am start-foreground-service -n \$P/.MonitorService >/dev/null 2>&1 || am startservice -n \$P/.MonitorService >/dev/null 2>&1; fi",
-            "  n=\$((n+1)); [ \$((n % 30)) -eq 0 ] && { echo \"\$(date +%T) guardião ok\" >> \$L; pm path \$P >/dev/null 2>&1 || exit 0; }",
+            // A cada ~150 s: reafirma que o AutostartService (acessibilidade) continua habilitado.
+            // É o único resgate que sobra depois que a central REINICIA e a ROM deixa o app em
+            // force-stop (jobs/alarmes caem, o guardião do shell morre no reboot): com a acessibilidade
+            // ligada, o sistema RE-VINCULA o AutostartService sozinho no próximo boot -> ele sobe o
+            // serviço de novo. Append seguro: só adiciona nossa linha se ela não estiver lá.
+            "  n=\$((n+1)); [ \$((n % 30)) -eq 0 ] && { echo \"\$(date +%T) guardião ok\" >> \$L; AC=\$P/com.euler.catalog.AutostartService; CUR=\$(settings get secure enabled_accessibility_services 2>/dev/null); [ \"\$CUR\" = null ] && CUR=; case \":\$CUR:\" in *:\$AC:*) ;; *) settings put secure enabled_accessibility_services \"\${CUR:+\$CUR:}\$AC\" 2>/dev/null; settings put secure accessibility_enabled 1 2>/dev/null; echo \"\$(date +%T) acessibilidade reafirmada\" >> \$L ;; esac; pm path \$P >/dev/null 2>&1 || exit 0; }",
             "  sleep 5",
             "done").joinToString("\n")
         val cmd = "cat > $WD.sh <<'UBYDEOF'\n$script\nUBYDEOF\nchmod 755 $WD.sh; (setsid nohup sh $WD.sh >/dev/null 2>&1 &); sleep 1; cat $WD.pid 2>/dev/null; echo UBYD_OK"
         return run(ctx, cmd, 20000)
     }
+    /** (Re)inicia o guardião só se ele não estiver rodando — evita abrir shell à toa a cada tick. */
+    fun ensureGuard(ctx: Context): Result {
+        val chk = run(ctx, "rm -f $WD.stop; [ -f $WD.pid ] && kill -0 \$(cat $WD.pid) 2>/dev/null && echo UBYD_RUN || echo UBYD_DEAD", 10000)
+        return if (chk.output.contains("UBYD_RUN")) Result(true, "guardião já rodando")
+        else startGuard(ctx)
+    }
+
     fun stopGuard(ctx: Context): Result = run(ctx, "touch $WD.stop; echo UBYD_OK", 10000)
     fun guardLog(ctx: Context): String = run(ctx, "tail -n 25 $WD.log 2>/dev/null; [ -f $WD.pid ] && kill -0 \$(cat $WD.pid) 2>/dev/null && echo '● guardião rodando' || echo '○ guardião parado'", 10000).output
 
