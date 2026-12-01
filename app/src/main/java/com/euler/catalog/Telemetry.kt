@@ -61,12 +61,26 @@ object Telemetry {
         val stat = device(ctx, "android.hardware.bydauto.statistic.BYDAutoStatisticDevice")
         val body = device(ctx, "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice")
         num(stat, "getElecPercentageValue")?.let { if (it > 0 && it <= 100) o.put("soc", Math.round(it * 10) / 10.0) }
-        // v135: saúde da bateria (SOH) + odômetro + autonomia + temp da bateria — leitura direta da BYD,
-        // igual ao Sentro/Electro (método getStatistic... ou feature id, tipo 1014).
-        statVal(stat, "getStatisticBatteryHealthyIndex", "STATISTIC_BATTERY_HEALTHY_INDEX")?.let { if (it in 1.0..100.0) o.put("soh", it.toInt()) }
-        statVal(stat, "getStatisticTotalMileage", "STATISTIC_TOTAL_MILEAGE")?.let { if (it >= 0 && it < 2_000_000) o.put("odo", Math.round(it * 10) / 10.0) }
-        statVal(stat, "getStatisticElecDrivingRange", "STATISTIC_ELEC_DRIVING_RANGE")?.let { if (it >= 0 && it < 2000) o.put("range", it.toInt()) }
-        statVal(stat, "getStatisticAverageBatteryTemp", "STATISTIC_AVERAGE_BATTERY_TEMP")?.let { if (it > -40 && it < 120) o.put("btemp", it.toInt()) }
+        // v139: nomes reais de método do Electro (funcionam sem a permissão BYDAUTO_STATISTIC_GET,
+        // igual ao getElecPercentageValue acima). O getDouble(fid) fica só como reserva (precisa da perm).
+        // ODÔMETRO: getEVMileageValue é o do Electro neste firmware.
+        (num(stat, "getEVMileageValue", "getTotalMileageValue", "getMileageValue", "getStatisticTotalMileage")
+            ?: featDouble(stat, 1014, "STATISTIC_TOTAL_MILEAGE") ?: featDouble(stat, 1014, "STATISTIC_MILEAGE_EV"))
+            ?.let { if (it >= 0 && it < 2_000_000) o.put("odo", Math.round(it * 10) / 10.0) }
+        // AUTONOMIA (km restantes elétricos)
+        (num(stat, "getElecDrivingRangeValue", "getEVDrivingRangeValue", "getDrivingRangeValue", "getStatisticElecDrivingRange")
+            ?: featDouble(stat, 1014, "STATISTIC_ELEC_DRIVING_RANGE"))
+            ?.let { if (it >= 0 && it < 2000) o.put("range", it.toInt()) }
+        // kWh consumido acumulado (para o histórico de percursos)
+        num(stat, "getTotalElecConValue", "getTotalElecConsumptionValue")?.let { if (it >= 0 && it < 1_000_000) o.put("kwh", Math.round(it * 10) / 10.0) }
+        // TEMP da bateria de tração
+        (num(stat, "getAverageBatteryTempValue", "getBatteryTempValue", "getStatisticAverageBatteryTemp")
+            ?: featDouble(stat, 1014, "STATISTIC_AVERAGE_BATTERY_TEMP"))
+            ?.let { if (it > -40 && it < 120) o.put("btemp", it.toInt()) }
+        // SAÚDE da bateria (SOH) — candidatos de método; fid como reserva.
+        (num(stat, "getBatterySohValue", "getSohValue", "getBatteryHealthValue", "getBatteryHealthyValue", "getStatisticBatteryHealthyIndex")
+            ?: featDouble(stat, 1014, "STATISTIC_BATTERY_HEALTHY_INDEX"))
+            ?.let { if (it in 1.0..100.0) o.put("soh", it.toInt()) }
         num(body, "getBatteryVoltage", "getBatteryPowerVoltage")?.let { raw ->
             // Alguns firmwares devolvem em décimos ou centésimos de volt.
             val v = when { raw > 100 -> raw / 100.0; raw > 20 -> raw / 10.0; else -> raw }
@@ -80,5 +94,24 @@ object Telemetry {
         num(device(ctx, "android.hardware.bydauto.power.BYDAutoPowerDevice"), "getBatteryLowVoltageState")?.let { o.put("lv12", it.toInt()) }
         if (!o.has("soc") && !o.has("v12") && lastErr.isNotEmpty()) o.put("err", lastErr)
         return o
+    }
+
+    /** Diagnóstico: lista os métodos get*()/sem argumento do StatisticDevice e o que cada um devolve.
+     *  Serve para descobrir o nome real de SOH/autonomia/odômetro neste firmware, sem ter que chutar. */
+    fun dumpStat(ctx: Context): String {
+        val sb = StringBuilder()
+        val stat = device(ctx, "android.hardware.bydauto.statistic.BYDAutoStatisticDevice")
+        if (stat == null) return "StatisticDevice: indisponível (${lastErr})"
+        sb.append("Métodos do StatisticDevice (0 args):\n")
+        val métodos = try {
+            stat.first.methods
+                .filter { it.parameterTypes.isEmpty() && (it.name.startsWith("get") || it.name.startsWith("is")) }
+                .sortedBy { it.name }
+        } catch (_: Throwable) { emptyList() }
+        for (m in métodos) {
+            val v = try { m.isAccessible = true; m.invoke(stat.second) } catch (t: Throwable) { "(${(t.cause ?: t).javaClass.simpleName})" }
+            if (v is Number || v is Boolean) sb.append("  ${m.name} = $v\n")
+        }
+        return sb.toString().take(3000)
     }
 }

@@ -155,7 +155,8 @@ object FullDiag {
 
     private fun telemetria(ctx: Context): String = try {
         val o = Telemetry.read(ctx)
-        "Leitura: $o\n12V (OTA): " + (try { Telemetry.v12Ota(ctx)?.let { "${it.first} V (${it.second})" } ?: "sem leitura" } catch (_: Throwable) { "—" })
+        "Leitura: $o\n12V (OTA): " + (try { Telemetry.v12Ota(ctx)?.let { "${it.first} V (${it.second})" } ?: "sem leitura" } catch (_: Throwable) { "—" }) +
+        "\n\n" + (try { Telemetry.dumpStat(ctx) } catch (_: Throwable) { "dump do StatisticDevice falhou" })
     } catch (t: Throwable) { "telemetria falhou: ${t.javaClass.simpleName} ${t.message}" }
 
     private fun cluster(ctx: Context, d5: Boolean): String {

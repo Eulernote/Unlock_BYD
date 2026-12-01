@@ -39,11 +39,26 @@ object AudioMic {
         running = true
         thread = Thread({
             try {
+                // Ganho com limitador + portão de ruído (só na cópia enviada ao celular; não mexe na
+                // captura que o Hey Up compartilha). Mais alto que antes, sem estourar:
+                //  - fala normal: amplifica até ~2.4x, mas nunca deixa o pico passar de ~28000 (sem clipe);
+                //  - silêncio (pico < GATE): abaixa pra cortar o chiado de fundo.
+                //  - suavização: o ganho caminha devagar entre buffers, sem clique.
+                val GATE = 220; val TETO = 28000.0; val MAXG = 2.4; val PISO = 0.30
+                var gain = 1.0
                 while (running && t.open) {
                     val b = t.read(250) ?: continue
                     if (dc.state() != DataChannel.State.OPEN) break
+                    var peak = 1
+                    for (s in b) { val a = Math.abs(s.toInt()); if (a > peak) peak = a }
+                    val alvo = if (peak < GATE) PISO else Math.min(MAXG, TETO / peak)
+                    gain += (alvo - gain) * 0.25   // suaviza entre buffers (~60 ms), sem clique
                     val bb = ByteBuffer.allocate(b.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-                    for (s in b) bb.putShort(s)
+                    for (s in b) {
+                        var v = Math.round(s * gain).toInt()
+                        if (v > 32767) v = 32767 else if (v < -32768) v = -32768
+                        bb.putShort(v.toShort())
+                    }
                     bb.flip()
                     if (!(try { dc.send(DataChannel.Buffer(bb, true)) } catch (_: Throwable) { false })) break
                 }
