@@ -295,16 +295,24 @@ class VoiceEngine(
                 val n = pick.read(buf, 0, buf.size)
                 if (n <= 0) continue
                 val a16 = buf.copyOf(n)
-                val fin = wake.acceptWaveForm(a16, a16.size)
-                val texto = (if (fin) textoDe(wake.result) else textoDe(wake.partialResult)).lowercase()
-                val gatilho = if (texto.isBlank()) null else WAKE.firstOrNull { texto.contains(it.trim()) }
-                if (gatilho != null) {
-                    try { wake.reset() } catch (_: Throwable) {}
+                // Decide SÓ no resultado final (nunca no parcial): o parcial oscila e o reconhecedor
+                // com gramática curta "encaixa" fala de fundo (rádio) na palavra de acordar → disparava à toa.
+                if (!wake.acceptWaveForm(a16, a16.size)) continue
+                val bruto = textoDe(wake.result).lowercase()
+                try { wake.reset() } catch (_: Throwable) {}
+                if (bruto.isBlank()) continue
+                val limpo = bruto.replace("[unk]", " ").replace(Regex("\\s+"), " ").trim()
+                if (limpo.isBlank()) continue
+                val nPalavras = limpo.split(" ").count { it.isNotBlank() }
+                // Só acorda se a fala FINAL for curta (até 3 palavras) E contiver a palavra de acordar
+                // como palavra isolada — assim uma frase inteira do rádio não dispara.
+                val bateu = WAKE.any { val w = it.trim(); limpo == w || limpo.startsWith("$w ") || limpo.endsWith(" $w") || limpo.contains(" $w ") }
+                if (bateu && nPalavras <= 3) {
                     onWake()
                     val comando = capturarComando(pick, buf)
                     if (comando.isNotBlank()) onText(comando)
                     try { wake.reset() } catch (_: Throwable) {}
-                } else if (fin) { try { wake.reset() } catch (_: Throwable) {} }
+                }
             }
         } catch (e: Throwable) {
             onError("Erro na captura: ${e.message}")

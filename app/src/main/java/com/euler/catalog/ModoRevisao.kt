@@ -51,11 +51,15 @@ object ModoRevisao {
         for (pkg in alvos) {
             try { d.setApplicationHidden(ad, pkg, true); escondidos.add(pkg) } catch (_: Throwable) {}
         }
-        // Esconde só o ÍCONE do Upgrade Lab (o serviço continua rodando para dar o "sair").
-        try {
-            app.packageManager.setComponentEnabledSetting(ComponentName(app, MainActivity::class.java),
-                PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
-        } catch (_: Throwable) {}
+        // Esconde os ÍCONES do próprio app (Upgrade Lab + "Hey Up (teste)"), sem matar o processo —
+        // o serviço continua rodando para dar o "sair". Antes só escondia o MainActivity, então o
+        // ícone do Hey Up continuava aparecendo.
+        for (cls in arrayOf("com.euler.catalog.MainActivity", "com.euler.catalog.assistant.AssistantTestActivity")) {
+            try {
+                app.packageManager.setComponentEnabledSetting(ComponentName(app, cls),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
+            } catch (_: Throwable) {}
+        }
         try { WallpaperManager.getInstance(app).clear() } catch (_: Throwable) {}
         prefs(app).edit().putBoolean("on", true).putString("hidden", escondidos.joinToString(",")).apply()
         return "modo revisão ligado — ${escondidos.size} app(s) escondido(s), papel de parede de fábrica"
@@ -67,10 +71,12 @@ object ModoRevisao {
         val escondidos = prefs(app).getString("hidden", "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
         var devolvidos = 0
         for (pkg in escondidos) try { if (d.setApplicationHidden(ad, pkg, false)) devolvidos++ } catch (_: Throwable) {}
-        try {
-            app.packageManager.setComponentEnabledSetting(ComponentName(app, MainActivity::class.java),
-                PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
-        } catch (_: Throwable) {}
+        for (cls in arrayOf("com.euler.catalog.MainActivity", "com.euler.catalog.assistant.AssistantTestActivity")) {
+            try {
+                app.packageManager.setComponentEnabledSetting(ComponentName(app, cls),
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
+            } catch (_: Throwable) {}
+        }
         restaurarWallpaper(app)
         prefs(app).edit().putBoolean("on", false).remove("hidden").apply()
         return "modo revisão desligado — $devolvidos app(s) de volta, papel de parede restaurado"

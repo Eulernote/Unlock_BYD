@@ -1,5 +1,6 @@
 package com.euler.catalog
 
+import android.app.WallpaperManager
 import android.content.Context
 
 /**
@@ -38,6 +39,7 @@ object FullDiag {
         secao("LOCALIZAÇÃO") { localizacao(app) }
         secao("TELEMETRIA") { telemetria(app) }
         secao("CLUSTER") { cluster(app, d5) }
+        secao("PAPEL DE PAREDE / LAUNCHER") { wallpaperDiag(app) }
         secao("FUNÇÕES GERAIS") { gerais(app) }
 
         sb.append("\n================ FIM ================\n")
@@ -151,6 +153,29 @@ object FullDiag {
         sb.append("Permissão: fina=").append(if (fine) "✅" else "❌").append(" · segundo plano=").append(if (bg) "✅" else "❌").append('\n')
         sb.append(try { LivePos.diagnostico(ctx) } catch (t: Throwable) { "posição: ${t.javaClass.simpleName} ${t.message}" })
         return sb.toString()
+    }
+
+    /** Descobre como a launcher da BYD define o fundo (o WallpaperManager não afeta a tela inicial dela). */
+    private fun wallpaperDiag(ctx: Context): String {
+        val sb = StringBuilder()
+        try {
+            val pm = ctx.packageManager
+            val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+            val ri = pm.resolveActivity(home, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
+            sb.append("Launcher (tela inicial): ").append(ri?.activityInfo?.packageName ?: "?").append("/").append(ri?.activityInfo?.name ?: "?").append("\n")
+            val todas = pm.queryIntentActivities(home, 0).joinToString(", ") { it.activityInfo.packageName }
+            sb.append("Candidatas a HOME: ").append(todas).append("\n")
+        } catch (t: Throwable) { sb.append("home: ${t.message}\n") }
+        try {
+            val wm = WallpaperManager.getInstance(ctx)
+            sb.append("WallpaperManager: suportado=").append(wm.isWallpaperSupported).append(" setPermitido=").append(wm.isSetWallpaperAllowed).append(" id=").append(try { wm.getWallpaperId(WallpaperManager.FLAG_SYSTEM) } catch (_: Throwable) { -1 }).append("\n")
+        } catch (t: Throwable) { sb.append("wm: ${t.message}\n") }
+        // Configurações do sistema/BYD que possam apontar o fundo da launcher.
+        try {
+            val r = AdbShell.run(ctx, "for ns in system secure global; do echo \"-- \$ns --\"; settings list \$ns 2>/dev/null | grep -iE 'wall|paper|desktop|background|bg_|theme|launcher|桌面|壁纸'; done; echo '-- props --'; getprop | grep -iE 'theme|wallpaper|launcher' 2>/dev/null", 15000)
+            sb.append(r.output.take(1500))
+        } catch (t: Throwable) { sb.append("settings: ${t.message}") }
+        return sb.toString().take(3000)
     }
 
     private fun telemetria(ctx: Context): String = try {
