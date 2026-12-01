@@ -298,7 +298,8 @@ export async function handleClient(request, env, p, H){
       if(!c || (m.clients || []).indexOf(user) < 0) continue;
       let online = false, bat = null, ac = null;
       if(env.CAR_HUB && monAny(m)){ try{ const r = await env.CAR_HUB.get(env.CAR_HUB.idFromName(id)).fetch('https://hub/status'); const j = await r.json(); online = !!j.online; bat = j.bat || null; if(bat && j.vig) bat.vig = j.vig.s; ac = j.ac || null; }catch(e){} }
-      cars.push({id:id, nome:c.nome, active: c.status === 'active', monitor: !!m.on, controls: !!m.ctl, seen: seen || c.seen || 0, online: online, bat: bat, ac: ac});
+      const trips = (await env.KV.get('trip:'+id, {type:'json'})) || {};
+      cars.push({id:id, nome:c.nome, active: c.status === 'active', monitor: !!m.on, controls: !!m.ctl, seen: seen || c.seen || 0, online: online, bat: bat, ac: ac, trips: trips});
     }
     return H.json({user:user, cars:cars});
   }
@@ -326,6 +327,28 @@ export async function handleClient(request, env, p, H){
     const m = await getMon(env, id);
     m.clients = (m.clients || []).filter(x => x !== user);
     await putMon(env, id, m);
+    return H.json({ok:true});
+  }
+
+  if(p === '/c/api/trip-reset' && request.method === 'POST'){
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.car || ''), which = b.trip === 'b' ? 'b' : 'a';
+    const m = await getMon(env, id);
+    if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0) return H.json({error:'unauth'}, 401);
+    let odo = null;
+    if(env.CAR_HUB){ try{ const r = await env.CAR_HUB.get(env.CAR_HUB.idFromName(id)).fetch('https://hub/status'); const j = await r.json(); odo = j.bat ? j.bat.odo : null; }catch(e){} }
+    const trips = (await env.KV.get('trip:'+id, {type:'json'})) || {};
+    if(odo != null) trips[which] = odo;
+    await env.KV.put('trip:'+id, JSON.stringify(trips));
+    return H.json({ok:true, trips:trips});
+  }
+
+  if(p === '/c/api/review' && request.method === 'POST'){
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.car || ''), on = b.on === true;
+    const m = await getMon(env, id);
+    if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0 || !m.ctl) return H.json({error:'unauth'}, 401);
+    await env.KV.put('review:'+id, JSON.stringify({on:on, by:user, at:Date.now()}), {expirationTtl: 30*86400});
     return H.json({ok:true});
   }
 
@@ -437,6 +460,22 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
 .hint b{color:#fff}.hint .x{position:absolute;top:6px;right:10px;background:none;border:0;color:#8fbfb8;font-size:20px}
 .small{font-size:12px;color:var(--fa);margin-top:16px;text-align:center}
 .hide{display:none}
+.tbar{display:flex;gap:4px;background:var(--s2);border:1px solid var(--bd);border-radius:12px;padding:3px;margin:14px 0 12px}
+.tbar b{flex:1;text-align:center;font-size:12px;font-weight:600;color:var(--mu);padding:9px 2px;border-radius:9px;cursor:pointer}
+.tbar b.on{background:var(--ac);color:#04201D}
+.mrow{display:flex;gap:8px;margin-top:10px}
+.mcard{flex:1;background:var(--s2);border:1px solid var(--bd);border-radius:12px;padding:10px 6px;text-align:center}
+.mcard .l{font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:var(--mu)}
+.mcard .v{font-size:16px;font-weight:700;margin-top:3px}
+.ringbox{display:flex;flex-direction:column;align-items:center;margin:4px 0 2px}
+.ring{width:148px;height:148px;border-radius:50%;display:flex;align-items:center;justify-content:center;position:relative}
+.ring .in{position:absolute;inset:13px;border-radius:50%;background:var(--s1);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.trow2{display:flex;justify-content:space-between;align-items:center;padding:11px 0;border-bottom:1px solid var(--bd)}
+.trow2:last-child{border-bottom:0}
+.zer{background:transparent;border:1px solid var(--ac);color:var(--ac);border-radius:99px;font-size:11px;font-weight:600;padding:5px 11px;margin-left:10px}
+.entry{display:flex;align-items:center;gap:12px;background:var(--s2);border:1px solid var(--bd);border-radius:12px;padding:12px;margin-top:10px;width:100%;text-align:left;color:var(--tx);cursor:pointer}
+.entry .ei{width:38px;height:38px;border-radius:11px;background:rgba(43,176,166,.14);color:var(--ac);display:flex;align-items:center;justify-content:center;font-size:18px;flex:none}
+.sect{font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--mu);margin:16px 0 2px}
 </style></head><body><div class="wrap">
 <div class="brand"><img src="/c/icon-192.png" alt=""><div><b>Upgrade Lab</b><span>O seu carro, de qualquer lugar</span></div></div>
 
@@ -523,21 +562,44 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
    var st=!c.active?'<span class="tag" style="color:var(--am)">Acesso suspenso</span>':(!(c.monitor||c.controls)?'<span class="tag">Monitoramento desligado</span>':'<span class="tag" style="color:var(--gr)">'+(c.monitor&&c.controls?'Câmeras e controles liberados':c.monitor?'Câmeras liberadas':'Controles liberados')+'</span>');
    var conn=c.online?'<span class="on">● Online agora</span>':'<span class="off">○ Desligado ou sem internet · último contato '+ago(c.seen)+'</span>';
    var can=c.active&&c.monitor,cc=c.active&&c.controls;
-   return '<div class="card"><div class="car"><div class="ic">🚗</div><div style="flex:1"><b>'+esc(c.nome)+'</b><div class="dot" id="conn-'+i+'">'+conn+'</div></div></div>'+
-    '<div style="margin-top:10px">'+st+'</div>'+
-    (c.bat?teleAlert(c.bat,c.bat.vig):'')+(c.bat?('<div class="dot" style="margin-top:8px">🔋 <b style="color:var(--tx)">'+nb(c.bat.soc,1)+'%</b>'+(c.bat.v12!=null?' &nbsp;·&nbsp; 12V <b style="color:var(--tx)">'+nb(c.bat.v12,2)+' V</b>':'')+' <span style="color:var(--fa)">· '+ago(c.bat.ts)+'</span></div>'):'')+
-    (cc?ctlPanel(i):'')+
-    ((can||cc)?'<button class="link" style="padding-top:8px;text-align:left" onclick="toggleBat('+i+')">📈 Bateria e consumo</button><div id="bat-'+i+'" class="hide" style="margin-top:6px"></div>':'')+
-    (can?('<div class="live" id="live-'+i+'"><video id="vid-'+i+'" playsinline muted autoplay onclick="openFull('+i+')"></video><canvas id="cv-'+i+'" onclick="openFull('+i+')"></canvas><div class="fsbar" id="fsb-'+i+'"></div><button class="fsbtn" onclick="openFull('+i+')">⛶</button><div class="ov" id="ov-'+i+'">📷 Toque em “Ver ao vivo”</div></div>'+
+   var camBlock = can?('<div class="live" id="live-'+i+'"><video id="vid-'+i+'" playsinline muted autoplay onclick="openFull('+i+')"></video><canvas id="cv-'+i+'" onclick="openFull('+i+')"></canvas><div class="fsbar" id="fsb-'+i+'"></div><button class="fsbtn" onclick="openFull('+i+')">⛶</button><div class="ov" id="ov-'+i+'">📷 Toque em “Ver ao vivo”</div></div>'+
       '<div class="dot" id="inf-'+i+'" style="margin-top:6px;min-height:16px"></div>'+
       (DIAG?'<div class="dot" id="sta-'+i+'" style="min-height:16px"></div>':'')+
       '<div class="chips" id="cams-'+i+'"></div>'+
       '<button class="cb mic" id="mic-'+i+'" onclick="toggleMic('+i+')">🎤 Ouvir o carro</button>'+
       (DIAG?'<div class="dot" style="margin-top:8px">Resolução (teste): <select id="sz-'+i+'" onchange="pickCam('+i+',null)"><option value="auto">Padrão (720x576)</option><option>1280x720</option><option>1920x1080</option><option>1280x960</option><option>720x576</option><option>720x480</option><option>5120x960</option></select> Codec: <select id="cd-'+i+'" onchange="restartLive('+i+')"><option value="auto">H264 (padrão)</option><option>VP8</option></select></div>':'')+
       '<button class="btn btn-p" id="pb-'+i+'" onclick="toggleLive('+i+')">▶ Ver ao vivo</button>')
-     :(cc?'':'<div class="live"><div class="ov">📷 Câmeras indisponíveis para este carro no momento.</div></div>'))+
+     :'<div class="live"><div class="ov">📷 As câmeras não estão liberadas para este carro.</div></div>';
+
+   var painel = (c.bat?teleAlert(c.bat,c.bat.vig):'')+
+    '<div class="ringbox"><div class="ring" id="ring-'+i+'"><div class="in"><div style="font-size:30px;font-weight:700" id="soc-'+i+'">—</div><div style="font-size:10px;letter-spacing:2px;color:var(--mu)">BATERIA</div><div style="font-size:12px;color:var(--gr);font-weight:600" id="soh-'+i+'"></div></div></div></div>'+
+    '<div class="mrow"><div class="mcard"><div class="l">Autonomia</div><div class="v" id="rng-'+i+'">—</div></div><div class="mcard"><div class="l">Temp bat.</div><div class="v" id="bt-'+i+'">—</div></div><div class="mcard"><div class="l">12V</div><div class="v" id="v12-'+i+'">—</div></div></div>'+
+    '<div class="card" style="padding:3px 14px;margin:12px 0 0"><div class="trow2"><span class="mu" style="color:var(--mu)">Odômetro</span><b id="odo-'+i+'">—</b></div>'+
+      '<div class="trow2"><span style="color:var(--mu)">Trip A</span><span style="display:flex;align-items:center"><b id="ta-'+i+'">—</b><button class="zer" onclick="tripReset('+i+',\\'a\\')">zerar</button></span></div>'+
+      '<div class="trow2"><span style="color:var(--mu)">Trip B</span><span style="display:flex;align-items:center"><b id="tb2-'+i+'">—</b><button class="zer" onclick="tripReset('+i+',\\'b\\')">zerar</button></span></div></div>'+
+    '<div class="sect">Consumo e histórico</div><div id="bat-'+i+'" style="margin-top:4px"></div>';
+
+   var ctl = (cc?ctlPanel(i):'<div style="color:var(--mu);font-size:13px;padding:8px 0">Os controles não estão liberados para este carro.</div>')+
+    (cc?('<div class="sect">Personalização</div><button class="entry" onclick="openWall('+i+')"><div class="ei">🖼</div><div style="flex:1"><b>Papel de parede</b><div style="font-size:11.5px;color:var(--mu)">Trocar a tela inicial do carro</div></div><span style="color:var(--fa)">›</span></button>'):'');
+
+   var rev = '<div class="card" style="margin:0"><div style="display:flex;align-items:center;gap:10px;margin-bottom:10px"><div class="ei" style="background:var(--s2);color:var(--ac)">🔧</div><b style="font-size:16px">Modo revisão</b></div>'+
+    '<p style="color:var(--tx);font-size:13px;line-height:1.5;margin:0 0 9px;font-weight:500">Vai deixar o carro com um terceiro ou levar o veículo para revisão? Não quer ninguém abrindo os seus aplicativos e configurações?</p>'+
+    '<p style="color:var(--mu);font-size:12.5px;line-height:1.5;margin:0 0 14px">O modo revisão recolhe o Upgrade Lab e tudo que você instalou e repõe o papel de parede original da BYD. Seus apps e ajustes ficam guardados, nada é apagado — pegue o carro de volta e seus apps e configurações reaparecem como estavam.</p>'+
+    '<div id="revst-'+i+'"></div>'+
+    '<button class="btn" style="background:var(--am);color:#3a2a06;margin-top:4px" onclick="enterReview('+i+')">Entrar no modo revisão</button>'+
+    '<button class="btn btn-g" onclick="exitReview('+i+')">Sair do modo revisão agora</button>'+
+    '<div style="color:var(--fa);font-size:11px;margin-top:8px;text-align:center">Você sai na hora por aqui, sem esperar a data.</div></div>';
+
+   return '<div class="card"><div class="car"><div class="ic">🚗</div><div style="flex:1"><b>'+esc(c.nome)+'</b><div class="dot" id="conn-'+i+'">'+conn+'</div></div></div>'+
+    '<div style="margin-top:10px">'+st+'</div>'+
+    '<div class="tbar" id="tb-'+i+'"><b class="on" onclick="tab('+i+',\\'pa\\')">Painel</b><b onclick="tab('+i+',\\'cam\\')">Câmeras</b><b onclick="tab('+i+',\\'ct\\')">Controles</b><b onclick="tab('+i+',\\'rv\\')">Revisão</b></div>'+
+    '<div class="pane" id="pn-'+i+'-pa">'+painel+'</div>'+
+    '<div class="pane hide" id="pn-'+i+'-cam">'+camBlock+'</div>'+
+    '<div class="pane hide" id="pn-'+i+'-ct">'+ctl+'</div>'+
+    '<div class="pane hide" id="pn-'+i+'-rv">'+rev+'</div>'+
     '<button class="link" style="color:var(--fa);font-size:12.5px" onclick="unlink('+i+')">Desvincular este carro</button></div>';
   }).join('');
+  for(var q=0;q<CARS.length;q++){fillPainel(q);ensureHist(q);}
  }).catch(function(x){$('cars').innerHTML='<div class="card"><div class="err">'+esc(x.message)+'</div><button class="btn btn-g" onclick="loadMe()">Tentar de novo</button></div>';});}
 function unlink(i){var c=CARS[i];if(!c||!confirm('Desvincular '+c.nome+' deste login?'))return;api('/c/api/unlink',{car:c.id}).then(loadMe).catch(function(x){alert(x.message);});}
 
@@ -618,12 +680,40 @@ function startHomePoll(){stopHomePoll();HOMEPOLL=setInterval(refreshState,5000);
 function stopHomePoll(){if(HOMEPOLL){clearInterval(HOMEPOLL);HOMEPOLL=null;}}
 function refreshState(){if(!T||document.hidden||!CARS.length)return;api('/c/api/me').then(function(r){(r.cars||[]).forEach(function(c){var i=-1;for(var k=0;k<CARS.length;k++){if(CARS[k].id===c.id){i=k;break;}}if(i<0)return;
  var cn=$('conn-'+i);if(cn)cn.innerHTML=c.online?'<span class="on">● Online agora</span>':'<span class="off">○ Desligado ou sem internet · último contato '+ago(c.seen)+'</span>';
+ if(c.bat)CARS[i].bat=c.bat; if(c.trips)CARS[i].trips=c.trips; fillPainel(i);
  if(c.ac)applyAc(i,c.ac);});}).catch(function(){});}
 
 /* bateria (telemetria) */
 function nb(v,d){return v==null?'—':Number(v).toLocaleString('pt-BR',{minimumFractionDigits:d,maximumFractionDigits:d});}
 function toggleBat(i){var el=$('bat-'+i),c=CARS[i];if(!el||!c)return;var open=el.classList.toggle('hide')===false;
  if(open&&!el._w)el._w=teleWidget(el,function(h){return api('/c/api/tele?car='+encodeURIComponent(c.id)+'&h='+h);},{noAlert:true});}
+
+/* abas da ficha do carro */
+function tab(i,name){var ns=['pa','cam','ct','rv'];var tb=$('tb-'+i);if(tb){var bs=tb.getElementsByTagName('b');for(var k=0;k<bs.length;k++)bs[k].classList.toggle('on',ns[k]===name);}
+ ns.forEach(function(n){var p=$('pn-'+i+'-'+n);if(p)p.classList.toggle('hide',n!==name);});
+ if(name!=='cam'&&LIVE&&LIVE.i===i)stopLive('Transmissão encerrada.');
+ if(name==='pa')ensureHist(i);}
+function ensureHist(i){var el=$('bat-'+i),c=CARS[i];if(!el||!c||el._w)return;
+ el._w=teleWidget(el,function(h){return api('/c/api/tele?car='+encodeURIComponent(c.id)+'&h='+h);},{noAlert:true});}
+function setTxt(id,t){var e=$(id);if(e)e.textContent=t;}
+function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
+ var soc=b.soc!=null?Math.round(b.soc):null;
+ var ring=$('ring-'+i);if(ring)ring.style.background=soc!=null?('conic-gradient(var(--ac) '+(soc*3.6)+'deg, var(--s2) 0)'):'var(--s2)';
+ setTxt('soc-'+i,soc!=null?soc+'%':'—');
+ setTxt('soh-'+i,b.soh!=null?('SAÚDE '+b.soh+'%'):'');
+ setTxt('rng-'+i,b.range!=null?(b.range+' km'):'—');
+ setTxt('bt-'+i,b.btemp!=null?(b.btemp+' °C'):'—');
+ setTxt('v12-'+i,b.v12!=null?(nb(b.v12,2)+' V'):'—');
+ setTxt('odo-'+i,b.odo!=null?(nb(b.odo,1)+' km'):'—');
+ var tr=c.trips||{};
+ setTxt('ta-'+i,(b.odo!=null&&tr.a!=null)?(nb(Math.max(0,b.odo-tr.a),1)+' km'):'—');
+ setTxt('tb2-'+i,(b.odo!=null&&tr.b!=null)?(nb(Math.max(0,b.odo-tr.b),1)+' km'):'—');}
+function tripReset(i,which){var c=CARS[i];if(!c)return;api('/c/api/trip-reset',{car:c.id,trip:which}).then(function(r){c.trips=r.trips;fillPainel(i);}).catch(function(x){alert(x.message||'Não consegui zerar agora.');});}
+function openWall(i){alert('O editor de papel de parede chega na próxima atualização do app.');}
+function revStatus(i,on){var e=$('revst-'+i);if(e)e.innerHTML=on?'<div style="color:var(--am);font-size:13px;margin-bottom:10px">● Pedido de modo revisão enviado ao carro.</div>':'<div style="color:var(--gr);font-size:13px;margin-bottom:10px">● Pedido para sair do modo revisão enviado.</div>';}
+function enterReview(i){var c=CARS[i];if(!c||!confirm('Entrar no modo revisão? Os seus apps somem da central e o papel de parede volta ao padrão da BYD até você encerrar.'))return;
+ api('/c/api/review',{car:c.id,on:true}).then(function(){revStatus(i,true);}).catch(function(x){alert(x.message||'Falha');});}
+function exitReview(i){var c=CARS[i];if(!c)return;api('/c/api/review',{car:c.id,on:false}).then(function(){revStatus(i,false);}).catch(function(x){alert(x.message||'Falha');});}
 
 /* esqueci a senha */
 var FG={u:'',rt:''};
