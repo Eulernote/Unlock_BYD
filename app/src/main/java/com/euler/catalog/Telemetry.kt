@@ -56,6 +56,12 @@ object Telemetry {
         return featDouble(dev, 1014, fid)
     }
 
+    /** Valores "inválidos/indisponível" que a BYD devolve em vez de null (máximos de campo, -1 etc.). */
+    private fun ehSentinela(v: Double): Boolean {
+        val a = Math.abs(v)
+        return v == -1.0 || a == 65535.0 || a == 1048575.0 || a == 16777215.0 || a == 2147483647.0 || a == 4294967295.0 || a == 2.147482645E9
+    }
+
     fun read(ctx: Context): JSONObject {
         val o = JSONObject().put("t", "tele")
         val stat = device(ctx, "android.hardware.bydauto.statistic.BYDAutoStatisticDevice")
@@ -63,20 +69,21 @@ object Telemetry {
         num(stat, "getElecPercentageValue")?.let { if (it > 0 && it <= 100) o.put("soc", Math.round(it * 10) / 10.0) }
         // v139: nomes reais de método do Electro (funcionam sem a permissão BYDAUTO_STATISTIC_GET,
         // igual ao getElecPercentageValue acima). O getDouble(fid) fica só como reserva (precisa da perm).
-        // ODÔMETRO: getEVMileageValue é o do Electro neste firmware.
-        (num(stat, "getEVMileageValue", "getTotalMileageValue", "getMileageValue", "getStatisticTotalMileage")
+        // ODÔMETRO: getEVMileageValue devolveu 1048575 (=2^20-1, sentinela "indisponível") neste carro.
+        // Rejeita sentinelas conhecidos; o nome certo sai do dump do StatisticDevice no diagnóstico.
+        (num(stat, "getTotalMileageValue", "getMileageValue", "getEVMileageValue", "getStatisticTotalMileage")
             ?: featDouble(stat, 1014, "STATISTIC_TOTAL_MILEAGE") ?: featDouble(stat, 1014, "STATISTIC_MILEAGE_EV"))
-            ?.let { if (it >= 0 && it < 2_000_000) o.put("odo", Math.round(it * 10) / 10.0) }
+            ?.let { if (!ehSentinela(it) && it >= 1 && it < 1_000_000) o.put("odo", Math.round(it * 10) / 10.0) }
         // AUTONOMIA (km restantes elétricos)
         (num(stat, "getElecDrivingRangeValue", "getEVDrivingRangeValue", "getDrivingRangeValue", "getStatisticElecDrivingRange")
             ?: featDouble(stat, 1014, "STATISTIC_ELEC_DRIVING_RANGE"))
             ?.let { if (it >= 0 && it < 2000) o.put("range", it.toInt()) }
         // kWh consumido acumulado (para o histórico de percursos)
         num(stat, "getTotalElecConValue", "getTotalElecConsumptionValue")?.let { if (it >= 0 && it < 1_000_000) o.put("kwh", Math.round(it * 10) / 10.0) }
-        // TEMP da bateria de tração
+        // TEMP da bateria de tração (-1 é sentinela "indisponível" neste firmware → ignora)
         (num(stat, "getAverageBatteryTempValue", "getBatteryTempValue", "getStatisticAverageBatteryTemp")
             ?: featDouble(stat, 1014, "STATISTIC_AVERAGE_BATTERY_TEMP"))
-            ?.let { if (it > -40 && it < 120) o.put("btemp", it.toInt()) }
+            ?.let { if (!ehSentinela(it) && it > 0 && it < 120) o.put("btemp", it.toInt()) }
         // SAÚDE da bateria (SOH) — candidatos de método; fid como reserva.
         (num(stat, "getBatterySohValue", "getSohValue", "getBatteryHealthValue", "getBatteryHealthyValue", "getStatisticBatteryHealthyIndex")
             ?: featDouble(stat, 1014, "STATISTIC_BATTERY_HEALTHY_INDEX"))

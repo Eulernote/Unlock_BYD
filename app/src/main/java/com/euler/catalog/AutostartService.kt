@@ -42,6 +42,27 @@ class AutostartService : AccessibilityService() {
             // início automático: é o gancho mais confiável pós-reboot. Aproveita pra re-armar o guardião.
             if (MonitorService.enabled(app)) Thread { try { AdbShell.ensureGuard(app) } catch (_: Throwable) {} }.start()
         } catch (_: Throwable) {}
+        // BATIMENTO: enquanto este serviço de acessibilidade estiver vinculado (o sistema o mantém e
+        // o RE-VINCULA sozinho mesmo nesta ROM), garante o MonitorService vivo a cada 25 s. É o que
+        // mantém o carro online depois que a central dorme/reinicia e a internet volta, SEM abrir o app
+        // — os gatilhos do Android (BOOT_COMPLETED, JobScheduler) não são confiáveis aqui.
+        try { ui.removeCallbacks(batimento); ui.postDelayed(batimento, 8_000) } catch (_: Throwable) {}
+    }
+
+    private var beats = 0
+    private val batimento = object : Runnable {
+        override fun run() {
+            try {
+                val app = applicationContext
+                if (MonitorService.enabled(app)) {
+                    MonitorService.sync(app, true)                 // idempotente: só sobe se não estiver de pé
+                    beats++
+                    if (beats % 6 == 0) Thread { try { AdbShell.ensureGuard(app) } catch (_: Throwable) {} }.start()
+                }
+            } catch (_: Throwable) {}
+            ui.postDelayed(this, 25_000)
+        }
+    }
         // Início automático é só pra BYD simples (Google/Chery/Geely ficam de fora).
         if (!Store.autostartAllowed(applicationContext)) return
         // Auto-cura: toda vez que (re)conecta — inclusive logo após uma atualização — religa
@@ -69,6 +90,7 @@ class AutostartService : AccessibilityService() {
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        try { ui.removeCallbacks(batimento) } catch (_: Throwable) {}
         super.onDestroy()
     }
 

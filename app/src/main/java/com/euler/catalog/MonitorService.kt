@@ -130,6 +130,7 @@ class MonitorService : Service() {
         ui.postDelayed(pinger, 30_000)
         ui.postDelayed(checkTick, 25_000)
         ui.postDelayed(teleTick, 5_000)
+        ui.postDelayed(posTick, 22_000)
         try { wakeLock = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "UnlockBYD:vigia").apply { setReferenceCounted(false) } } catch (_: Exception) {}
         ui.postDelayed(wakeTick, 8_000)
         ui.postDelayed(acTick, 6_000)
@@ -258,6 +259,24 @@ class MonitorService : Service() {
                 } catch (_: Exception) {}
             }.start()
             if (running) ui.postDelayed(this, 120_000)
+        }
+    }
+
+    /** Só a posição, a cada 20 s, para o mapa do cliente ficar em tempo real (a telemetria completa,
+     *  que lê a bateria/odômetro da BYD, continua a cada 120 s). O hub mescla no snapshot. */
+    private val posTick = object : Runnable {
+        override fun run() {
+            Thread {
+                try {
+                    if (ws != null) LivePos.lerAgora(applicationContext)?.let { p ->
+                        val t = JSONObject().put("t", "tele")
+                            .put("lat", p.optDouble("lat")).put("lng", p.optDouble("lng"))
+                            .put("spd", p.optDouble("spd")).put("gpsAcc", p.optDouble("acc"))
+                        ws?.send(t.toString())
+                    }
+                } catch (_: Throwable) {}
+            }.start()
+            if (running) ui.postDelayed(this, 20_000)
         }
     }
 

@@ -32,10 +32,23 @@ object ModoRevisao {
         val d = dpm(app); val ad = admin(app)
         salvarWallpaper(app)
         val escondidos = ArrayList<String>()
-        for (pkg in try { Store.catalogPackages() } catch (_: Throwable) { emptyList() }) {
-            if (pkg == app.packageName) continue
-            val inst = try { app.packageManager.getPackageInfo(pkg, 0); true } catch (_: Exception) { false }
-            if (!inst) continue
+        // Esconde TODOS os apps com ícone que NÃO sejam do sistema (nativos da BYD) nem o nosso.
+        // Assim some tudo que foi instalado (loja, Aurora, Hey Up, YouTube, Waze…), e ficam só os
+        // apps de fábrica da BYD. Antes só escondia os da nossa loja, por isso sobravam vários.
+        val pm = app.packageManager
+        val alvos = LinkedHashSet<String>()
+        try {
+            val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            for (ri in pm.queryIntentActivities(launcher, 0)) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (pkg == app.packageName) continue
+                val ai = try { pm.getApplicationInfo(pkg, 0) } catch (_: Exception) { continue }
+                val sistema = (ai.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+                if (sistema) continue            // nativo da BYD → fica
+                alvos.add(pkg)
+            }
+        } catch (_: Throwable) {}
+        for (pkg in alvos) {
             try { d.setApplicationHidden(ad, pkg, true); escondidos.add(pkg) } catch (_: Throwable) {}
         }
         // Esconde só o ÍCONE do Upgrade Lab (o serviço continua rodando para dar o "sair").
