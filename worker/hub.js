@@ -62,18 +62,21 @@ export class CarHub {
   saveTele(m){
     const num = (x) => (typeof x === 'number' && isFinite(x)) ? x : null;
     const soc = num(m.soc), v12 = num(m.v12);
-    if(soc == null && v12 == null) return;
     let now = Date.now();
     // O carro pode mandar o horário da leitura (ex.: leituras guardadas enquanto estava sem internet).
     if(typeof m.ts === 'number' && m.ts > now - 31 * 86400000 && m.ts <= now + 60000) now = Math.round(m.ts);
-    this.sql().exec('INSERT OR REPLACE INTO tele(ts, soc, v12, lvl, sys) VALUES (?, ?, ?, ?, ?)', now, soc, v12, num(m.v12lvl), num(m.sys));
-    // Snapshot completo da última leitura (campos que a tabela de histórico não guarda): odômetro,
-    // saúde, autonomia, temp da bateria, kWh e posição. É isso que o painel/cliente mostra.
+    // Snapshot MESCLADO: posição vem a cada ~20 s sozinha (para o mapa em tempo real) e não pode apagar
+    // odômetro/saúde/autonomia. Então junta os campos novos no que já havia, em vez de sobrescrever.
     try{
-      const snap = {ts: now};
+      const snap = Object.assign({}, this._batx || {});
       ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
+      snap.ts = now;
+      this._batx = snap;
       this.ctx.storage.put('batx', snap);
     }catch(e){}
+    // Histórico (gráfico) e alertas só quando há leitura de bateria; posição sozinha não entra aqui.
+    if(soc == null && v12 == null) return;
+    this.sql().exec('INSERT OR REPLACE INTO tele(ts, soc, v12, lvl, sys) VALUES (?, ?, ?, ?, ?)', now, soc, v12, num(m.v12lvl), num(m.sys));
     if(typeof m.vig === 'string') this.ctx.storage.put('vig', {s: m.vig.slice(0, 20), ts: now});
     this.ctx.waitUntil(this.alerts(v12, typeof m.vig === 'string' ? m.vig : '', soc).catch(() => {}));
     if(Math.random() < 0.02) this.sql().exec('DELETE FROM tele WHERE ts < ?', now - 30 * 86400000);
@@ -121,7 +124,7 @@ export class CarHub {
     if(url.pathname === '/status'){
       // bat = snapshot completo (odômetro/saúde/autonomia/temp/posição) sobreposto pela última leitura
       // de soc/v12 do histórico (mais fresca). Assim o painel mostra tudo, não só bateria e 12V.
-      const bx = (await this.ctx.storage.get('batx')) || null;
+      const bx = this._batx || (await this.ctx.storage.get('batx')) || null;
       const lt = this.lastTele();
       const bat = (bx || lt) ? Object.assign({}, bx || {}, lt || {}) : null;
       return Response.json({online: !!this.car(), viewers: this.viewers().length, bat: bat, vig: (await this.ctx.storage.get('vig')) || null, ac: (await this.ctx.storage.get('ac')) || null});

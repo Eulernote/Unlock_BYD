@@ -711,7 +711,7 @@ function toggleBat(i){var el=$('bat-'+i),c=CARS[i];if(!el||!c)return;var open=el
 function tab(i,name){var ns=['pa','cam','ct','rv'];var tb=$('tb-'+i);if(tb){var bs=tb.getElementsByTagName('b');for(var k=0;k<bs.length;k++)bs[k].classList.toggle('on',ns[k]===name);}
  ns.forEach(function(n){var p=$('pn-'+i+'-'+n);if(p)p.classList.toggle('hide',n!==name);});
  if(name!=='cam'&&LIVE&&LIVE.i===i)stopLive('Transmissão encerrada.');
- if(name==='pa')ensureHist(i);}
+ if(name==='pa'){ensureHist(i);var M=LMAPS[i];if(M&&M.map)setTimeout(function(){try{M.map.invalidateSize();}catch(e){}},120);}}
 function ensureHist(i){var el=$('bat-'+i),c=CARS[i];if(!el||!c||el._w)return;
  el._w=teleWidget(el,function(h){return api('/c/api/tele?car='+encodeURIComponent(c.id)+'&h='+h);},{noAlert:true});}
 function setTxt(id,t){var e=$(id);if(e)e.textContent=t;}
@@ -728,17 +728,37 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  setTxt('ta-'+i,(b.odo!=null&&tr.a!=null)?(nb(Math.max(0,b.odo-tr.a),1)+' km'):'—');
  setTxt('tb2-'+i,(b.odo!=null&&tr.b!=null)?(nb(Math.max(0,b.odo-tr.b),1)+' km'):'—');
  fillMapa(i,b);}
-/* Mapa quadrado no Painel: posição em tempo real do carro (OpenStreetMap). Só recarrega quando move. */
-function fillMapa(i,b){var mp=$('map-'+i);if(!mp)return;
- if(b.lat==null||b.lng==null)return;
- var key=b.lat.toFixed(5)+','+b.lng.toFixed(5);if(mp.getAttribute('data-ll')===key)return;mp.setAttribute('data-ll',key);
- var d=0.0035,bbox=[(b.lng-d),(b.lat-d),(b.lng+d),(b.lat+d)].map(function(x){return x.toFixed(6);}).join('%2C');
- var src='https://www.openstreetmap.org/export/embed.html?bbox='+bbox+'&layer=mapnik&marker='+b.lat.toFixed(6)+'%2C'+b.lng.toFixed(6);
- var open='https://www.openstreetmap.org/?mlat='+b.lat.toFixed(6)+'&mlon='+b.lng.toFixed(6)+'#map=16/'+b.lat.toFixed(5)+'/'+b.lng.toFixed(5);
- var fr=mp.querySelector('iframe');
- if(!fr){mp.innerHTML='<iframe title="Localização do carro" style="width:100%;height:100%;border:0;display:block" loading="lazy" referrerpolicy="no-referrer" src="'+src+'"></iframe>'+
-   '<a href="'+open+'" target="_blank" rel="noopener" style="position:absolute;right:8px;bottom:8px;background:var(--s2);color:var(--tx);font-size:11px;padding:5px 9px;border-radius:8px;text-decoration:none;border:1px solid var(--bd)">Abrir no mapa</a>';}
- else{fr.src=src;var a=mp.querySelector('a');if(a)a.href=open;}}
+/* Mapa escuro (identidade Upgrade Lab) com marcador de carro, posição em tempo real. Move suave, sem recarregar. */
+var LMAPS={};
+function loadLeaflet(cb){
+ if(window.L){cb();return;}
+ if(window._llq){window._llq.push(cb);return;}
+ window._llq=[cb];
+ var css=document.createElement('link');css.rel='stylesheet';css.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';document.head.appendChild(css);
+ var s=document.createElement('script');s.src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+ s.onload=function(){var q=window._llq||[];window._llq=null;q.forEach(function(f){try{f();}catch(e){}});};
+ s.onerror=function(){window._llq=null;};
+ document.head.appendChild(s);
+}
+function carMarkerIcon(){return L.divIcon({className:'',iconSize:[38,38],iconAnchor:[19,19],html:'<div style="width:38px;height:38px;border-radius:50%;background:var(--ac);border:2px solid #04201D;box-shadow:0 3px 12px rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center"><svg width="22" height="22" viewBox="0 0 24 24" fill="#04201D"><path d="M18.92 6.01C18.72 5.42 18.16 5 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-1h12v1c0 .55.45 1 1 1h1c.55 0 1-.45 1-1v-8l-2.08-5.99zM6.5 16c-.83 0-1.5-.67-1.5-1.5S5.67 13 6.5 13s1.5.67 1.5 1.5S7.33 16 6.5 16zm11 0c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg></div>'});}
+function fillMapa(i,b){var mp=$('map-'+i);if(!mp||b.lat==null||b.lng==null)return;
+ loadLeaflet(function(){
+  if(!$('map-'+i))return;
+  var M=LMAPS[i];
+  if(M&&(!M.map||M.map.getContainer()!==mp)){try{M.map.remove();}catch(e){}M=null;delete LMAPS[i];}
+  if(!M){
+   mp.innerHTML='';
+   var map=L.map(mp,{zoomControl:true,attributionControl:true,scrollWheelZoom:false,dragging:true}).setView([b.lat,b.lng],15);
+   L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap · © CARTO'}).addTo(map);
+   var mk=L.marker([b.lat,b.lng],{icon:carMarkerIcon()}).addTo(map);
+   M=LMAPS[i]={map:map,mk:mk,ll:''};
+   setTimeout(function(){try{map.invalidateSize();}catch(e){}},150);
+  }
+  var key=b.lat.toFixed(5)+','+b.lng.toFixed(5);
+  if(M.ll!==key){M.ll=key;M.mk.setLatLng([b.lat,b.lng]);
+   try{if(!M.map.getBounds().pad(-0.25).contains([b.lat,b.lng]))M.map.panTo([b.lat,b.lng],{animate:true,duration:.7});}catch(e){}}
+ });
+}
 function tripReset(i,which){var c=CARS[i];if(!c)return;api('/c/api/trip-reset',{car:c.id,trip:which}).then(function(r){c.trips=r.trips;fillPainel(i);}).catch(function(x){alert(x.message||'Não consegui zerar agora.');});}
 /* envia um comando ao carro pelo canal ao vivo (mesma via dos controles) e mostra o resultado */
 function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(elId):null;if(st){st.innerHTML='<div style="color:var(--mu);font-size:13px;margin-bottom:10px">⏳ Enviando ao carro…</div>';}
