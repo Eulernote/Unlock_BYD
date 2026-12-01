@@ -609,7 +609,11 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
     '<div id="revst-'+i+'"></div>'+
     '<button class="btn" style="background:var(--am);color:#3a2a06;margin-top:4px" onclick="enterReview('+i+')">Entrar no modo revisão</button>'+
     '<button class="btn btn-g" onclick="exitReview('+i+')">Sair do modo revisão agora</button>'+
-    '<div style="color:var(--fa);font-size:11px;margin-top:8px;text-align:center">Você sai na hora por aqui, sem esperar a data.</div></div>';
+    '<div style="color:var(--fa);font-size:11px;margin-top:8px;text-align:center">Você sai na hora por aqui, sem esperar a data.</div>'+
+    '<div style="border-top:1px solid var(--bd);margin:14px 0 10px"></div>'+
+    '<div style="font-size:12.5px;color:var(--mu);line-height:1.5;margin-bottom:8px">Algum app (Waze, câmeras…) ficou sem permissão de localização depois de um modo revisão antigo? Reative as permissões dos seus apps aqui.</div>'+
+    '<div id="prepst-'+i+'"></div>'+
+    '<button class="btn btn-g" onclick="repairPerms('+i+')">Reparar permissões dos apps</button></div>';
 
    return '<div class="card"><div class="car"><div class="ic">🚗</div><div style="flex:1"><b>'+esc(c.nome)+'</b><div class="dot" id="conn-'+i+'">'+conn+'</div></div></div>'+
     '<div style="margin-top:10px">'+st+'</div>'+
@@ -778,6 +782,7 @@ function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(e
  ws.onerror=function(){end('✕ Sem conexão com o servidor.',false);};}
 function enterReview(i){if(!confirm('Entrar no modo revisão? Os seus apps somem da central e o papel de parede volta ao padrão da BYD até você encerrar.'))return;sendCarCmd(i,'review_on','revst-'+i,'Modo revisão ligado no carro.');}
 function exitReview(i){sendCarCmd(i,'review_off','revst-'+i,'Modo revisão desligado — apps e papel de parede de volta.');}
+function repairPerms(i){if(!confirm('Reativar as permissões (localização, câmera, microfone…) dos apps instalados? Reconcede só o que cada app já pede.'))return;sendCarCmd(i,'perms_repair','prepst-'+i,'Permissões dos apps reparadas.');}
 
 /* editor de papel de parede: escolher imagem, enquadrar (paisagem) e aplicar na central */
 var WALL={img:null,scale:1,ox:0,oy:0,drag:false,px:0,py:0,i:-1};
