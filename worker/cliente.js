@@ -592,6 +592,7 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
    var painel = (c.bat?teleAlert(c.bat,c.bat.vig):'')+
     '<div class="ringbox"><div class="ring" id="ring-'+i+'"><div class="in"><div style="font-size:30px;font-weight:700" id="soc-'+i+'">—</div><div style="font-size:10px;letter-spacing:2px;color:var(--mu)">BATERIA</div><div style="font-size:12px;color:var(--gr);font-weight:600" id="soh-'+i+'"></div></div></div></div>'+
     '<div class="mrow"><div class="mcard"><div class="l">Autonomia</div><div class="v" id="rng-'+i+'">—</div></div><div class="mcard"><div class="l">Temp bat.</div><div class="v" id="bt-'+i+'">—</div></div><div class="mcard"><div class="l">12V</div><div class="v" id="v12-'+i+'">—</div></div></div>'+
+    '<div id="map-'+i+'" style="margin-top:12px;width:100%;aspect-ratio:1/1;background:var(--s1);border:1px solid var(--bd);border-radius:14px;overflow:hidden;position:relative"><div id="mapph-'+i+'" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mu);font-size:12.5px;text-align:center;padding:16px">Localização em tempo real aparece aqui quando o carro estiver com GPS.</div></div>'+
     '<div class="card" style="padding:3px 14px;margin:12px 0 0"><div class="trow2"><span class="mu" style="color:var(--mu)">Odômetro</span><b id="odo-'+i+'">—</b></div>'+
       '<div class="trow2"><span style="color:var(--mu)">Trip A</span><span style="display:flex;align-items:center"><b id="ta-'+i+'">—</b><button class="zer" onclick="tripReset('+i+',\\'a\\')">zerar</button></span></div>'+
       '<div class="trow2"><span style="color:var(--mu)">Trip B</span><span style="display:flex;align-items:center"><b id="tb2-'+i+'">—</b><button class="zer" onclick="tripReset('+i+',\\'b\\')">zerar</button></span></div></div>'+
@@ -725,7 +726,19 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  setTxt('odo-'+i,b.odo!=null?(nb(b.odo,1)+' km'):'—');
  var tr=c.trips||{};
  setTxt('ta-'+i,(b.odo!=null&&tr.a!=null)?(nb(Math.max(0,b.odo-tr.a),1)+' km'):'—');
- setTxt('tb2-'+i,(b.odo!=null&&tr.b!=null)?(nb(Math.max(0,b.odo-tr.b),1)+' km'):'—');}
+ setTxt('tb2-'+i,(b.odo!=null&&tr.b!=null)?(nb(Math.max(0,b.odo-tr.b),1)+' km'):'—');
+ fillMapa(i,b);}
+/* Mapa quadrado no Painel: posição em tempo real do carro (OpenStreetMap). Só recarrega quando move. */
+function fillMapa(i,b){var mp=$('map-'+i);if(!mp)return;
+ if(b.lat==null||b.lng==null)return;
+ var key=b.lat.toFixed(5)+','+b.lng.toFixed(5);if(mp.getAttribute('data-ll')===key)return;mp.setAttribute('data-ll',key);
+ var d=0.0035,bbox=[(b.lng-d),(b.lat-d),(b.lng+d),(b.lat+d)].map(function(x){return x.toFixed(6);}).join('%2C');
+ var src='https://www.openstreetmap.org/export/embed.html?bbox='+bbox+'&layer=mapnik&marker='+b.lat.toFixed(6)+'%2C'+b.lng.toFixed(6);
+ var open='https://www.openstreetmap.org/?mlat='+b.lat.toFixed(6)+'&mlon='+b.lng.toFixed(6)+'#map=16/'+b.lat.toFixed(5)+'/'+b.lng.toFixed(5);
+ var fr=mp.querySelector('iframe');
+ if(!fr){mp.innerHTML='<iframe title="Localização do carro" style="width:100%;height:100%;border:0;display:block" loading="lazy" referrerpolicy="no-referrer" src="'+src+'"></iframe>'+
+   '<a href="'+open+'" target="_blank" rel="noopener" style="position:absolute;right:8px;bottom:8px;background:var(--s2);color:var(--tx);font-size:11px;padding:5px 9px;border-radius:8px;text-decoration:none;border:1px solid var(--bd)">Abrir no mapa</a>';}
+ else{fr.src=src;var a=mp.querySelector('a');if(a)a.href=open;}}
 function tripReset(i,which){var c=CARS[i];if(!c)return;api('/c/api/trip-reset',{car:c.id,trip:which}).then(function(r){c.trips=r.trips;fillPainel(i);}).catch(function(x){alert(x.message||'Não consegui zerar agora.');});}
 /* envia um comando ao carro pelo canal ao vivo (mesma via dos controles) e mostra o resultado */
 function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(elId):null;if(st){st.innerHTML='<div style="color:var(--mu);font-size:13px;margin-bottom:10px">⏳ Enviando ao carro…</div>';}

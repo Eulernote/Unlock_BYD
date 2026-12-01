@@ -67,6 +67,13 @@ export class CarHub {
     // O carro pode mandar o horário da leitura (ex.: leituras guardadas enquanto estava sem internet).
     if(typeof m.ts === 'number' && m.ts > now - 31 * 86400000 && m.ts <= now + 60000) now = Math.round(m.ts);
     this.sql().exec('INSERT OR REPLACE INTO tele(ts, soc, v12, lvl, sys) VALUES (?, ?, ?, ?, ?)', now, soc, v12, num(m.v12lvl), num(m.sys));
+    // Snapshot completo da última leitura (campos que a tabela de histórico não guarda): odômetro,
+    // saúde, autonomia, temp da bateria, kWh e posição. É isso que o painel/cliente mostra.
+    try{
+      const snap = {ts: now};
+      ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
+      this.ctx.storage.put('batx', snap);
+    }catch(e){}
     if(typeof m.vig === 'string') this.ctx.storage.put('vig', {s: m.vig.slice(0, 20), ts: now});
     this.ctx.waitUntil(this.alerts(v12, typeof m.vig === 'string' ? m.vig : '', soc).catch(() => {}));
     if(Math.random() < 0.02) this.sql().exec('DELETE FROM tele WHERE ts < ?', now - 30 * 86400000);
@@ -111,7 +118,14 @@ export class CarHub {
 
   async fetch(request){
     const url = new URL(request.url);
-    if(url.pathname === '/status') return Response.json({online: !!this.car(), viewers: this.viewers().length, bat: this.lastTele(), vig: (await this.ctx.storage.get('vig')) || null, ac: (await this.ctx.storage.get('ac')) || null});
+    if(url.pathname === '/status'){
+      // bat = snapshot completo (odômetro/saúde/autonomia/temp/posição) sobreposto pela última leitura
+      // de soc/v12 do histórico (mais fresca). Assim o painel mostra tudo, não só bateria e 12V.
+      const bx = (await this.ctx.storage.get('batx')) || null;
+      const lt = this.lastTele();
+      const bat = (bx || lt) ? Object.assign({}, bx || {}, lt || {}) : null;
+      return Response.json({online: !!this.car(), viewers: this.viewers().length, bat: bat, vig: (await this.ctx.storage.get('vig')) || null, ac: (await this.ctx.storage.get('ac')) || null});
+    }
     if(url.pathname === '/tele'){
       const h = Math.min(24 * 30, Math.max(1, Number(url.searchParams.get('h')) || 24));
       let rows = [];
@@ -166,7 +180,9 @@ export class CarHub {
         if(!a.ctl) return send(ws, {t: 'ctlres', ok: false, msg: 'Controles não liberados para este carro'});
         if(!car) return send(ws, {t: 'offline'});
         const cmd = String(m.cmd || ''), n = Math.round(Number(m.n));
-        const ok = {lock:1, unlock:1, flash:1, find:1, ac_on:1, ac_off:1, car_on:1, car_off:1, mic_reset:1, reboot_unit:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3);
+        const ok = {lock:1, unlock:1, flash:1, find:1, ac_on:1, ac_off:1, car_on:1, car_off:1, mic_reset:1, reboot_unit:1,
+                    review_on:1, review_off:1, wallpaper:1, wallpaper_reset:1,
+                    win_open:1, win_close:1, win_stop:1, win_vent:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3);
         if(!ok) return send(ws, {t: 'ctlres', ok: false, msg: 'comando inválido'});
         return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win') ? n : 0});
       }
