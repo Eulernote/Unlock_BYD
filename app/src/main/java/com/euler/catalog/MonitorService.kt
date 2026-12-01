@@ -302,6 +302,10 @@ class MonitorService : Service() {
         // rodando aqui no mesmo processo. Antes iam pelo shell carCtl, onde power nem existia.
         val byd = com.euler.catalog.assistant.BydControl
         when (cmd) {
+            "review_on" -> { Thread { val r = try { ModoRevisao.entrar(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("modo revisão ligado"), r) }.start(); return }
+            "review_off" -> { Thread { val r = try { ModoRevisao.sair(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("modo revisão desligado"), r) }.start(); return }
+            "wallpaper" -> { Thread { val r = try { Wallpaper.aplicarDaWeb(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel de parede aplicado"), r) }.start(); return }
+            "wallpaper_reset" -> { Thread { val r = try { Wallpaper.voltarPadrao(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel"), r) }.start(); return }
             "car_off" -> { Thread { val ok = byd.powerOff(applicationContext); reply(ok, if (ok) "Desligando o veículo" else "Não consegui desligar o veículo") }.start(); return }
             "car_on" -> {
                 if (Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar"); return }
