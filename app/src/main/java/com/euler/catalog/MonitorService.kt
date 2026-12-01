@@ -356,6 +356,7 @@ class MonitorService : Service() {
             "review_off" -> { Thread { val r = try { ModoRevisao.sair(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("modo revisão desligado"), r) }.start(); return }
             "wallpaper" -> { Thread { val r = try { Wallpaper.aplicarDaWeb(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel de parede aplicado"), r) }.start(); return }
             "wallpaper_reset" -> { Thread { val r = try { Wallpaper.voltarPadrao(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel"), r) }.start(); return }
+            "perms_repair" -> { Thread { val r = try { ModoRevisao.repararTodos(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("permissões reparadas"), r) }.start(); return }
             "car_off" -> { Thread { val ok = byd.powerOff(applicationContext); reply(ok, if (ok) "Desligando o veículo" else "Não consegui desligar o veículo") }.start(); return }
             "car_on" -> {
                 if (Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar"); return }
