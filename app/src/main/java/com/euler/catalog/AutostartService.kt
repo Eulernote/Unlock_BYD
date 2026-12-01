@@ -42,6 +42,18 @@ class AutostartService : AccessibilityService() {
             // início automático: é o gancho mais confiável pós-reboot. Aproveita pra re-armar o guardião.
             if (MonitorService.enabled(app)) Thread { try { AdbShell.ensureGuard(app) } catch (_: Throwable) {} }.start()
         } catch (_: Throwable) {}
+        // Início automático é só pra BYD simples (Google/Chery/Geely ficam de fora).
+        if (Store.autostartAllowed(applicationContext)) {
+            // Auto-cura: toda vez que (re)conecta — inclusive logo após uma atualização — religa
+            // o início automático sozinho, sem precisar abrir o app nem apertar botão.
+            Thread {
+                try {
+                    AdbShell.enableAutostart(applicationContext)     // reforço (inócuo se não existir)
+                    BydAutostart.trySet(applicationContext, true)    // API de hardware (best-effort)
+                    if (shouldRunAuto(applicationContext)) requestEnable(applicationContext)
+                } catch (_: Exception) {}
+            }.start()
+        }
         // BATIMENTO: enquanto este serviço de acessibilidade estiver vinculado (o sistema o mantém e
         // o RE-VINCULA sozinho mesmo nesta ROM), garante o MonitorService vivo a cada 25 s. É o que
         // mantém o carro online depois que a central dorme/reinicia e a internet volta, SEM abrir o app
@@ -62,18 +74,6 @@ class AutostartService : AccessibilityService() {
             } catch (_: Throwable) {}
             ui.postDelayed(this, 25_000)
         }
-    }
-        // Início automático é só pra BYD simples (Google/Chery/Geely ficam de fora).
-        if (!Store.autostartAllowed(applicationContext)) return
-        // Auto-cura: toda vez que (re)conecta — inclusive logo após uma atualização — religa
-        // o início automático sozinho, sem precisar abrir o app nem apertar botão.
-        Thread {
-            try {
-                AdbShell.enableAutostart(applicationContext)     // reforço (inócuo se não existir)
-                BydAutostart.trySet(applicationContext, true)    // API de hardware (best-effort)
-                if (shouldRunAuto(applicationContext)) requestEnable(applicationContext)
-            } catch (_: Exception) {}
-        }.start()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
