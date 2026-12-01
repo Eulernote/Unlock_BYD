@@ -158,6 +158,13 @@ export async function handleClient(request, env, p, H){
   if(GET && p === '/c/icon-192.png') return b64png(ICON_192);
   if(GET && p === '/c/icon-512.png') return b64png(ICON_512);
 
+  // --- papel de parede: o carro baixa a imagem (base64) escolhida pelo cliente (sem login, pelo id) ---
+  if(GET && p === '/c/api/wall-img'){
+    const id = String(new URL(request.url).searchParams.get('car') || '');
+    const img = id ? await env.KV.get('wall:'+id) : null;
+    return new Response(img || '', {headers:{'content-type':'text/plain; charset=utf-8', 'cache-control':'no-cache'}});
+  }
+
   // --- câmeras ao vivo: celular conecta no hub do carro ---
   if(p === '/c/ws'){
     if(!env.CAR_HUB) return H.json({error:'hub indisponível'}, 503);
@@ -349,6 +356,17 @@ export async function handleClient(request, env, p, H){
     const m = await getMon(env, id);
     if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0 || !m.ctl) return H.json({error:'unauth'}, 401);
     await env.KV.put('review:'+id, JSON.stringify({on:on, by:user, at:Date.now()}), {expirationTtl: 30*86400});
+    return H.json({ok:true});
+  }
+
+  if(p === '/c/api/wall-upload' && request.method === 'POST'){
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.car || '');
+    const m = await getMon(env, id);
+    if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0 || !m.ctl) return H.json({error:'unauth'}, 401);
+    const img = String(b.img || '');
+    if(img.length < 100 || img.length > 6000000) return H.json({error:'imagem inválida'}, 400);
+    await env.KV.put('wall:'+id, img, {expirationTtl: 30*86400});
     return H.json({ok:true});
   }
 
@@ -709,11 +727,47 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  setTxt('ta-'+i,(b.odo!=null&&tr.a!=null)?(nb(Math.max(0,b.odo-tr.a),1)+' km'):'—');
  setTxt('tb2-'+i,(b.odo!=null&&tr.b!=null)?(nb(Math.max(0,b.odo-tr.b),1)+' km'):'—');}
 function tripReset(i,which){var c=CARS[i];if(!c)return;api('/c/api/trip-reset',{car:c.id,trip:which}).then(function(r){c.trips=r.trips;fillPainel(i);}).catch(function(x){alert(x.message||'Não consegui zerar agora.');});}
-function openWall(i){alert('O editor de papel de parede chega na próxima atualização do app.');}
-function revStatus(i,on){var e=$('revst-'+i);if(e)e.innerHTML=on?'<div style="color:var(--am);font-size:13px;margin-bottom:10px">● Pedido de modo revisão enviado ao carro.</div>':'<div style="color:var(--gr);font-size:13px;margin-bottom:10px">● Pedido para sair do modo revisão enviado.</div>';}
-function enterReview(i){var c=CARS[i];if(!c||!confirm('Entrar no modo revisão? Os seus apps somem da central e o papel de parede volta ao padrão da BYD até você encerrar.'))return;
- api('/c/api/review',{car:c.id,on:true}).then(function(){revStatus(i,true);}).catch(function(x){alert(x.message||'Falha');});}
-function exitReview(i){var c=CARS[i];if(!c)return;api('/c/api/review',{car:c.id,on:false}).then(function(){revStatus(i,false);}).catch(function(x){alert(x.message||'Falha');});}
+/* envia um comando ao carro pelo canal ao vivo (mesma via dos controles) e mostra o resultado */
+function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(elId):null;if(st){st.innerHTML='<div style="color:var(--mu);font-size:13px;margin-bottom:10px">⏳ Enviando ao carro…</div>';}
+ var done=false,ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));
+ var end=function(t,ok){if(done)return;done=true;clearTimeout(to);if(st)st.innerHTML='<div style="color:'+(ok?'var(--gr)':'var(--am)')+';font-size:13px;margin-bottom:10px">'+t+'</div>';try{ws.close();}catch(e){}};
+ var to=setTimeout(function(){end('✕ O carro não respondeu. Tente de novo.',false);},30000);
+ ws.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
+  if(m.t==='hello'){if(!m.online)end('✕ O carro está desligado da internet agora.',false);else ws.send(JSON.stringify({t:'ctl',cmd:cmd,n:0}));}
+  else if(m.t==='ctlres')end(m.ok?('✓ '+(okMsg||'Feito')):('✕ '+(m.msg||'Não funcionou neste carro')),m.ok);
+  else if(m.t==='offline')end('✕ O carro está desligado da internet agora.',false);};
+ ws.onerror=function(){end('✕ Sem conexão com o servidor.',false);};}
+function enterReview(i){if(!confirm('Entrar no modo revisão? Os seus apps somem da central e o papel de parede volta ao padrão da BYD até você encerrar.'))return;sendCarCmd(i,'review_on','revst-'+i,'Modo revisão ligado no carro.');}
+function exitReview(i){sendCarCmd(i,'review_off','revst-'+i,'Modo revisão desligado — apps e papel de parede de volta.');}
+
+/* editor de papel de parede: escolher imagem, enquadrar (paisagem) e aplicar na central */
+var WALL={img:null,scale:1,ox:0,oy:0,drag:false,px:0,py:0,i:-1};
+function openWall(i){WALL={img:null,scale:1,ox:0,oy:0,drag:false,px:0,py:0,i:i};
+ var ov=document.createElement('div');ov.id='walled';ov.style.cssText='position:fixed;inset:0;z-index:80;background:var(--bg);overflow:auto;padding:calc(env(safe-area-inset-top) + 14px) 16px 24px';
+ ov.innerHTML='<div style="max-width:460px;margin:0 auto"><div style="display:flex;align-items:center;gap:10px;margin-bottom:14px"><button class="btn-g" style="border:1px solid var(--bd);border-radius:10px;padding:8px 12px;color:var(--tx);background:var(--s2)" onclick="closeWall()">‹ Voltar</button><b style="font-size:17px">Papel de parede</b></div>'+
+  '<input type="file" accept="image/*" id="wf" style="display:none" onchange="wallPick(event)">'+
+  '<button class="btn btn-p" style="margin-top:0" onclick="document.getElementById(\\'wf\\').click()">📷 Escolher foto da galeria</button>'+
+  '<div id="wframe" style="position:relative;width:100%;aspect-ratio:16/9;background:#05070a;border-radius:14px;overflow:hidden;border:1px solid var(--bd);margin-top:14px;touch-action:none"><canvas id="wc" style="width:100%;height:100%;display:block"></canvas><div id="whint" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mu);font-size:13px;text-align:center;padding:16px">Escolha uma foto para ver a prévia da tela do carro.</div></div>'+
+  '<label style="margin-top:12px">Zoom</label><input type="range" id="wz" min="100" max="300" value="100" oninput="wallZoom(this.value)" style="width:100%">'+
+  '<div style="font-size:11.5px;color:var(--fa);margin-top:6px">Arraste a imagem para posicionar. A prévia é do tamanho da tela da central.</div>'+
+  '<div id="wall-status" style="margin-top:12px"></div>'+
+  '<button class="btn btn-p" id="wapply" onclick="wallApply('+i+')" disabled style="opacity:.5">Aplicar papel de parede</button>'+
+  '<button class="btn btn-g" onclick="wallReset('+i+')">Voltar ao padrão da BYD</button></div>';
+ document.body.appendChild(ov);document.body.style.overflow='hidden';
+ var fr=$('wframe');fr.addEventListener('pointerdown',wallDown);fr.addEventListener('pointermove',wallMove);fr.addEventListener('pointerup',wallUp);fr.addEventListener('pointercancel',wallUp);}
+function closeWall(){var o=$('walled');if(o)o.remove();document.body.style.overflow='';}
+function wallPick(ev){var f=ev.target.files&&ev.target.files[0];if(!f)return;var img=new Image();img.onload=function(){WALL.img=img;WALL.scale=1;WALL.ox=0;WALL.oy=0;var z=$('wz');if(z)z.value=100;var h=$('whint');if(h)h.style.display='none';var a=$('wapply');if(a){a.disabled=false;a.style.opacity='1';}wallDraw();};img.src=URL.createObjectURL(f);}
+function wallZoom(v){WALL.scale=Number(v)/100;wallDraw();}
+function wallDown(e){WALL.drag=true;WALL.px=e.clientX;WALL.py=e.clientY;}
+function wallMove(e){if(!WALL.drag)return;WALL.ox+=(e.clientX-WALL.px);WALL.oy+=(e.clientY-WALL.py);WALL.px=e.clientX;WALL.py=e.clientY;wallDraw();}
+function wallUp(){WALL.drag=false;}
+function wallGeom(fw,fh){var im=WALL.img,base=Math.max(fw/im.width,fh/im.height),s=base*WALL.scale,dw=im.width*s,dh=im.height*s;return {dw:dw,dh:dh,dx:(fw-dw)/2+WALL.ox,dy:(fh-dh)/2+WALL.oy};}
+function wallDraw(){var cv=$('wc'),fr=$('wframe');if(!cv||!fr||!WALL.img)return;var fw=fr.clientWidth,fh=fr.clientHeight;cv.width=fw;cv.height=fh;var g=cv.getContext('2d');g.fillStyle='#05070a';g.fillRect(0,0,fw,fh);var q=wallGeom(fw,fh);g.drawImage(WALL.img,q.dx,q.dy,q.dw,q.dh);}
+function wallApply(i){if(!WALL.img)return;var OW=1920,OH=1080,fr=$('wframe'),fw=fr.clientWidth,fh=fr.clientHeight,r=OW/fw;
+ var oc=document.createElement('canvas');oc.width=OW;oc.height=OH;var g=oc.getContext('2d');g.fillStyle='#05070a';g.fillRect(0,0,OW,OH);var q=wallGeom(fw,fh);g.drawImage(WALL.img,q.dx*r,q.dy*r,q.dw*r,q.dh*r);
+ var data=oc.toDataURL('image/jpeg',0.82);var b64=data.substring(data.indexOf(',')+1);var c=CARS[i];var st=$('wall-status');if(st)st.innerHTML='<div style="color:var(--mu);font-size:13px">⏳ Enviando a imagem…</div>';
+ api('/c/api/wall-upload',{car:c.id,img:b64}).then(function(){sendCarCmd(i,'wallpaper','wall-status','Papel de parede aplicado no carro.');}).catch(function(x){if(st)st.innerHTML='<div style="color:var(--am);font-size:13px">✕ '+esc(x.message||'Falha ao enviar')+'</div>';});}
+function wallReset(i){if(!confirm('Voltar ao papel de parede de fábrica da BYD?'))return;sendCarCmd(i,'wallpaper_reset','wall-status','Papel de parede de fábrica restaurado.');}
 
 /* esqueci a senha */
 var FG={u:'',rt:''};
