@@ -344,8 +344,10 @@ export async function handleClient(request, env, p, H){
     if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0) return H.json({error:'unauth'}, 401);
     let odo = null;
     if(env.CAR_HUB){ try{ const r = await env.CAR_HUB.get(env.CAR_HUB.idFromName(id)).fetch('https://hub/status'); const j = await r.json(); odo = j.bat ? j.bat.odo : null; }catch(e){} }
+    // Sem leitura do odômetro ainda? Não grava base (senão o trip ficaria errado/zerado). Pede pra tentar já já.
+    if(odo == null) return H.json({error:'Sem leitura do odômetro ainda — tente de novo em instantes.'}, 503);
     const trips = (await env.KV.get('trip:'+id, {type:'json'})) || {};
-    if(odo != null) trips[which] = odo;
+    trips[which] = odo;
     await env.KV.put('trip:'+id, JSON.stringify(trips));
     return H.json({ok:true, trips:trips});
   }
@@ -748,8 +750,12 @@ function fillMapa(i,b){var mp=$('map-'+i);if(!mp||b.lat==null||b.lng==null)retur
   if(M&&(!M.map||M.map.getContainer()!==mp)){try{M.map.remove();}catch(e){}M=null;delete LMAPS[i];}
   if(!M){
    mp.innerHTML='';
+   if(!$('ulmapcss')){var st=document.createElement('style');st.id='ulmapcss';
+    st.textContent='.ulmap .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.82)}.ulmap .leaflet-control-zoom a{background:var(--s2);color:var(--tx);border-color:var(--bd)}.ulmap .leaflet-control-attribution{background:rgba(10,12,16,.7);color:var(--mu)}.ulmap .leaflet-control-attribution a{color:var(--ac)}';
+    document.head.appendChild(st);}
+   mp.classList.add('ulmap');
    var map=L.map(mp,{zoomControl:true,attributionControl:true,scrollWheelZoom:false,dragging:true}).setView([b.lat,b.lng],15);
-   L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap · © CARTO'}).addTo(map);
+   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abc',attribution:'© OpenStreetMap'}).addTo(map);
    var mk=L.marker([b.lat,b.lng],{icon:carMarkerIcon()}).addTo(map);
    M=LMAPS[i]={map:map,mk:mk,ll:''};
    setTimeout(function(){try{map.invalidateSize();}catch(e){}},150);

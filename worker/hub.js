@@ -59,16 +59,18 @@ export class CarHub {
 
   // ---- telemetria da bateria (SQLite do próprio objeto: 1 linha a cada ~2 min, guarda 30 dias) ----
   sql(){ if(!this._sqlOk){ this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS tele(ts INTEGER PRIMARY KEY, soc REAL, v12 REAL, lvl INTEGER, sys INTEGER)'); this._sqlOk = true; } return this.ctx.storage.sql; }
-  saveTele(m){
+  async saveTele(m){
     const num = (x) => (typeof x === 'number' && isFinite(x)) ? x : null;
     const soc = num(m.soc), v12 = num(m.v12);
     let now = Date.now();
     // O carro pode mandar o horário da leitura (ex.: leituras guardadas enquanto estava sem internet).
     if(typeof m.ts === 'number' && m.ts > now - 31 * 86400000 && m.ts <= now + 60000) now = Math.round(m.ts);
     // Snapshot MESCLADO: posição vem a cada ~20 s sozinha (para o mapa em tempo real) e não pode apagar
-    // odômetro/saúde/autonomia. Então junta os campos novos no que já havia, em vez de sobrescrever.
+    // odômetro/saúde/autonomia. Junta os campos novos no que já havia. Se o DO hibernou, a memória
+    // zerou: recarrega do armazenamento ANTES de mesclar, senão uma posição sozinha apagaria o resto.
     try{
-      const snap = Object.assign({}, this._batx || {});
+      if(!this._batx) this._batx = (await this.ctx.storage.get('batx')) || {};
+      const snap = Object.assign({}, this._batx);
       ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
       snap.ts = now;
       this._batx = snap;
@@ -169,7 +171,7 @@ export class CarHub {
     const a = ws.deserializeAttachment() || {};
 
     if(a.role === 'car'){
-      if(m && m.t === 'tele'){ try{ this.saveTele(m); }catch(e){} return; }
+      if(m && m.t === 'tele'){ try{ await this.saveTele(m); }catch(e){} return; }
       if(m && m.t === 'ac'){ try{ this.ctx.storage.put('ac', {on: m.on, temp: m.temp, fan: m.fan, ts: Date.now()}); }catch(e){} for(const v of this.viewers()) send(v, m); return; }
       // carro → celular específico
       if(!m || !m.v) return;
