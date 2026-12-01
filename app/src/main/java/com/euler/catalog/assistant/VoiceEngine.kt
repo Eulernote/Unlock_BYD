@@ -116,7 +116,7 @@ class VoiceEngine(
     }
 
     private fun textoDe(json: String): String =
-        try { JSONObject(json).optString("text").trim() } catch (_: Throwable) { "" }
+        try { val o = JSONObject(json); o.optString("text").ifBlank { o.optString("partial") }.trim() } catch (_: Throwable) { "" }
 
     /**
      * Gramática = vocabulário dos comandos + nomes de apps do catálogo + "[unk]".
@@ -269,41 +269,69 @@ class VoiceEngine(
         thread = null
     }
 
+    /** v135: gramática só com a palavra de acordar — o loop ambiente para de transcrever fala solta e disparar sozinho. */
+    private fun gramaticaWake(): String {
+        val arr = org.json.JSONArray()
+        // só frases (sem o "up" solto, que dispararia em "grupo", "ocupado"...)
+        WAKE.map { it.trim() }.filter { it.length >= 4 && it != "up" }.distinct().forEach { arr.put(it) }
+        arr.put("[unk]")
+        return arr.toString()
+    }
+
     private fun loop() {
-        val rec = try { novoRecognizer() } catch (e: Throwable) {
-            onError("Erro ao criar o reconhecedor: ${e.message}"); return
-        }
         val pick = try { openLiveMic(OWNER_AMBIENT) } catch (_: Throwable) { null }
         if (pick == null) {
-            rec.close()
             onError("Mic nao entrega audio (modo ambiente): ${MicHub.lastInfo}")
             Thread { try { com.euler.catalog.CrashReport.send(ctx, "mic", "Hey Up (modo ambiente): ${MicHub.lastInfo}") } catch (_: Throwable) {} }.start()
             return
         }
+        val wake = try { Recognizer(model, OUT_RATE.toFloat(), gramaticaWake()) } catch (e: Throwable) {
+            pick.close(); onError("Erro ao criar o reconhecedor: ${e.message}"); return
+        }
         val buf = ShortArray(1600)   // 100 ms
         try {
-            CrashLog.stage(ctx, "voz: ambiente ligado (diga Hey Up) [${pick.desc()}]")
+            CrashLog.stage(ctx, "voz: ambiente ligado (so 'Hey Up') [${pick.desc()}]")
             while (running) {
                 val n = pick.read(buf, 0, buf.size)
                 if (n <= 0) continue
                 val a16 = buf.copyOf(n)
-                if (rec.acceptWaveForm(a16, a16.size)) {
-                    val texto = textoDe(rec.result).lowercase()
-                    if (texto.isBlank()) continue
-                    val gatilho = WAKE.firstOrNull { texto.contains(it.trim()) }
-                    if (gatilho != null) {
-                        onWake()
-                        val comando = texto.substringAfter(gatilho.trim()).trim()
-                        if (comando.isNotBlank()) onText(comando)
-                    }
-                }
+                val fin = wake.acceptWaveForm(a16, a16.size)
+                val texto = (if (fin) textoDe(wake.result) else textoDe(wake.partialResult)).lowercase()
+                val gatilho = if (texto.isBlank()) null else WAKE.firstOrNull { texto.contains(it.trim()) }
+                if (gatilho != null) {
+                    try { wake.reset() } catch (_: Throwable) {}
+                    onWake()
+                    val comando = capturarComando(pick, buf)
+                    if (comando.isNotBlank()) onText(comando)
+                    try { wake.reset() } catch (_: Throwable) {}
+                } else if (fin) { try { wake.reset() } catch (_: Throwable) {} }
             }
         } catch (e: Throwable) {
             onError("Erro na captura: ${e.message}")
         } finally {
             pick.close()
-            try { rec.close() } catch (_: Throwable) {}
+            try { wake.close() } catch (_: Throwable) {}
         }
+    }
+
+    /** Depois do "Hey Up": troca para reconhecimento livre e grava o comando (até ~6 s ou o fim da fala). */
+    private fun capturarComando(pick: MicPick, buf: ShortArray): String {
+        val rec = try { novoRecognizer() } catch (_: Throwable) { return "" }
+        val ate = System.currentTimeMillis() + 6000
+        var ultimo = ""
+        try {
+            while (running && System.currentTimeMillis() < ate) {
+                val n = pick.read(buf, 0, buf.size)
+                if (n <= 0) continue
+                val a16 = buf.copyOf(n)
+                if (rec.acceptWaveForm(a16, a16.size)) {
+                    ultimo = textoDe(rec.result)
+                    if (ultimo.isNotBlank()) break
+                }
+            }
+            if (ultimo.isBlank()) ultimo = textoDe(rec.finalResult)
+        } catch (_: Throwable) {} finally { try { rec.close() } catch (_: Throwable) {} }
+        return ultimo.trim()
     }
 
     // ---------------- Teste de pronúncia (v131) ----------------

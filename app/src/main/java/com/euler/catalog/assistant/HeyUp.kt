@@ -42,6 +42,8 @@ object HeyUp {
         val app = ctx.applicationContext
         if (ligado) return
         if (!habilitado(app)) return
+        try { engine?.stop() } catch (_: Throwable) {}   // v135: não deixa sobrar motor antigo ("2 ouvindo")
+        engine = null
         try {
             if (speaker == null) speaker = Speaker(app)
             if (exec == null) exec = AssistantExecutor(app)
@@ -90,6 +92,7 @@ object HeyUp {
     /** Se o mic ainda não estava pronto, tenta de novo daqui a pouco (no máx. 1 relato a cada 2 min). */
     private fun aoErro(app: Context, msg: String) {
         ligado = false
+        try { engine?.stop() } catch (_: Throwable) {}   // fecha a torneira do motor que falhou
         engine = null
         val agora = System.currentTimeMillis()
         if (agora - ultimoErro > 120_000L) {
