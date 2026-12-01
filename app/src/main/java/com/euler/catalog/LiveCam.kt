@@ -424,7 +424,7 @@ object LiveCam {
     private fun panoTag(): String? = PANO_ORDER.firstOrNull { cameraId(it) >= 0 }
     private fun isStrip() = camH > 0 && camW.toFloat() / camH > 2.5f
 
-    private fun listCams(): List<String> {
+    fun listCams(): List<String> {
         val out = ArrayList<String>(); val ids = HashSet<Int>()
         if (panoTag() != null) out.addAll(listOf("v:360", "v:front", "v:rear", "v:left", "v:right"))
         for (t in PRIORITY + arrayOf("dms", "face", "d954_h_m", "d954_h_s", "d954_l_m", "d954_l_s")) {

@@ -50,11 +50,23 @@ object Telemetry {
         return null
     }
 
+    /** v135: tenta o método nomeado (ex.: getStatisticBatteryHealthyIndex) e, se não existir, o feature id (tipo 1014). */
+    private fun statVal(dev: Pair<Class<*>, Any>?, method: String, fid: String): Double? {
+        num(dev, method)?.let { return it }
+        return featDouble(dev, 1014, fid)
+    }
+
     fun read(ctx: Context): JSONObject {
         val o = JSONObject().put("t", "tele")
         val stat = device(ctx, "android.hardware.bydauto.statistic.BYDAutoStatisticDevice")
         val body = device(ctx, "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice")
         num(stat, "getElecPercentageValue")?.let { if (it > 0 && it <= 100) o.put("soc", Math.round(it * 10) / 10.0) }
+        // v135: saúde da bateria (SOH) + odômetro + autonomia + temp da bateria — leitura direta da BYD,
+        // igual ao Sentro/Electro (método getStatistic... ou feature id, tipo 1014).
+        statVal(stat, "getStatisticBatteryHealthyIndex", "STATISTIC_BATTERY_HEALTHY_INDEX")?.let { if (it in 1.0..100.0) o.put("soh", it.toInt()) }
+        statVal(stat, "getStatisticTotalMileage", "STATISTIC_TOTAL_MILEAGE")?.let { if (it >= 0 && it < 2_000_000) o.put("odo", Math.round(it * 10) / 10.0) }
+        statVal(stat, "getStatisticElecDrivingRange", "STATISTIC_ELEC_DRIVING_RANGE")?.let { if (it >= 0 && it < 2000) o.put("range", it.toInt()) }
+        statVal(stat, "getStatisticAverageBatteryTemp", "STATISTIC_AVERAGE_BATTERY_TEMP")?.let { if (it > -40 && it < 120) o.put("btemp", it.toInt()) }
         num(body, "getBatteryVoltage", "getBatteryPowerVoltage")?.let { raw ->
             // Alguns firmwares devolvem em décimos ou centésimos de volt.
             val v = when { raw > 100 -> raw / 100.0; raw > 20 -> raw / 10.0; else -> raw }

@@ -149,9 +149,11 @@ class MonitorService : Service() {
             // v133: relatório de início — identidade do app, liberações da BYD (app e shell) e guardião.
             try {
                 val ident = CrashReport.identidade(applicationContext)
-                val libOk = lib.contains("ACC lista branca: OK") && lib.contains("cache BYD: OK")
+                // v135: o que importa para "serviço iniciado" é a identidade do app e o guardião. As
+                // liberações de ACC/cache da BYD podem falhar (SecurityException) e o app funciona igual,
+                // então não marcam mais ❌ — ficam só no detalhe para análise.
                 CrashReport.teste(applicationContext, "Serviço iniciado (v${try { packageManager.getPackageInfo(packageName, 0).versionCode } catch (_: Exception) { 0 }})",
-                    libOk && ident.contains("(OK)") && guard == "ativo",
+                    ident.contains("(OK)") && guard == "ativo",
                     "$ident\nguardião: $guard · rede: ${netName()}\n\nLiberações da BYD:\n$lib")
             } catch (_: Throwable) {}
             try {

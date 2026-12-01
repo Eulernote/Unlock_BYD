@@ -49,25 +49,24 @@ object Platform {
     } catch (_: Throwable) { false }
 
     private fun detect(ctx: Context): Kind {
-        val razoes = ArrayList<String>()
-        var pontosD5 = 0
-
-        val gb = prop("persist.sys.gbClientVersion")              // ex.: dilink100F_dev.202505080
-        if (gb.contains("dilink100", true) || gb.contains("dilink5", true)) { pontosD5 += 2; razoes.add("gbClientVersion=$gb") }
-
-        val fission = prop("ro.build.system.fission_single_os")   // marca das bases novas (Overdrive)
-        if (fission.isNotBlank() && fission != "0" && !fission.equals("false", true)) { pontosD5 += 1; razoes.add("fission_single_os=$fission") }
-
-        val device = prop("ro.product.device") + " " + prop("ro.product.model") + " " + prop("ro.build.product")
-        if (device.contains("100", true) && device.contains("byd", true)) { pontosD5 += 1; razoes.add("device=$device") }
-
+        // v135: o CarServiceProvider existe TAMBÉM no DiLink3, então não serve para distinguir.
+        // Sinais confiáveis: a versão do gbClient (dilink3.0 x dilink100), o Android (DiLink3=10/SDK29,
+        // DiLink5=12+/SDK31+) e o produto/modelo. A detecção é explícita, por ordem de confiança.
+        val gb = prop("persist.sys.gbClientVersion").lowercase()  // ex.: dilink3.0_... ou dilink100f_...
+        val device = (prop("ro.product.device") + " " + prop("ro.build.product") + " " + prop("ro.product.model")).lowercase()
+        val sdk = android.os.Build.VERSION.SDK_INT
         val uid = androidUserId()
-        if (uid >= 10) { pontosD5 += 1; razoes.add("usuário Android=$uid") }
 
-        if (try { hasCarServiceProvider(ctx) } catch (_: Throwable) { false }) { pontosD5 += 2; razoes.add("CarServiceProvider presente") }
-
-        val k = if (pontosD5 >= 2) Kind.DILINK5 else Kind.DILINK3
-        motivo = "${k.name} (pontos D5=$pontosD5) · " + (if (razoes.isEmpty()) "nenhum sinal novo" else razoes.joinToString("; "))
+        val k: Kind; val por: String
+        when {
+            gb.contains("dilink100") || gb.contains("dilink5") -> { k = Kind.DILINK5; por = "gbClientVersion=$gb" }
+            gb.contains("dilink3") || device.contains("dilink3") -> { k = Kind.DILINK3; por = "gbClientVersion/produto DiLink3 ($gb)" }
+            device.contains("dilink5") || device.contains("dilink100") -> { k = Kind.DILINK5; por = "produto=$device" }
+            sdk >= 31 -> { k = Kind.DILINK5; por = "Android SDK $sdk (12+)" }
+            uid >= 10 && (try { hasCarServiceProvider(ctx) } catch (_: Throwable) { false }) -> { k = Kind.DILINK5; por = "usuário $uid + CarServiceProvider" }
+            else -> { k = Kind.DILINK3; por = "sem sinais de DiLink5 (SDK $sdk, usuário $uid)" }
+        }
+        motivo = "${k.name} · $por"
         return k
     }
 

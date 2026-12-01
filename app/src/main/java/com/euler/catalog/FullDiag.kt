@@ -83,17 +83,14 @@ object FullDiag {
 
     private fun cameras(ctx: Context): String {
         val sb = StringBuilder()
-        try {
-            val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
-            val ids = cm?.cameraIdList ?: emptyArray()
-            sb.append("Câmeras do sistema: ").append(ids.size).append(" (").append(ids.joinToString(",")).append(")\n")
-        } catch (t: Throwable) { sb.append("lista de câmeras: ${t.javaClass.simpleName}\n") }
-        // Aparelho AVM da BYD (câmera 360) presente?
-        sb.append("AVM/BYD: ").append(try {
-            val c = Class.forName("android.hardware.bydauto.avm.BYDAutoAvmDevice")
-            val o = c.getMethod("getInstance", Context::class.java).invoke(null, ctx)
-            if (o != null) "aparelho abriu ✅" else "getInstance null"
-        } catch (t: Throwable) { val e = t.cause ?: t; "não disponível (${e.javaClass.simpleName})" }).append('\n')
+        // v135: o caminho real das câmeras da BYD é a AVMCamera (não a camera2 nem BYDAutoAvmDevice).
+        sb.append("AVMCamera da BYD: ").append(try {
+            Class.forName("android.hardware.AVMCamera"); "disponível ✅"
+        } catch (t: Throwable) { "não disponível (${(t.cause ?: t).javaClass.simpleName})" }).append('\n')
+        sb.append("Câmeras do carro: ").append(try {
+            val cams = LiveCam.listCams()
+            if (cams.isEmpty()) "nenhuma detectada ❌" else "${cams.size} — " + cams.joinToString()
+        } catch (t: Throwable) { "não deu para listar (${t.javaClass.simpleName})" }).append('\n')
         sb.append("Última queda de câmera registrada: ").append(try { ClusterCastSafeLastCamStage(ctx) } catch (_: Throwable) { "—" })
         return sb.toString()
     }
