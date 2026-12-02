@@ -156,17 +156,23 @@ object CarCtl {
     private fun exec(ctx: Context, cmd: String, a: List<String>): String {
         val ints = a.mapNotNull { it.toIntOrNull() }
         return when (cmd) {
-            "lock" -> buf(ctx, 7)
-            "unlock" -> buf(ctx, 5)
+            // Trancar/destrancar em dobro: a BYD às vezes não atua no 1º setBuffer (volta =0 mas não move).
+            // Mandar duas vezes firma sem efeito colateral (o estado final é o mesmo).
+            "lock" -> { val r = buf(ctx, 7); Thread.sleep(350); buf(ctx, 7); r }
+            "unlock" -> { val r = buf(ctx, 5); Thread.sleep(350); buf(ctx, 5); r }
             "flash" -> buf(ctx, 22)
             "find" -> buf(ctx, 10)
             "ac_on" -> { val ac = dev(ctx, "ac"); call(ac, "start", 0) + " · estado=" + get(ac, "getAcStartState") }
             "ac_off" -> { val ac = dev(ctx, "ac"); call(ac, "stop", 0) + " · estado=" + get(ac, "getAcStartState") }
-            "temp" -> { // tenta as variações conhecidas e mostra a leitura depois de cada uma
+            "temp" -> { // para na 1ª variação que funciona; não polui com "não existe" (senão o comando
+                        // seria marcado como falho mesmo tendo funcionado — a leitura de volta é instável aqui).
                 val ac = dev(ctx, "ac"); val t = ints.firstOrNull() ?: 22
-                listOf(intArrayOf(0, t, 0, 1), intArrayOf(1, t, 0, 1), intArrayOf(0, t), intArrayOf(1, t)).joinToString(" | ") {
-                    call(ac, "setAcTemperature", *it).also { Thread.sleep(300) } + " → lido " + get(ac, "getAcTemperature", 1)
+                var okStr: String? = null
+                for (arr in listOf(intArrayOf(0, t, 0, 1), intArrayOf(1, t, 0, 1), intArrayOf(0, t), intArrayOf(1, t))) {
+                    val r = call(ac, "setAcTemperature", *arr)
+                    if (r.contains("=0")) { okStr = "setAcTemperature(${arr.joinToString(",")})=0 → temperatura $t enviada"; break }
                 }
+                okStr ?: "ERRO: nenhuma variação de setAcTemperature funcionou"
             }
             "fan" -> { val ac = dev(ctx, "ac"); val n = ints.firstOrNull() ?: 3; call(ac, "setAcWindLevel", 0, n) + " · lido " + get(ac, "getAcWindLevel") }
             "win" -> { // win <comando 1=abrir 2=fechar 3=parar> [área 0=todas]

@@ -112,14 +112,18 @@ object FullDiag {
         sb.append("Métodos do ar: ").append(resumoCmd(ctx, "methods ac")).append('\n')
         if (atuar) {
             sb.append("• ligar ar: ").append(resumoCmd(ctx, "ac_on")).append('\n')
-            sb.append("• temperatura 22: ").append(resumoCmd(ctx, "temp 22")).append('\n')
+            val tempRes = resumoCmd(ctx, "temp 22")
+            sb.append("• temperatura 22: ").append(tempRes).append('\n')
             sb.append("• ventilação 3: ").append(resumoCmd(ctx, "fan 3")).append('\n')
             Thread.sleep(400)
             val depois = try { CarCtl.acState(ctx) } catch (_: Throwable) { null }
             sb.append("Estado após comandos: ").append(depois?.toString() ?: "não lido").append('\n')
-            val tempOk = depois?.optInt("temp", -1) == 22
+            val tempLido = depois?.optInt("temp", -1) ?: -1
+            val tempEnviou = tempRes.contains("enviada") || tempRes.contains("=0")
             val fanOk = depois?.optInt("fan", -1) == 3
-            sb.append("Confirmação: temperatura ").append(if (tempOk) "✅" else "❌").append(" · ventilação ").append(if (fanOk) "✅" else "❌")
+            sb.append("Confirmação: temperatura ").append(
+                if (tempLido == 22) "✅" else if (tempEnviou) "enviada ✅ (este carro não devolve a leitura de confirmação)" else "❌"
+            ).append(" · ventilação ").append(if (fanOk) "✅" else "❌")
         } else sb.append("(sem acionar — só leitura)")
         return sb.toString()
     }

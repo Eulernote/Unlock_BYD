@@ -92,6 +92,22 @@ object ModoRevisao {
             if (sb.isNotEmpty()) { sb.append("echo ok"); AdbShell.run(app, sb.toString(), 30000) }
         } catch (_: Throwable) {}
         prefs(app).edit().remove("perms").apply()
+        // Além das permissões, a BYD zera o AUTOSTART (inicialização) ao reexibir — microG, Equalizer,
+        // Upgrade Lab etc. voltam sem inicializar. Reaplica os appops de autostart + a lista branca
+        // do appstartup da BYD para CADA app reexibido.
+        try {
+            val sb = StringBuilder()
+            for (pkg in escondidos + app.packageName) {
+                sb.append("cmd appops set ").append(pkg).append(" AUTO_START allow 2>/dev/null; ")
+                sb.append("cmd appops set ").append(pkg).append(" BOOT_COMPLETED allow 2>/dev/null; ")
+                sb.append("appops set ").append(pkg).append(" RUN_IN_BACKGROUND allow 2>/dev/null; ")
+                sb.append("appops set ").append(pkg).append(" RUN_ANY_IN_BACKGROUND allow 2>/dev/null; ")
+                sb.append("appops set ").append(pkg).append(" WAKE_LOCK allow 2>/dev/null; ")
+                sb.append("dumpsys deviceidle whitelist +").append(pkg).append(" 2>/dev/null; ")
+                sb.append("content call --uri content://com.byd.appstartup/whitelist --method add --arg '").append(pkg).append("' 2>/dev/null; ")
+            }
+            sb.append("echo ok"); AdbShell.run(app, sb.toString(), 45000)
+        } catch (_: Throwable) {}
         for (cls in arrayOf("com.euler.catalog.MainActivity", "com.euler.catalog.assistant.AssistantTestActivity")) {
             try {
                 app.packageManager.setComponentEnabledSetting(ComponentName(app, cls),
