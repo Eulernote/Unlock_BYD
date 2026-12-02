@@ -28,9 +28,9 @@ object LocFix {
     fun autocuraSeNecessario(ctx: Context) {
         try {
             val p = ctx.getSharedPreferences("ubyd", Context.MODE_PRIVATE)
-            if (p.getBoolean("locfix_v1410", false)) return
+            if (p.getBoolean("locfix_v1413", false)) return
             autocura(ctx)
-            p.edit().putBoolean("locfix_v1410", true).apply()
+            p.edit().putBoolean("locfix_v1413", true).apply()
         } catch (_: Throwable) {}
     }
 
@@ -55,8 +55,9 @@ object LocFix {
             val sb = StringBuilder()
             sb.append("cmd location set-location-enabled true 2>/dev/null; ")
             sb.append("settings put secure location_mode 3 2>/dev/null; ")
-            // Reconcede localização a cada app de terceiro (com ícone, fora do sistema) que a declara.
-            for (pkg in appsTerceiros(app)) {
+            // Reconcede localização ao NOSSO app e a cada app de terceiro (com ícone, fora do sistema) que a declara.
+            val alvos = LinkedHashSet<String>(); alvos.add(app.packageName); alvos.addAll(appsTerceiros(app))
+            for (pkg in alvos) {
                 val reqs = try { app.packageManager.getPackageInfo(pkg, android.content.pm.PackageManager.GET_PERMISSIONS).requestedPermissions } catch (_: Throwable) { null } ?: continue
                 for (p in reqs) if (p in LOC) sb.append("pm grant ").append(pkg).append(" ").append(p).append(" 2>/dev/null; ")
             }

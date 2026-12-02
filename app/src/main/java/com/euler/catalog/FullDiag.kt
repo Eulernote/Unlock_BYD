@@ -192,21 +192,33 @@ object FullDiag {
                 .append(" · rede=").append(try { lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) } catch (_: Throwable) { "?" }).append("\n")
         } catch (t: Throwable) { sb.append("lm: ${t.message}\n") }
         sb.append("location_mode(secure)=").append(try { AdbShell.run(app, "settings get secure location_mode", 8000).output.trim() } catch (_: Throwable) { "?" }).append("\n")
-        // Estado da permissão de localização por app de referência (via PackageManager — com ou sem DO).
-        sb.append("ACCESS_FINE_LOCATION por app:\n")
-        val refs = LinkedHashSet<String>(); refs.add(app.packageName)
+        // Estado da permissão de localização por app. Prioriza o NOSSO app + apps de navegação de
+        // terceiro (Waze, RadarBot, Maps…), que são os que o cliente usa — não os apps de sistema BYD.
+        sb.append("ACCESS_FINE_LOCATION por app (navegação/terceiros primeiro):\n")
+        val refs = LinkedHashSet<String>()
+        refs.add(app.packageName)
+        // nomes conhecidos de navegação/radar
+        for (k in listOf("com.waze", "com.google.android.apps.maps", "com.vialsoft.radarbot_free", "com.vialsoft.radarbot", "app.radarbot", "com.radarbot")) {
+            try { pm.getPackageInfo(k, 0); refs.add(k) } catch (_: Throwable) {}
+        }
         try {
-            for (p in pm.getInstalledPackages(0)) {
-                val n = p.packageName.lowercase()
-                if (n.contains("waze") || n.contains("radar") || n.contains("byd") || n.contains("maps") || n.contains("navi") || n.contains("gaode") || n.contains("amap") || n.contains("location")) refs.add(p.packageName)
+            val todos = pm.getInstalledPackages(0)
+            // 1º os de terceiro (não-sistema) que pedem localização
+            for (p in todos) {
+                val ai = p.applicationInfo ?: continue
+                val sis = (ai.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
+                if (sis) continue
+                val pede = p.requestedPermissions?.any { it == "android.permission.ACCESS_FINE_LOCATION" || it == "android.permission.ACCESS_COARSE_LOCATION" } ?: false
+                if (pede) refs.add(p.packageName)
+                if (refs.size >= 25) break
             }
         } catch (_: Throwable) {}
-        for (pkg in refs.take(12)) {
+        for (pkg in refs.take(25)) {
             val decl = try { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS).requestedPermissions?.any { it == "android.permission.ACCESS_FINE_LOCATION" } ?: false } catch (_: Throwable) { false }
             val fine = try { pm.checkPermission("android.permission.ACCESS_FINE_LOCATION", pkg) == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { null }
             sb.append("  ").append(pkg).append(": ").append(if (!decl) "(não pede)" else if (fine == true) "CONCEDIDA" else "NEGADA").append("\n")
         }
-        return sb.toString().take(3000)
+        return sb.toString().take(3500)
     }
 
     /** Descobre como a launcher da BYD define o fundo (o WallpaperManager não afeta a tela inicial dela). */
