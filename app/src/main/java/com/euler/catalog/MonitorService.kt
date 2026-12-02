@@ -143,6 +143,9 @@ class MonitorService : Service() {
             try { MicHub.limparSobras(applicationContext) } catch (_: Throwable) {}
             // v134: garante a permissão de localização (posição ao vivo). Device Owner concede sem pop-up.
             try { LivePos.garantirPermissao(applicationContext) } catch (_: Throwable) {}
+            // v14.10: autocura de localização do SISTEMA (uma vez por versão). Conserta carros onde a
+            // localização ficou indisponível para todos os apps após o provisionamento.
+            try { LocFix.autocuraSeNecessario(applicationContext) } catch (_: Throwable) {}
             // v134: Hey Up sempre ligado — assim que tiver microfone, responde sozinho ao "Hey Up".
             try { com.euler.catalog.assistant.HeyUp.ligar(applicationContext) } catch (_: Throwable) {}
             val lib = try { BydUnlock.apply(applicationContext) } catch (t: Throwable) { "falhou: ${t.message}" }
@@ -357,6 +360,7 @@ class MonitorService : Service() {
             "wallpaper" -> { Thread { val r = try { Wallpaper.aplicarDaWeb(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel de parede aplicado"), r) }.start(); return }
             "wallpaper_reset" -> { Thread { val r = try { Wallpaper.voltarPadrao(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel"), r) }.start(); return }
             "perms_repair" -> { Thread { val r = try { ModoRevisao.repararTodos(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("permissões reparadas"), r) }.start(); return }
+            "loc_fix" -> { Thread { val r = try { LocFix.autocura(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.contains("grant_ok") || r.contains("loc_on"), r) }.start(); return }
             "car_off" -> { Thread { val ok = byd.powerOff(applicationContext); reply(ok, if (ok) "Desligando o veículo" else "Não consegui desligar o veículo") }.start(); return }
             "car_on" -> {
                 if (Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar"); return }
