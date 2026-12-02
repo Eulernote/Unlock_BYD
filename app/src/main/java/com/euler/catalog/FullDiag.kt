@@ -2,6 +2,7 @@ package com.euler.catalog
 
 import android.app.WallpaperManager
 import android.content.Context
+import android.content.pm.PackageManager
 
 /**
  * DIAGNÓSTICO COMPLETO (v134) — um botão só no menu oculto que testa TUDO que já usamos e as coisas
@@ -32,6 +33,7 @@ object FullDiag {
 
         secao("PLATAFORMA / SISTEMA") { Platform.resumo(app) + "\n" + sistema(app) }
         secao("LIBERAÇÕES / IDENTIDADE") { liberacoes(app) }
+        secao("DEVICE OWNER / PERMISSÕES") { doDiag(app) }
         secao("MICROFONE") { microfone(app) }
         secao("CÂMERAS") { cameras(app) }
         secao("AR / TEMPERATURA") { if (d5) arD5(app) else ar(app, atuar) }
@@ -153,6 +155,54 @@ object FullDiag {
         sb.append("Permissão: fina=").append(if (fine) "✅" else "❌").append(" · segundo plano=").append(if (bg) "✅" else "❌").append('\n')
         sb.append(try { LivePos.diagnostico(ctx) } catch (t: Throwable) { "posição: ${t.javaClass.simpleName} ${t.message}" })
         return sb.toString()
+    }
+
+    /**
+     * Estado do Device Owner, política de permissão, restrições e localização — para comparar o
+     * diagnóstico COM e SEM Device Owner e cravar o que o DO altera e derruba a localização.
+     * Quase tudo via API (funciona com ou sem DO); só o location_mode usa shell.
+     */
+    private fun doDiag(ctx: Context): String {
+        val app = ctx.applicationContext
+        val pm = app.packageManager
+        val sb = StringBuilder()
+        try {
+            val dpm = app.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+            val isDO = dpm.isDeviceOwnerApp(app.packageName)
+            sb.append("Device Owner (nosso app): ").append(if (isDO) "SIM ✅" else "NÃO").append("\n")
+            sb.append("uid=").append(android.os.Process.myUid()).append(" (user ").append(android.os.Process.myUid() / 100000).append(")\n")
+            if (isDO) {
+                val admin = android.content.ComponentName(app, CatalogAdminReceiver::class.java)
+                val pol = try { dpm.getPermissionPolicy(admin) } catch (_: Throwable) { -1 }
+                sb.append("Política de permissão: ").append(when (pol) { 0 -> "PROMPT (perguntar)"; 1 -> "AUTO_GRANT (conceder)"; 2 -> "AUTO_DENY (NEGAR) ⚠️"; else -> "?($pol)" }).append("\n")
+                val r = try { dpm.getUserRestrictions(admin) } catch (_: Throwable) { null }
+                val ativos = r?.keySet()?.filter { r.getBoolean(it) }?.sorted() ?: emptyList()
+                sb.append("Restrições de usuário ativas: ").append(if (ativos.isEmpty()) "nenhuma" else ativos.joinToString(", ")).append("\n")
+            } else sb.append("(política e restrições só são legíveis com o DO ativo)\n")
+        } catch (t: Throwable) { sb.append("dpm: ${t.message}\n") }
+        // Serviço de localização do sistema (API, sem privilégio).
+        try {
+            val lm = app.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            sb.append("Localização do sistema ligada: ").append(try { lm.isLocationEnabled } catch (_: Throwable) { "?" })
+                .append(" · GPS=").append(try { lm.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) } catch (_: Throwable) { "?" })
+                .append(" · rede=").append(try { lm.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) } catch (_: Throwable) { "?" }).append("\n")
+        } catch (t: Throwable) { sb.append("lm: ${t.message}\n") }
+        sb.append("location_mode(secure)=").append(try { AdbShell.run(app, "settings get secure location_mode", 8000).output.trim() } catch (_: Throwable) { "?" }).append("\n")
+        // Estado da permissão de localização por app de referência (via PackageManager — com ou sem DO).
+        sb.append("ACCESS_FINE_LOCATION por app:\n")
+        val refs = LinkedHashSet<String>(); refs.add(app.packageName)
+        try {
+            for (p in pm.getInstalledPackages(0)) {
+                val n = p.packageName.lowercase()
+                if (n.contains("waze") || n.contains("radar") || n.contains("byd") || n.contains("maps") || n.contains("navi") || n.contains("gaode") || n.contains("amap") || n.contains("location")) refs.add(p.packageName)
+            }
+        } catch (_: Throwable) {}
+        for (pkg in refs.take(12)) {
+            val decl = try { pm.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS).requestedPermissions?.any { it == "android.permission.ACCESS_FINE_LOCATION" } ?: false } catch (_: Throwable) { false }
+            val fine = try { pm.checkPermission("android.permission.ACCESS_FINE_LOCATION", pkg) == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { null }
+            sb.append("  ").append(pkg).append(": ").append(if (!decl) "(não pede)" else if (fine == true) "CONCEDIDA" else "NEGADA").append("\n")
+        }
+        return sb.toString().take(3000)
     }
 
     /** Descobre como a launcher da BYD define o fundo (o WallpaperManager não afeta a tela inicial dela). */
