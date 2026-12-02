@@ -611,7 +611,10 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
     '<button class="btn btn-g" onclick="exitReview('+i+')">Sair do modo revisão agora</button>'+
     '<div style="color:var(--fa);font-size:11px;margin-top:8px;text-align:center">Você sai na hora por aqui, sem esperar a data.</div>'+
     '<div style="border-top:1px solid var(--bd);margin:14px 0 10px"></div>'+
-    '<div style="font-size:12.5px;color:var(--mu);line-height:1.5;margin-bottom:8px">Algum app (Waze, câmeras…) ficou sem permissão de localização depois de um modo revisão antigo? Reative as permissões dos seus apps aqui.</div>'+
+    '<div style="font-size:12.5px;color:var(--mu);line-height:1.5;margin-bottom:8px">Localização sumiu de todos os apps (Waze, RadarBot, câmeras, app da BYD)? Religue os serviços de localização e as permissões do carro aqui.</div>'+
+    '<div id="locfst-'+i+'"></div>'+
+    '<button class="btn" style="background:var(--ac);color:#04201D" onclick="fixLoc('+i+')">Reparar localização do carro</button>'+
+    '<div style="font-size:12.5px;color:var(--mu);line-height:1.5;margin:12px 0 8px">Algum app ficou sem permissão (câmera, microfone…) depois de um modo revisão antigo? Reative todas as permissões aqui.</div>'+
     '<div id="prepst-'+i+'"></div>'+
     '<button class="btn btn-g" onclick="repairPerms('+i+')">Reparar permissões dos apps</button></div>';
 
@@ -783,6 +786,7 @@ function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(e
 function enterReview(i){if(!confirm('Entrar no modo revisão? Os seus apps somem da central e o papel de parede volta ao padrão da BYD até você encerrar.'))return;sendCarCmd(i,'review_on','revst-'+i,'Modo revisão ligado no carro.');}
 function exitReview(i){sendCarCmd(i,'review_off','revst-'+i,'Modo revisão desligado — apps e papel de parede de volta.');}
 function repairPerms(i){if(!confirm('Reativar as permissões (localização, câmera, microfone…) dos apps instalados? Reconcede só o que cada app já pede.'))return;sendCarCmd(i,'perms_repair','prepst-'+i,'Permissões dos apps reparadas.');}
+function fixLoc(i){if(!confirm('Religar os serviços de localização do carro e devolver a localização aos apps?'))return;sendCarCmd(i,'loc_fix','locfst-'+i,'Localização do carro reparada.');}
 
 /* editor de papel de parede: escolher imagem, enquadrar (paisagem) e aplicar na central */
 var WALL={img:null,scale:1,ox:0,oy:0,drag:false,px:0,py:0,i:-1};
