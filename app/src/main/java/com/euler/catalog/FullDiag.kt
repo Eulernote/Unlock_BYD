@@ -158,6 +158,8 @@ object FullDiag {
         val bg = temPerm(ctx, "android.permission.ACCESS_BACKGROUND_LOCATION")
         sb.append("Permissão: fina=").append(if (fine) "✅" else "❌").append(" · segundo plano=").append(if (bg) "✅" else "❌").append('\n')
         sb.append(try { LivePos.diagnostico(ctx) } catch (t: Throwable) { "posição: ${t.javaClass.simpleName} ${t.message}" })
+        sb.append('\n')
+        sb.append(try { LivePos.satelites(ctx) } catch (t: Throwable) { "Satélites: ${t.javaClass.simpleName} ${t.message}" })
         return sb.toString()
     }
 
