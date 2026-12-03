@@ -485,6 +485,29 @@ class MainActivity : Activity() {
             "Extrair APKs do cluster" to {
                 toast("Extraindo…")
                 Thread { val r = AdbShell.extractClusterApks(applicationContext); runOnUiThread { showDiagnostic("Extração dos APKs do cluster\n\n" + r.output.ifBlank { r.reason.ifBlank { "sem saída" } }) } }.start(); Unit
+            },
+            "📤 Extrair APK da galeria / papel de parede" to {
+                toast("Procurando e extraindo…")
+                Thread {
+                    val pkgs = LinkedHashSet<String>()
+                    val its = listOf(
+                        Intent(Intent.ACTION_ATTACH_DATA).apply { type = "image/jpeg" },
+                        Intent("android.intent.action.SET_WALLPAPER"),
+                        Intent(Intent.ACTION_VIEW).apply { type = "image/jpeg" }
+                    )
+                    for (it in its) try { packageManager.queryIntentActivities(it, 0).forEach { ri -> pkgs.add(ri.activityInfo.packageName) } } catch (_: Throwable) {}
+                    val r = AdbShell.extractByPackages(applicationContext, pkgs.toList())
+                    runOnUiThread { showDiagnostic("Extração (galeria / papel de parede)\nPacotes: ${pkgs.joinToString(", ")}\n\n" + r.output.ifBlank { r.reason.ifBlank { "sem saída" } }) }
+                }.start(); Unit
+            },
+            "📤 Extrair APK (digitar pacote)" to {
+                val input = EditText(this); input.hint = "ex.: com.byd.mediacenter"
+                android.app.AlertDialog.Builder(this).setTitle("Extrair APK por pacote").setView(input)
+                    .setPositiveButton("Extrair") { _, _ ->
+                        val pkg = input.text.toString().trim()
+                        if (pkg.isNotEmpty()) { toast("Extraindo $pkg…"); Thread { val r = AdbShell.extractByPackages(applicationContext, listOf(pkg)); runOnUiThread { showDiagnostic("Extração de $pkg\n\n" + r.output.ifBlank { r.reason.ifBlank { "sem saída" } }) } }.start() }
+                    }.setNegativeButton("Cancelar", null).show()
+                Unit
             }
         )
         val labels = items.map { it.first }.toTypedArray()

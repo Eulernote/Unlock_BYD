@@ -319,6 +319,20 @@ object AdbShell {
     }
 
     /** Descobre o launcher (app da home) e copia o(s) APK(s) dele para /sdcard/Download. */
+    /** Copia o(s) APK(s) de um ou vários pacotes para /sdcard/Download/<pacote>.apk. */
+    fun extractByPackages(ctx: Context, pkgs: List<String>): Result {
+        val lista = pkgs.filter { it.isNotBlank() }.distinct()
+        if (lista.isEmpty()) return Result(false, "", "sem pacotes")
+        val sb = StringBuilder("mkdir -p /sdcard/Download 2>/dev/null; ")
+        for (p in lista) {
+            sb.append("i=0; for ap in \$(pm path '").append(p).append("' 2>/dev/null | sed 's/package://'); do ")
+            sb.append("if [ \$i -eq 0 ]; then cp \"\$ap\" \"/sdcard/Download/").append(p).append(".apk\" 2>&1; ")
+            sb.append("else cp \"\$ap\" \"/sdcard/Download/").append(p).append("_\$i.apk\" 2>&1; fi; i=\$((i+1)); done; ")
+        }
+        sb.append("echo 'Arquivos em Download:'; ls -la /sdcard/Download/*.apk 2>&1 | tail -30")
+        return run(ctx, sb.toString(), 30000)
+    }
+
     fun extractLauncher(ctx: Context): Result {
         val cmd =
             "L=\$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | grep / | head -1); " +
