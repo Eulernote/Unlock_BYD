@@ -21,18 +21,20 @@ import java.io.FileOutputStream
  * READ_SETTINGS é 'normal', então conseguimos LER o estado (wallpaperState) pra confirmar.
  */
 object Wallpaper {
-    private const val LINK = "com.byd.wallpaper.link"   // authority (call por authority: API baixa)
+    // Valores REAIS do call() do WallpaperProvider (extraídos do DEX do com.byd.wallpaperhome).
     private const val MAIN = "com.byd.wallpaper"
     private val STATE = Uri.parse("content://com.byd.wallpaper/wallpaperState")
-    private const val M_SET = "METHOD_SET_WALLPAPER_PATH"
-    private const val M_RESET = "METHOD_RESET_WALLPAPER"
-    private const val M_CLEAR = "METHOD_CLEAR_WALLPAPER"
-    private const val M_INFO = "METHOD_GET_WALLPAPER_INFO"
-    private const val K_PATH = "METHOD_KEY_WALLPAPER_PATH"
-    private const val K_TYPE = "METHOD_KEY_WALLPAPER_TYPE"
-    private const val K_SERVICE = "METHOD_KEY_WALLPAPER_SERVICE"
-    private const val K_STATUS = "METHOD_KEY_WALLPAPER_STATUS"
+    private const val M_SET = "set_wallpaper_path"
+    private const val M_RESET = "reset_wallpaper"
+    private const val M_CLEAR = "clear_wallpaper"
+    private const val M_INFO = "get_wallpaper_info"
+    private const val K_PATH = "wallpaper_path"
+    private const val K_TYPE = "wallpaper_type"
+    private const val K_SERVICE = "wallpaper_service"
+    private const val K_THEME = "theme_id"
     private const val SERVICE = "com.byd.wallpaper.service.BydWallpaperService"
+    // Candidatos de type pra foto (o default do carro é 2). A prova varre e confirma pela leitura.
+    private val TIPOS = listOf(1, 3, 4, 6, 9, 15, 16, 17, 18, 19, 20)
 
     private fun salvar(ctx: Context, bytes: ByteArray): String? = try {
         val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
@@ -50,38 +52,37 @@ object Wallpaper {
         return aplicar(app, path)
     }
 
-    /** Aplica a imagem via call() do provider BYD. Tenta link e main; type nos candidatos conhecidos. */
+    /** Aplica a imagem via call() set_wallpaper_path. Varre os candidatos de type e confirma pela leitura. */
     fun aplicar(ctx: Context, path: String): String {
-        val log = StringBuilder("aplicar path=$path\nantes: ").append(estadoCurto(ctx)).append("\n")
+        val tema = temaAtual(ctx)
+        val log = StringBuilder("aplicar path=$path tema=$tema\nantes: ").append(estadoCurto(ctx)).append("\n")
         var ok = false
-        outer@ for (auth in listOf(LINK, MAIN)) {
-            for (tipo in listOf(10, 7, 1, 13, 12)) {
-                val ex = Bundle().apply {
-                    putString(K_PATH, path); putInt(K_TYPE, tipo)
-                    putString(K_SERVICE, SERVICE); putInt(K_STATUS, 1)
-                }
-                try {
-                    val r = ctx.contentResolver.call(auth, M_SET, path, ex)
-                    val depois = estadoCurto(ctx)
-                    log.append(shortAuth(auth)).append(" type=").append(tipo).append(" → ret=").append(bundleStr(r)).append(" | depois: ").append(depois).append("\n")
-                    if (depois.contains("ul_wall") || bundleStr(r).contains("true")) { ok = true; break@outer }
-                } catch (t: Throwable) { log.append(shortAuth(auth)).append(" type=").append(tipo).append(" ERRO: ").append(t.javaClass.simpleName).append(" ").append(t.message?.take(90)).append("\n") }
+        for (tipo in TIPOS) {
+            val ex = Bundle().apply {
+                putString(K_PATH, path); putInt(K_TYPE, tipo)
+                putString(K_SERVICE, SERVICE); if (tema.isNotEmpty()) putString(K_THEME, tema)
             }
+            try {
+                val r = ctx.contentResolver.call(MAIN, M_SET, path, ex)
+                val depois = estadoCurto(ctx)
+                log.append("type=").append(tipo).append(" → ret=").append(bundleStr(r)).append(" | depois: ").append(depois).append("\n")
+                if (depois.contains("ul_wall")) { ok = true; break }
+            } catch (t: Throwable) { log.append("type=").append(tipo).append(" ERRO: ").append(t.javaClass.simpleName).append(" ").append(t.message?.take(90)).append("\n") }
         }
-        return (if (ok) "papel de parede aplicado\n" else "não confirmei a aplicação (ver log)\n") + log.toString().take(1700)
+        return (if (ok) "papel de parede aplicado\n" else "não confirmei a aplicação (ver log)\n") + log.toString().take(1800)
     }
 
     fun voltarPadrao(ctx: Context): String {
         val log = StringBuilder("reset\nantes: ").append(estadoCurto(ctx)).append("\n")
         var ok = false
-        for (auth in listOf(LINK, MAIN)) for (m in listOf(M_RESET, M_CLEAR)) {
+        for (m in listOf(M_RESET, M_CLEAR)) {
             try {
-                val r = ctx.contentResolver.call(auth, m, null, Bundle())
-                log.append(shortAuth(auth)).append(" ").append(m).append(" → ").append(bundleStr(r)).append("\n")
-                if (r != null) ok = true
-            } catch (t: Throwable) { log.append(shortAuth(auth)).append(" ").append(m).append(" ERRO: ").append(t.message?.take(80)).append("\n") }
+                val r = ctx.contentResolver.call(MAIN, m, null, Bundle())
+                val depois = estadoCurto(ctx)
+                log.append(m).append(" → ").append(bundleStr(r)).append(" | depois: ").append(depois).append("\n")
+                if (!depois.contains("ul_wall")) ok = true
+            } catch (t: Throwable) { log.append(m).append(" ERRO: ").append(t.message?.take(80)).append("\n") }
         }
-        log.append("depois: ").append(estadoCurto(ctx))
         return (if (ok) "papel de parede de fábrica restaurado\n" else "reset não confirmado (ver log)\n") + log.toString().take(1300)
     }
 
@@ -89,10 +90,8 @@ object Wallpaper {
     fun prova(ctx: Context): String {
         val sb = StringBuilder("== PROVA DO PAPEL DE PAREDE ==\n")
         sb.append("estado atual:\n").append(estado(ctx)).append("\n")
-        for (auth in listOf(LINK, MAIN)) {
-            try { val r = ctx.contentResolver.call(auth, M_INFO, null, Bundle()); sb.append("info ").append(shortAuth(auth)).append(": ").append(bundleStr(r)).append("\n") }
-            catch (t: Throwable) { sb.append("info ").append(shortAuth(auth)).append(" ERRO: ").append(t.message?.take(90)).append("\n") }
-        }
+        try { val r = ctx.contentResolver.call(MAIN, M_INFO, null, Bundle()); sb.append("info: ").append(bundleStr(r)).append("\n") }
+        catch (t: Throwable) { sb.append("info ERRO: ").append(t.message?.take(90)).append("\n") }
         val path = try {
             val bmp = Bitmap.createBitmap(1920, 720, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp); c.drawColor(Color.rgb(12, 21, 19))
@@ -132,7 +131,15 @@ object Wallpaper {
         } catch (t: Throwable) { "err:${t.message?.take(50)}" }
     }
 
-    private fun shortAuth(a: String) = if (a.endsWith(".link")) "link" else "main"
+    /** themeId atual (passado em theme_id ao aplicar). */
+    private fun temaAtual(ctx: Context): String {
+        return try {
+            val c = ctx.contentResolver.query(STATE, null, null, null, null) ?: return ""
+            var s = ""
+            if (c.moveToFirst()) { val i = c.getColumnIndex("themeId"); if (i >= 0) s = c.getString(i) ?: "" }
+            c.close(); s
+        } catch (t: Throwable) { "" }
+    }
     private fun bundleStr(b: Bundle?): String {
         if (b == null) return "null"
         return try { b.keySet().joinToString(",") { "$it=${b.get(it)}" }.take(220) } catch (t: Throwable) { "bundle" }
