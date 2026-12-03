@@ -1,11 +1,14 @@
 package com.euler.catalog
 
+import android.app.WallpaperManager
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.util.Base64
 import java.io.ByteArrayOutputStream
@@ -52,10 +55,29 @@ object Wallpaper {
         val b64 = try { Store.httpGet(Store.SERVER + "/c/api/wall-img?car=" + Store.carId(app)) } catch (t: Throwable) { return "erro ao baixar: ${t.message}" }
         if (b64.isNullOrBlank()) return "sem imagem no servidor"
         val bytes = try { Base64.decode(b64.trim(), Base64.DEFAULT) } catch (t: Throwable) { return "imagem inválida" }
-        // Salva no álbum e abre a galeria da BYD na foto — o usuário toca "Usar como papel de parede"
-        // (setter sancionado da BYD, sem tela preta). O set silencioso é barrado por permissão signature.
-        val uri = salvarNoAlbumUri(app, bytes) ?: return "erro ao salvar no álbum"
-        return abrirGaleria(app, uri)
+        // Caminho padrão (igual ao Wallcraft): WallpaperManager do Android — 100% automático, aparece
+        // na BYD como THIRD_PARTY. Só precisa de SET_WALLPAPER (que temos).
+        val r = aplicarPadrao(app, bytes)
+        if (r.startsWith("papel de parede aplicado")) return r
+        // Reserva: salva no álbum e abre a galeria da BYD (1 toque) caso o padrão falhe.
+        val uri = salvarNoAlbumUri(app, bytes) ?: return r
+        return "$r | reserva: " + abrirGaleria(app, uri)
+    }
+
+    /** Aplica via WallpaperManager padrão (home + bloqueio), escalando pro tamanho da tela. */
+    fun aplicarPadrao(ctx: Context, bytes: ByteArray): String {
+        val wm = WallpaperManager.getInstance(ctx.applicationContext)
+        val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return "imagem inválida"
+        val dm = ctx.resources.displayMetrics
+        val w = Math.max(if (wm.desiredMinimumWidth > 0) wm.desiredMinimumWidth else 0, dm.widthPixels)
+        val h = Math.max(if (wm.desiredMinimumHeight > 0) wm.desiredMinimumHeight else 0, dm.heightPixels)
+        val bmp = try { if (w > 0 && h > 0) Bitmap.createScaledBitmap(raw, w, h, true) else raw } catch (_: Throwable) { raw }
+        return try {
+            if (Build.VERSION.SDK_INT >= 24) wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
+            else @Suppress("DEPRECATION") wm.setBitmap(bmp)
+            try { wm.forgetLoadedWallpaper() } catch (_: Throwable) {}
+            "papel de parede aplicado (${bmp.width}x${bmp.height})"
+        } catch (t: Throwable) { "erro ao aplicar padrão: ${t.javaClass.simpleName} ${t.message}" }
     }
 
     /** Abre a nossa foto do álbum na galeria da BYD (ImageShowActivity exportada) pra aplicar com 1 toque. */
@@ -103,19 +125,13 @@ object Wallpaper {
         } catch (t: Throwable) { "info err:${t.message?.take(50)}" }
     }
 
-    fun voltarPadrao(ctx: Context): String {
-        val log = StringBuilder("reset\nantes: ").append(estadoCurto(ctx)).append("\n")
-        var ok = false
-        for (m in listOf(M_RESET, M_CLEAR)) {
-            try {
-                val r = ctx.contentResolver.call(MAIN, m, null, Bundle())
-                val depois = estadoCurto(ctx)
-                log.append(m).append(" → ").append(bundleStr(r)).append(" | depois: ").append(depois).append("\n")
-                if (!depois.contains("ul_wall")) ok = true
-            } catch (t: Throwable) { log.append(m).append(" ERRO: ").append(t.message?.take(80)).append("\n") }
-        }
-        return (if (ok) "papel de parede de fábrica restaurado\n" else "reset não confirmado (ver log)\n") + log.toString().take(1300)
-    }
+    /** Remove o papel de parede custom (WallpaperManager padrão) — o sistema volta ao padrão da BYD. */
+    fun voltarPadrao(ctx: Context): String = try {
+        val wm = WallpaperManager.getInstance(ctx.applicationContext)
+        if (Build.VERSION.SDK_INT >= 24) wm.clear(WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK) else @Suppress("DEPRECATION") wm.clear()
+        try { wm.forgetLoadedWallpaper() } catch (_: Throwable) {}
+        "papel de parede de fábrica restaurado"
+    } catch (t: Throwable) { "falhou: ${t.javaClass.simpleName} ${t.message}" }
 
     /** Prova completa: lê estado, pede info, gera imagem teste e tenta aplicar — relatório pro painel. */
     fun prova(ctx: Context): String {
@@ -129,6 +145,9 @@ object Wallpaper {
             c.drawText("Upgrade Lab", 960f, 380f, p)
             val bos = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 92, bos); bos.toByteArray()
         } catch (t: Throwable) { null } ?: run { sb.append("não gerei a imagem teste\n"); return sb.toString().take(2000) }
+
+        // E) WallpaperManager PADRÃO (igual ao Wallcraft) — este é o caminho que deve FUNCIONAR.
+        sb.append("\n[E] WallpaperManager padrão: ").append(aplicarPadrao(ctx, bytes)).append("\n")
 
         // A) caminho privado do app (via set_wallpaper_path)
         val path = salvar(ctx, bytes)
