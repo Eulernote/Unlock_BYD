@@ -146,6 +146,8 @@ class MonitorService : Service() {
             // v14.10: autocura de localização do SISTEMA (uma vez por versão). Conserta carros onde a
             // localização ficou indisponível para todos os apps após o provisionamento.
             try { LocFix.autocuraSeNecessario(applicationContext) } catch (_: Throwable) {}
+            // v14.15: histórico de deslocamentos — fecha percurso velho pendurado (power-off) e reenvia o buffer.
+            try { Trips.aoIniciar(applicationContext) } catch (_: Throwable) {}
             // v134: Hey Up sempre ligado — assim que tiver microfone, responde sozinho ao "Hey Up".
             try { com.euler.catalog.assistant.HeyUp.ligar(applicationContext) } catch (_: Throwable) {}
             val lib = try { BydUnlock.apply(applicationContext) } catch (t: Throwable) { "falhou: ${t.message}" }
@@ -258,6 +260,7 @@ class MonitorService : Service() {
                     } } catch (_: Throwable) {}
                     if (t.has("soc") || t.has("v12") || t.has("lat")) ws?.send(t.toString())
                     if (t.has("lat")) try { LivePos.enviar(applicationContext) } catch (_: Throwable) {}
+                    try { Trips.onTele(applicationContext, t) } catch (_: Throwable) {}
                     if (vig.startsWith("cut_")) Vigia.release(applicationContext, vig) // avisou o servidor; agora solta
                 } catch (_: Exception) {}
             }.start()
@@ -271,11 +274,16 @@ class MonitorService : Service() {
         override fun run() {
             Thread {
                 try {
-                    if (ws != null) LivePos.lerAgora(applicationContext)?.let { p ->
-                        val t = JSONObject().put("t", "tele")
-                            .put("lat", p.optDouble("lat")).put("lng", p.optDouble("lng"))
-                            .put("spd", p.optDouble("spd")).put("gpsAcc", p.optDouble("acc"))
-                        ws?.send(t.toString())
+                    LivePos.lerAgora(applicationContext)?.let { p ->
+                        val lat = p.optDouble("lat"); val lng = p.optDouble("lng")
+                        val spd = p.optDouble("spd"); val acc = p.optDouble("acc")
+                        // ao vivo p/ o mapa (só quando conectado)
+                        if (ws != null) {
+                            val t = JSONObject().put("t", "tele").put("lat", lat).put("lng", lng).put("spd", spd).put("gpsAcc", acc)
+                            ws?.send(t.toString())
+                        }
+                        // histórico de deslocamentos: grava SEMPRE, mesmo offline (buffer local)
+                        try { Trips.onPos(applicationContext, lat, lng, spd, acc) } catch (_: Throwable) {}
                     }
                 } catch (_: Throwable) {}
             }.start()

@@ -1,0 +1,210 @@
+package com.euler.catalog
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * HISTÓRICO DE DESLOCAMENTOS (v14.15). O app grava cada percurso localmente e envia fechado ao
+ * painel (/api/trip). Resiste a quedas de internet: se o envio falhar, o percurso fica num buffer
+ * local e é reenviado depois.
+ *
+ * Início do percurso = o carro começou a se mover (distância vs. última posição parada).
+ * Fim = parado por PARADA_MS, ou o serviço reiniciou com um percurso velho pendurado (power-off).
+ *
+ * Alimentado por dois pontos do MonitorService:
+ *   onPos  — a cada ~20s (posição ao vivo): detecta movimento, abre/atualiza/fecha e monta a rota.
+ *   onTele — a cada ~120s (telemetria): guarda odômetro/soc/kwh p/ as pontas de início e fim.
+ * Nada aqui lança para fora; tudo em try/catch. A rede só é tocada dentro das Threads dos ticks.
+ */
+object Trips {
+    private const val CUR = "trip_cur"       // percurso em andamento (JSON)
+    private const val PEND = "trip_pending"  // percursos fechados aguardando envio (JSON array)
+    private const val LAST_ODO = "trip_last_odo"
+    private const val LAST_SOC = "trip_last_soc"
+    private const val LAST_KWH = "trip_last_kwh"
+    private const val SEED_LAT = "trip_seed_lat"
+    private const val SEED_LNG = "trip_seed_lng"
+
+    private const val MOVE_M = 25.0            // metros p/ considerar que andou
+    private const val SPD_MOVE = 1.5           // m/s (~5 km/h) também conta como movimento
+    private const val PARADA_MS = 5 * 60_000L  // parado por 5 min fecha o percurso
+    private const val STALE_MS = 10 * 60_000L  // percurso sem mexer há 10 min ao iniciar = fecha
+    private const val MIN_DIST_M = 300.0       // percurso menor que isso (e curto) é descartado
+    private const val MIN_DUR_MS = 60_000L
+    private const val MAX_PTS = 600            // teto de pontos por percurso
+    private const val MAX_PEND = 20            // teto de percursos no buffer local
+
+    private fun p(ctx: Context) = Store.prefs(ctx)
+
+    /** Odômetro/soc/kwh mais recentes (do teleTick). Viram a baseline do início e o candidato a fim. */
+    fun onTele(ctx: Context, t: JSONObject) {
+        try {
+            val pr = p(ctx)
+            val e = pr.edit()
+            if (t.has("odo")) e.putFloat(LAST_ODO, t.optDouble("odo").toFloat())
+            if (t.has("soc")) e.putFloat(LAST_SOC, t.optDouble("soc").toFloat())
+            if (t.has("kwh")) e.putFloat(LAST_KWH, t.optDouble("kwh").toFloat())
+            e.apply()
+            val cur = curTrip(ctx)
+            if (cur == null) { enviarPendentes(ctx); return }
+            if (t.has("odo")) cur.put("endOdo", t.optDouble("odo"))
+            if (t.has("soc")) cur.put("endSoc", t.optDouble("soc"))
+            if (t.has("kwh")) cur.put("endKwh", t.optDouble("kwh"))
+            salvarCur(ctx, cur)
+            enviarPendentes(ctx)
+        } catch (_: Throwable) {}
+    }
+
+    /** Posição ao vivo: detecta movimento, abre/atualiza/fecha o percurso e monta a rota. */
+    fun onPos(ctx: Context, lat: Double, lng: Double, spd: Double, acc: Double) {
+        try {
+            if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) return
+            if (acc > 0 && acc > 120) return // posição muito imprecisa: ignora
+            val agora = System.currentTimeMillis()
+            val cur = curTrip(ctx)
+            if (cur == null) {
+                val pr = p(ctx)
+                val sLat = pr.getFloat(SEED_LAT, Float.NaN)
+                val sLng = pr.getFloat(SEED_LNG, Float.NaN)
+                if (!sLat.isNaN() && !sLng.isNaN()) {
+                    val d = dist(sLat.toDouble(), sLng.toDouble(), lat, lng)
+                    if (d >= MOVE_M || spd > SPD_MOVE) {
+                        val novo = abrir(ctx, sLat.toDouble(), sLng.toDouble(), agora)
+                        addPonto(novo, lat, lng, agora)
+                        novo.put("distM", d)
+                        novo.put("lastMove", agora)
+                        salvarCur(ctx, novo)
+                        return
+                    }
+                }
+                pr.edit().putFloat(SEED_LAT, lat.toFloat()).putFloat(SEED_LNG, lng.toFloat()).apply()
+                return
+            }
+            // percurso ativo
+            val d = dist(cur.optDouble("lastLat"), cur.optDouble("lastLng"), lat, lng)
+            if (d >= MOVE_M || spd > SPD_MOVE) {
+                addPonto(cur, lat, lng, agora)
+                cur.put("distM", cur.optDouble("distM") + d)
+                cur.put("lastMove", agora)
+            }
+            if (agora - cur.optLong("lastMove") >= PARADA_MS) fechar(ctx, cur)
+            else salvarCur(ctx, cur)
+        } catch (_: Throwable) {}
+    }
+
+    /** No start do serviço: fecha percurso velho pendurado (power-off) e reenvia o buffer. */
+    fun aoIniciar(ctx: Context) {
+        try {
+            val cur = curTrip(ctx)
+            if (cur != null && System.currentTimeMillis() - cur.optLong("lastMove") >= STALE_MS) fechar(ctx, cur)
+            enviarPendentes(ctx)
+        } catch (_: Throwable) {}
+    }
+
+    private fun abrir(ctx: Context, seedLat: Double, seedLng: Double, agora: Long): JSONObject {
+        val pr = p(ctx)
+        val o = JSONObject()
+        o.put("start", agora)
+        o.put("lastMove", agora)
+        pr.getFloat(LAST_ODO, Float.NaN).let { if (!it.isNaN()) o.put("startOdo", it.toDouble()) }
+        pr.getFloat(LAST_SOC, Float.NaN).let { if (!it.isNaN()) o.put("startSoc", it.toDouble()) }
+        pr.getFloat(LAST_KWH, Float.NaN).let { if (!it.isNaN()) o.put("startKwh", it.toDouble()) }
+        o.put("distM", 0.0)
+        o.put("pts", JSONArray().put(ponto(seedLat, seedLng, agora)))
+        o.put("lastLat", seedLat); o.put("lastLng", seedLng)
+        return o
+    }
+
+    private fun addPonto(cur: JSONObject, lat: Double, lng: Double, ms: Long) {
+        val pts = cur.optJSONArray("pts") ?: JSONArray().also { cur.put("pts", it) }
+        if (pts.length() < MAX_PTS) pts.put(ponto(lat, lng, ms))
+        cur.put("lastLat", lat); cur.put("lastLng", lng)
+    }
+
+    private fun ponto(lat: Double, lng: Double, ms: Long): JSONArray =
+        JSONArray().put(round5(lat)).put(round5(lng)).put(ms)
+
+    private fun fechar(ctx: Context, cur: JSONObject) {
+        try {
+            val pr = p(ctx)
+            val end = cur.optLong("lastMove")
+            cur.put("end", end)
+            if (!cur.has("endOdo")) pr.getFloat(LAST_ODO, Float.NaN).let { if (!it.isNaN()) cur.put("endOdo", it.toDouble()) }
+            if (!cur.has("endSoc")) pr.getFloat(LAST_SOC, Float.NaN).let { if (!it.isNaN()) cur.put("endSoc", it.toDouble()) }
+            if (!cur.has("endKwh")) pr.getFloat(LAST_KWH, Float.NaN).let { if (!it.isNaN()) cur.put("endKwh", it.toDouble()) }
+            limparCur(ctx)
+            // atualiza a semente p/ a posição final (parada)
+            pr.edit().putFloat(SEED_LAT, cur.optDouble("lastLat").toFloat()).putFloat(SEED_LNG, cur.optDouble("lastLng").toFloat()).apply()
+            val distM = cur.optDouble("distM")
+            val durMs = end - cur.optLong("start")
+            if (distM < MIN_DIST_M && durMs < MIN_DUR_MS) return // percurso insignificante, descarta
+            enfileirar(ctx, montarResumo(ctx, cur))
+            enviarPendentes(ctx)
+        } catch (_: Throwable) { limparCur(ctx) }
+    }
+
+    private fun montarResumo(ctx: Context, cur: JSONObject): JSONObject {
+        val o = JSONObject()
+        o.put("id", Store.carId(ctx))
+        o.put("tid", cur.optLong("start"))
+        o.put("start", cur.optLong("start"))
+        o.put("end", cur.optLong("end"))
+        o.put("distKm", Math.round(cur.optDouble("distM") / 100.0) / 10.0)
+        val so = cur.opt("startOdo"); val eo = cur.opt("endOdo")
+        if (so is Number && eo is Number) {
+            val km = eo.toDouble() - so.toDouble()
+            if (km in 0.0..2000.0) o.put("km", Math.round(km * 10) / 10.0)
+        }
+        val ss = cur.opt("startSoc"); val es = cur.opt("endSoc")
+        if (ss is Number && es is Number) o.put("socUsed", Math.round((ss.toDouble() - es.toDouble()) * 10) / 10.0)
+        val sk = cur.opt("startKwh"); val ek = cur.opt("endKwh")
+        if (sk is Number && ek is Number) { val k = ek.toDouble() - sk.toDouble(); if (k in 0.0..500.0) o.put("kwh", Math.round(k * 100) / 100.0) }
+        o.put("pts", cur.optJSONArray("pts") ?: JSONArray())
+        return o
+    }
+
+    private fun enfileirar(ctx: Context, resumo: JSONObject) {
+        val pr = p(ctx)
+        val arr = try { JSONArray(pr.getString(PEND, "[]")) } catch (_: Throwable) { JSONArray() }
+        arr.put(resumo)
+        val fim = if (arr.length() > MAX_PEND) {
+            val n = JSONArray(); for (i in arr.length() - MAX_PEND until arr.length()) n.put(arr.get(i)); n
+        } else arr
+        pr.edit().putString(PEND, fim.toString()).apply()
+    }
+
+    /** Reenvia o buffer de percursos fechados. Roda dentro das Threads dos ticks (tem rede). */
+    fun enviarPendentes(ctx: Context) {
+        try {
+            val pr = p(ctx)
+            val arr = try { JSONArray(pr.getString(PEND, "[]")) } catch (_: Throwable) { JSONArray() }
+            if (arr.length() == 0) return
+            val restam = JSONArray()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val ok = try { Store.httpPostJson(Store.SERVER + "/api/trip", o.toString()) != null } catch (_: Throwable) { false }
+                if (!ok) restam.put(o)
+            }
+            pr.edit().putString(PEND, restam.toString()).apply()
+        } catch (_: Throwable) {}
+    }
+
+    private fun curTrip(ctx: Context): JSONObject? = try {
+        val s = p(ctx).getString(CUR, null) ?: return null
+        JSONObject(s)
+    } catch (_: Throwable) { null }
+
+    private fun salvarCur(ctx: Context, o: JSONObject) { p(ctx).edit().putString(CUR, o.toString()).apply() }
+    private fun limparCur(ctx: Context) { p(ctx).edit().remove(CUR).apply() }
+    private fun round5(v: Double) = Math.round(v * 100000.0) / 100000.0
+
+    private fun dist(la1: Double, lo1: Double, la2: Double, lo2: Double): Double {
+        if (!la1.isFinite() || !la2.isFinite()) return 0.0
+        val r = 6371000.0
+        val dLa = Math.toRadians(la2 - la1); val dLo = Math.toRadians(lo2 - lo1)
+        val a = Math.sin(dLa / 2) * Math.sin(dLa / 2) +
+            Math.cos(Math.toRadians(la1)) * Math.cos(Math.toRadians(la2)) * Math.sin(dLo / 2) * Math.sin(dLo / 2)
+        return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
+    }
+}
