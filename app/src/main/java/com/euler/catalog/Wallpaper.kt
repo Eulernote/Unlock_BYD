@@ -121,11 +121,11 @@ object Wallpaper {
         // B) imagem no ÁLBUM (galeria) — o carro aceita foto que esteja no álbum (type SYS_ALBUM_PHOTO)
         val album = salvarNoAlbum(ctx, bytes)
         sb.append("\n[B] álbum: ").append(album ?: "falhou ao salvar no álbum").append("\n")
-        if (album != null && !sb.toString().contains("ul_wall")) sb.append(aplicarAlbum(ctx, album))
+        if (album != null) sb.append(aplicarAlbum(ctx, album))
 
-        // C) BydWallpaperManager via reflexão (serviço de sistema)
-        sb.append("\n[C] ").append(tentarManager(ctx, album ?: path ?: ""))
-        return sb.toString().take(3200)
+        // C) quem responde ao "definir como papel de parede" (intents sancionados da BYD)
+        sb.append("\n[C] handlers de intent:\n").append(handlersIntent(ctx))
+        return sb.toString().take(3600)
     }
 
     /** Salva a imagem no álbum (MediaStore/Pictures) e devolve o caminho real (_data). */
@@ -163,34 +163,22 @@ object Wallpaper {
         return log.toString()
     }
 
-    /** Plano B: android.app.BydWallpaperManager via reflexão (temos APIs escondidas liberadas). */
-    private fun tentarManager(ctx: Context, path: String): String {
-        return try {
-            val cls = Class.forName("android.app.BydWallpaperManager")
-            var mgr: Any? = null
-            val como = StringBuilder("BydWallpaperManager achado; ")
-            for (sv in listOf("bydwallpaper", "byd_wallpaper", "wallpaper")) {
-                try { val m = ctx.getSystemService(sv); if (m != null && cls.isInstance(m)) { mgr = m; como.append("via getSystemService($sv); "); break } } catch (_: Throwable) {}
-            }
-            if (mgr == null) { try { mgr = cls.getMethod("getInstance", Context::class.java).invoke(null, ctx); como.append("via getInstance; ") } catch (_: Throwable) {} }
-            if (mgr == null) { try { mgr = cls.getConstructor(Context::class.java).newInstance(ctx); como.append("via construtor; ") } catch (_: Throwable) {} }
-            if (mgr == null) return como.append("não consegui instanciar").toString()
-            val metodos = cls.methods.filter { it.name.contains("Wallpaper") || it.name.contains("updateSelect") }.joinToString(",") { it.name + "(" + it.parameterTypes.joinToString { p -> p.simpleName } + ")" }
-            como.append("métodos: ").append(metodos.take(300))
-            // tenta updateSelectWallpaperFiles(String, int) e (String, String)
-            if (path.isNotEmpty()) {
-                for (args in listOf(arrayOf<Any>(path, 2), arrayOf<Any>(path, "2"), arrayOf<Any>(path, 12))) {
-                    try {
-                        val types = args.map { if (it is Int) Integer.TYPE else String::class.java }.toTypedArray()
-                        val mm = cls.getMethod("updateSelectWallpaperFiles", *types)
-                        val rr = mm.invoke(mgr, *args)
-                        como.append(" | updateSelect(${args[1]})=").append(rr).append(" info:").append(infoResumo(ctx))
-                        if (infoResumo(ctx).contains("ul_wall")) break
-                    } catch (t: Throwable) { como.append(" | updateSelect(${args[1]}) ERRO:").append(t.cause?.message?.take(50) ?: t.message?.take(50)) }
-                }
-            }
-            como.toString()
-        } catch (t: Throwable) { "BydWallpaperManager indisponível: ${t.javaClass.simpleName} ${t.message?.take(80)}" }
+    /** Lista quem responde aos intents de "definir como papel de parede" (canal sancionado da BYD). */
+    private fun handlersIntent(ctx: Context): String {
+        val pm = ctx.packageManager
+        val sb = StringBuilder()
+        val tentativas = listOf(
+            "ATTACH_DATA" to android.content.Intent(android.content.Intent.ACTION_ATTACH_DATA).apply { setType("image/*") },
+            "SET_WALLPAPER" to android.content.Intent("android.intent.action.SET_WALLPAPER"),
+            "CROP_AND_SET" to android.content.Intent("android.service.wallpaper.CROP_AND_SET_WALLPAPER").apply { setType("image/*") }
+        )
+        for ((nome, it) in tentativas) {
+            try {
+                val res = pm.queryIntentActivities(it, 0)
+                sb.append(nome).append(": ").append(if (res.isEmpty()) "ninguém" else res.joinToString(", ") { it.activityInfo.packageName + "/" + it.activityInfo.name.substringAfterLast('.') }).append("\n")
+            } catch (t: Throwable) { sb.append(nome).append(" ERRO: ").append(t.message?.take(60)).append("\n") }
+        }
+        return sb.toString().take(900)
     }
 
     /** Leitura completa do wallpaperState (precisa de READ_SETTINGS, que é 'normal'). */
