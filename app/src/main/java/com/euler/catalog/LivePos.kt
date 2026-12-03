@@ -63,7 +63,10 @@ object LivePos {
         return try {
             val o = lerAgora(ctx) ?: return false
             val body = o.put("id", Store.carId(ctx)).toString()
-            Store.httpPostJson(Store.SERVER + "/api/pos", body) != null
+            val resp = Store.httpPostJson(Store.SERVER + "/api/pos", body) ?: return false
+            // o painel devolve o modo de gravação de percurso escolhido pelo cliente
+            try { val j = JSONObject(resp); if (j.has("tripMode")) Trips.setModo(ctx, j.optString("tripMode", "move")) } catch (_: Throwable) {}
+            true
         } catch (_: Throwable) { false }
     }
 

@@ -117,7 +117,15 @@ class MonitorService : Service() {
         VLog.add(this, "serviço iniciado (v${try { packageManager.getPackageInfo(packageName, 0).versionCode } catch (_: Exception) { 0 }}) · rede=${netName()}")
         try {
             val rx = object : android.content.BroadcastReceiver() {
-                override fun onReceive(c: Context, i: Intent) { VLog.add(c, "sistema: " + (i.action ?: "?").substringAfterLast('.') + " · rede=${netName()}") }
+                override fun onReceive(c: Context, i: Intent) {
+                    val a = i.action ?: "?"
+                    VLog.add(c, "sistema: " + a.substringAfterLast('.') + " · rede=${netName()}")
+                    // histórico por ignição (modo "acc"): ACC_ON abre o percurso, ACC_OFF/desligar fecha.
+                    try {
+                        if (a.endsWith("ACC_ON")) Thread { try { Trips.onAcc(c.applicationContext, true) } catch (_: Throwable) {} }.start()
+                        else if (a.endsWith("ACC_OFF") || a == Intent.ACTION_SHUTDOWN) Thread { try { Trips.onAcc(c.applicationContext, false) } catch (_: Throwable) {} }.start()
+                    } catch (_: Throwable) {}
+                }
             }
             val f = android.content.IntentFilter().apply {
                 addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_SHUTDOWN)

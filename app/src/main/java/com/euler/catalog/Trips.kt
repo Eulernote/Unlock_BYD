@@ -35,7 +35,36 @@ object Trips {
     private const val MAX_PTS = 600            // teto de pontos por percurso
     private const val MAX_PEND = 20            // teto de percursos no buffer local
 
+    private const val MODE = "trip_mode"   // "move" (andar→parar) | "acc" (ligar→desligar)
+
     private fun p(ctx: Context) = Store.prefs(ctx)
+
+    /** Modo de gravação escolhido pelo cliente (vem do painel via resposta do /api/pos). */
+    fun setModo(ctx: Context, m: String) {
+        try {
+            val v = if (m == "acc") "acc" else "move"
+            if (p(ctx).getString(MODE, "move") != v) p(ctx).edit().putString(MODE, v).apply()
+        } catch (_: Throwable) {}
+    }
+    private fun modo(ctx: Context) = try { p(ctx).getString(MODE, "move") ?: "move" } catch (_: Throwable) { "move" }
+
+    /** Ignição do carro (ACC_ON/ACC_OFF), só usada no modo "acc": abre/fecha o percurso. */
+    fun onAcc(ctx: Context, on: Boolean) {
+        try {
+            if (modo(ctx) != "acc") return
+            val cur = curTrip(ctx)
+            if (on) {
+                if (cur == null) {
+                    val pr = p(ctx)
+                    val sLat = pr.getFloat(SEED_LAT, Float.NaN); val sLng = pr.getFloat(SEED_LNG, Float.NaN)
+                    salvarCur(ctx, abrir(ctx,
+                        if (sLat.isNaN()) Double.NaN else sLat.toDouble(),
+                        if (sLng.isNaN()) Double.NaN else sLng.toDouble(),
+                        System.currentTimeMillis()))
+                }
+            } else if (cur != null) fechar(ctx, cur)
+        } catch (_: Throwable) {}
+    }
 
     /** Odômetro/soc/kwh mais recentes (do teleTick). Viram a baseline do início e o candidato a fim. */
     fun onTele(ctx: Context, t: JSONObject) {
@@ -62,9 +91,12 @@ object Trips {
             if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) return
             if (acc > 0 && acc > 120) return // posição muito imprecisa: ignora
             val agora = System.currentTimeMillis()
+            val md = modo(ctx)
             val cur = curTrip(ctx)
             if (cur == null) {
                 val pr = p(ctx)
+                // Abre no movimento nos dois modos (robusto mesmo se o ACC_ON não disparar).
+                // A diferença do modo "acc" é só no fechamento (parada não corta; só desligar).
                 val sLat = pr.getFloat(SEED_LAT, Float.NaN)
                 val sLng = pr.getFloat(SEED_LNG, Float.NaN)
                 if (!sLat.isNaN() && !sLng.isNaN()) {
@@ -81,14 +113,20 @@ object Trips {
                 pr.edit().putFloat(SEED_LAT, lat.toFloat()).putFloat(SEED_LNG, lng.toFloat()).apply()
                 return
             }
-            // percurso ativo
-            val d = dist(cur.optDouble("lastLat"), cur.optDouble("lastLng"), lat, lng)
-            if (d >= MOVE_M || spd > SPD_MOVE) {
-                addPonto(cur, lat, lng, agora)
-                cur.put("distM", cur.optDouble("distM") + d)
-                cur.put("lastMove", agora)
+            // percurso ativo (qualquer modo): acumula pontos
+            val lla = cur.optDouble("lastLat", Double.NaN)
+            if (lla.isNaN()) {
+                addPonto(cur, lat, lng, agora); cur.put("lastMove", agora)
+            } else {
+                val d = dist(lla, cur.optDouble("lastLng", Double.NaN), lat, lng)
+                if (d >= MOVE_M || spd > SPD_MOVE) {
+                    addPonto(cur, lat, lng, agora)
+                    cur.put("distM", cur.optDouble("distM") + d)
+                    cur.put("lastMove", agora)
+                }
             }
-            if (agora - cur.optLong("lastMove") >= PARADA_MS) fechar(ctx, cur)
+            // só o modo "move" fecha o percurso por parada; o modo "acc" fecha no ACC_OFF.
+            if (md == "move" && agora - cur.optLong("lastMove") >= PARADA_MS) fechar(ctx, cur)
             else salvarCur(ctx, cur)
         } catch (_: Throwable) {}
     }
@@ -111,8 +149,11 @@ object Trips {
         pr.getFloat(LAST_SOC, Float.NaN).let { if (!it.isNaN()) o.put("startSoc", it.toDouble()) }
         pr.getFloat(LAST_KWH, Float.NaN).let { if (!it.isNaN()) o.put("startKwh", it.toDouble()) }
         o.put("distM", 0.0)
-        o.put("pts", JSONArray().put(ponto(seedLat, seedLng, agora)))
-        o.put("lastLat", seedLat); o.put("lastLng", seedLng)
+        val pts = JSONArray()
+        if (seedLat.isFinite() && seedLng.isFinite() && !(seedLat == 0.0 && seedLng == 0.0)) {
+            pts.put(ponto(seedLat, seedLng, agora)); o.put("lastLat", seedLat); o.put("lastLng", seedLng)
+        }
+        o.put("pts", pts)
         return o
     }
 
