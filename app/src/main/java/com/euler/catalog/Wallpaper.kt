@@ -105,19 +105,92 @@ object Wallpaper {
     fun prova(ctx: Context): String {
         val sb = StringBuilder("== PROVA DO PAPEL DE PAREDE ==\n")
         sb.append("estado atual:\n").append(estado(ctx)).append("\n")
-        try { val r = ctx.contentResolver.call(MAIN, M_INFO, null, Bundle()); sb.append("info: ").append(bundleStr(r)).append("\n") }
-        catch (t: Throwable) { sb.append("info ERRO: ").append(t.message?.take(90)).append("\n") }
-        val path = try {
+        sb.append("info: ").append(infoResumo(ctx)).append("\n")
+        val bytes = try {
             val bmp = Bitmap.createBitmap(1920, 720, Bitmap.Config.ARGB_8888)
             val c = Canvas(bmp); c.drawColor(Color.rgb(12, 21, 19))
             val p = Paint(Paint.ANTI_ALIAS_FLAG); p.color = Color.rgb(25, 227, 195); p.textSize = 92f; p.textAlign = Paint.Align.CENTER
             c.drawText("Upgrade Lab", 960f, 380f, p)
-            val bos = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 92, bos)
-            salvar(ctx, bos.toByteArray())
+            val bos = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 92, bos); bos.toByteArray()
+        } catch (t: Throwable) { null } ?: run { sb.append("não gerei a imagem teste\n"); return sb.toString().take(2000) }
+
+        // A) caminho privado do app (via set_wallpaper_path)
+        val path = salvar(ctx, bytes)
+        if (path != null) { sb.append("\n[A] arquivo do app:\n").append(aplicar(ctx, path)) }
+
+        // B) imagem no ÁLBUM (galeria) — o carro aceita foto que esteja no álbum (type SYS_ALBUM_PHOTO)
+        val album = salvarNoAlbum(ctx, bytes)
+        sb.append("\n[B] álbum: ").append(album ?: "falhou ao salvar no álbum").append("\n")
+        if (album != null && !sb.toString().contains("ul_wall")) sb.append(aplicarAlbum(ctx, album))
+
+        // C) BydWallpaperManager via reflexão (serviço de sistema)
+        sb.append("\n[C] ").append(tentarManager(ctx, album ?: path ?: ""))
+        return sb.toString().take(3200)
+    }
+
+    /** Salva a imagem no álbum (MediaStore/Pictures) e devolve o caminho real (_data). */
+    private fun salvarNoAlbum(ctx: Context, bytes: ByteArray): String? {
+        return try {
+            val cv = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "ul_wall.jpg")
+                put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                if (android.os.Build.VERSION.SDK_INT >= 29) put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/UpgradeLab")
+            }
+            val uri = ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: return null
+            ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes); it.flush() }
+            var data: String? = null
+            ctx.contentResolver.query(uri, arrayOf(android.provider.MediaStore.Images.Media.DATA), null, null, null)?.use { if (it.moveToFirst()) data = it.getString(0) }
+            data
         } catch (t: Throwable) { null }
-        if (path == null) { sb.append("não gerei a imagem teste\n"); return sb.toString().take(2000) }
-        sb.append("\n").append(aplicar(ctx, path))
-        return sb.toString().take(2600)
+    }
+
+    /** Aplica a imagem do álbum via set_wallpaper_path com os tipos de foto de álbum. */
+    private fun aplicarAlbum(ctx: Context, path: String): String {
+        val tema = temaAtual(ctx)
+        val log = StringBuilder("aplicarAlbum path=$path\n")
+        for ((tipo, nome) in listOf(12 to "SYS_ALBUM_PHOTO", 2 to "SINGLE_PICTURE", 6 to "SENSE_SINGLE_PICTURE")) {
+            val ex = Bundle().apply {
+                putString(K_PATH, path); putInt(K_TYPE, tipo); putString(K_SERVICE, SERVICE)
+                if (tema.isNotEmpty()) putString(K_THEME, tema)
+                putString(K_PKG, ctx.packageName); putInt(K_USER, 0)
+            }
+            try {
+                val r = ctx.contentResolver.call(MAIN, M_SET, path, ex)
+                log.append("type=").append(tipo).append("(").append(nome).append(") → ret=").append(bundleStr(r)).append(" | info: ").append(infoResumo(ctx)).append("\n")
+                if (infoResumo(ctx).contains("ul_wall")) break
+            } catch (t: Throwable) { log.append("type=").append(tipo).append(" ERRO: ").append(t.message?.take(70)).append("\n") }
+        }
+        return log.toString()
+    }
+
+    /** Plano B: android.app.BydWallpaperManager via reflexão (temos APIs escondidas liberadas). */
+    private fun tentarManager(ctx: Context, path: String): String {
+        return try {
+            val cls = Class.forName("android.app.BydWallpaperManager")
+            var mgr: Any? = null
+            val como = StringBuilder("BydWallpaperManager achado; ")
+            for (sv in listOf("bydwallpaper", "byd_wallpaper", "wallpaper")) {
+                try { val m = ctx.getSystemService(sv); if (m != null && cls.isInstance(m)) { mgr = m; como.append("via getSystemService($sv); "); break } } catch (_: Throwable) {}
+            }
+            if (mgr == null) { try { mgr = cls.getMethod("getInstance", Context::class.java).invoke(null, ctx); como.append("via getInstance; ") } catch (_: Throwable) {} }
+            if (mgr == null) { try { mgr = cls.getConstructor(Context::class.java).newInstance(ctx); como.append("via construtor; ") } catch (_: Throwable) {} }
+            if (mgr == null) return como.append("não consegui instanciar").toString()
+            val metodos = cls.methods.filter { it.name.contains("Wallpaper") || it.name.contains("updateSelect") }.joinToString(",") { it.name + "(" + it.parameterTypes.joinToString { p -> p.simpleName } + ")" }
+            como.append("métodos: ").append(metodos.take(300))
+            // tenta updateSelectWallpaperFiles(String, int) e (String, String)
+            if (path.isNotEmpty()) {
+                for (args in listOf(arrayOf<Any>(path, 2), arrayOf<Any>(path, "2"), arrayOf<Any>(path, 12))) {
+                    try {
+                        val types = args.map { if (it is Int) Integer.TYPE else String::class.java }.toTypedArray()
+                        val mm = cls.getMethod("updateSelectWallpaperFiles", *types)
+                        val rr = mm.invoke(mgr, *args)
+                        como.append(" | updateSelect(${args[1]})=").append(rr).append(" info:").append(infoResumo(ctx))
+                        if (infoResumo(ctx).contains("ul_wall")) break
+                    } catch (t: Throwable) { como.append(" | updateSelect(${args[1]}) ERRO:").append(t.cause?.message?.take(50) ?: t.message?.take(50)) }
+                }
+            }
+            como.toString()
+        } catch (t: Throwable) { "BydWallpaperManager indisponível: ${t.javaClass.simpleName} ${t.message?.take(80)}" }
     }
 
     /** Leitura completa do wallpaperState (precisa de READ_SETTINGS, que é 'normal'). */

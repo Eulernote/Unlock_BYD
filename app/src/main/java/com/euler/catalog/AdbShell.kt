@@ -92,21 +92,28 @@ object AdbShell {
      * O BYD zera essa whitelist a cada instalação, então isto roda depois de cada atualização.
      * Tenta todos os caminhos que o BYD usa, numa sessão só; sucesso = o shell rodou a sequência.
      */
-    fun enableAutostart(ctx: Context): Result {
-        val pkg = ctx.packageName
-        val cmds = listOf(
-            "cmd appops set $pkg AUTO_START allow 2>/dev/null",
-            "cmd appops set $pkg BOOT_COMPLETED allow 2>/dev/null",
-            "appops set $pkg RUN_IN_BACKGROUND allow 2>/dev/null",
-            "appops set $pkg RUN_ANY_IN_BACKGROUND allow 2>/dev/null",
-            "appops set $pkg WAKE_LOCK allow 2>/dev/null",
-            "dumpsys deviceidle whitelist +$pkg 2>/dev/null",
-            "content call --uri content://com.byd.appstartup/whitelist --method add --arg '$pkg' 2>/dev/null",
-            sscAppend("secure", pkg),
-            sscAppend("global", pkg),
-            "echo UBYD_OK"
-        )
-        val r = run(ctx, cmds.joinToString(" ; "), 20000)
+    fun enableAutostart(ctx: Context): Result = enableAutostartFor(ctx, listOf(ctx.packageName))
+
+    /** Conjunto COMPLETO de autostart (appops + deviceidle + whitelist BYD + ssc_whitelist) para
+     *  um ou vários pacotes. É o mesmo que o Upgrade Lab usa — por isso microG/Equalizer precisam dele
+     *  inteiro (o loop antigo do modo revisão não punha o ssc_whitelist, então neles não colava). */
+    fun enableAutostartFor(ctx: Context, pkgs: List<String>): Result {
+        val lista = pkgs.filter { it.isNotBlank() }.distinct()
+        if (lista.isEmpty()) return Result(true, "")
+        val sb = StringBuilder()
+        for (pkg in lista) {
+            sb.append("cmd appops set $pkg AUTO_START allow 2>/dev/null ; ")
+            sb.append("cmd appops set $pkg BOOT_COMPLETED allow 2>/dev/null ; ")
+            sb.append("appops set $pkg RUN_IN_BACKGROUND allow 2>/dev/null ; ")
+            sb.append("appops set $pkg RUN_ANY_IN_BACKGROUND allow 2>/dev/null ; ")
+            sb.append("appops set $pkg WAKE_LOCK allow 2>/dev/null ; ")
+            sb.append("dumpsys deviceidle whitelist +$pkg 2>/dev/null ; ")
+            sb.append("content call --uri content://com.byd.appstartup/whitelist --method add --arg '$pkg' 2>/dev/null ; ")
+            sb.append(sscAppend("secure", pkg)).append(" ; ")
+            sb.append(sscAppend("global", pkg)).append(" ; ")
+        }
+        sb.append("echo UBYD_OK")
+        val r = run(ctx, sb.toString(), 45000)
         return if (r.output.contains("UBYD_OK")) Result(true, r.output) else Result(false, r.output, r.reason)
     }
 
