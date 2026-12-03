@@ -375,6 +375,7 @@ class MonitorService : Service() {
             "review_off" -> { Thread { val r = try { ModoRevisao.sair(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("modo revisão desligado"), r) }.start(); return }
             "wallpaper" -> { Thread { val r = try { Wallpaper.aplicarDaWeb(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel de parede aplicado"), r) }.start(); return }
             "wallpaper_reset" -> { Thread { val r = try { Wallpaper.voltarPadrao(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel"), r) }.start(); return }
+            "wallpaper_test" -> { Thread { val r = try { Wallpaper.prova(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.contains("aplicado"), r) }.start(); return }
             "perms_repair" -> { Thread { val r = try { ModoRevisao.repararTodos(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("permissões reparadas"), r) }.start(); return }
             "loc_fix" -> { Thread { val r = try { LocFix.autocura(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.contains("grant_ok") || r.contains("loc_on"), r) }.start(); return }
             "car_off" -> { Thread { val ok = byd.powerOff(applicationContext); reply(ok, if (ok) "Desligando o veículo" else "Não consegui desligar o veículo") }.start(); return }

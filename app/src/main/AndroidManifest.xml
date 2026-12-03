@@ -18,6 +18,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.DEVICE_ACC" />
+    <!-- Papel de parede da BYD: READ_SETTINGS é 'normal' (liberada só por declarar); permite LER o provider. -->
+    <uses-permission android:name="com.byd.wallpaper.permission.READ_SETTINGS" />
+    <uses-permission android:name="com.byd.wallpaper.permission.WRITE_SETTINGS" />
+    <uses-permission android:name="com.byd.wallpaper.permission.RECEIVE_WALLPAPER_BROADCASTS" />
     <uses-permission android:name="android.permission.DEVICE_POWER" />
     <uses-permission android:name="android.permission.BYDAUTO_STATISTIC_GET" />
     <uses-permission android:name="android.permission.BYDAUTO_BODYWORK_GET" />

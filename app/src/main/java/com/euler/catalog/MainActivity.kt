@@ -428,6 +428,14 @@ class MainActivity : Activity() {
                     .setNegativeButton("Cancelar", null).show()
                 Unit
             },
+            "🖼 Testar papel de parede (prova + manda ao painel)" to {
+                toast("Testando papel de parede…")
+                Thread {
+                    val t = try { Wallpaper.prova(applicationContext) } catch (e: Throwable) { "prova falhou: ${e.message}" }
+                    try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) {}
+                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                }.start(); Unit
+            },
             "⬆ Procurar atualização do Upgrade Lab agora" to { checkUpdatesNow() },
             "📷 Teste de câmeras" to { startActivity(Intent(this, CameraTestActivity::class.java)); Unit },
             "🛡 Vigia (teste): manter acordada com o carro desligado" to { showVigiaTest() },
