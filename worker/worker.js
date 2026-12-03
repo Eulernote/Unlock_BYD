@@ -327,7 +327,7 @@ async function handle(request, env){
       try {
         await env.KV.put('pos:'+id, JSON.stringify({lat:lat, lng:lng, acc:Number(b.acc)||0, spd:Number(b.spd)||0, fix:parseInt(b.fix)||0, at: Date.now()}), {expirationTtl: 86400});
       } catch(e){ return json({ok:false}); }
-      return json({ok:true});
+      return json({ok:true, tripMode: (c.tripMode === 'acc' ? 'acc' : 'move')});
     }
 
     // --- percurso fechado, reportado pelo carro (histórico de deslocamentos, sem login) ---

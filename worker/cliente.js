@@ -306,7 +306,7 @@ export async function handleClient(request, env, p, H){
       let online = false, bat = null, ac = null;
       if(env.CAR_HUB && monAny(m)){ try{ const r = await env.CAR_HUB.get(env.CAR_HUB.idFromName(id)).fetch('https://hub/status'); const j = await r.json(); online = !!j.online; bat = j.bat || null; if(bat && j.vig) bat.vig = j.vig.s; ac = j.ac || null; }catch(e){} }
       const trips = (await env.KV.get('trip:'+id, {type:'json'})) || {};
-      cars.push({id:id, nome:c.nome, active: c.status === 'active', monitor: !!m.on, controls: !!m.ctl, seen: seen || c.seen || 0, online: online, bat: bat, ac: ac, trips: trips});
+      cars.push({id:id, nome:c.nome, active: c.status === 'active', monitor: !!m.on, controls: !!m.ctl, seen: seen || c.seen || 0, online: online, bat: bat, ac: ac, trips: trips, tripMode: (c.tripMode === 'acc' ? 'acc' : 'move')});
     }
     return H.json({user:user, cars:cars});
   }
@@ -317,6 +317,18 @@ export async function handleClient(request, env, p, H){
     if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0) return H.json({error:'unauth'}, 401);
     const trips = (await env.KV.get('trips:'+id, {type:'json'})) || [];
     return H.json({trips: trips});
+  }
+
+  if(p === '/c/api/trip-mode' && request.method === 'POST'){
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.car || ''), mode = (b.mode === 'acc' ? 'acc' : 'move');
+    const m = await getMon(env, id);
+    if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0) return H.json({error:'unauth'}, 401);
+    const c = await H.getCar(env, id);
+    if(!c) return H.json({error:'carro não encontrado'}, 404);
+    c.tripMode = mode;
+    await H.putCar(env, c);
+    return H.json({ok:true, mode: mode});
   }
 
   if(p === '/c/api/push-sub' && request.method === 'POST'){
@@ -791,9 +803,14 @@ function tripDur(ms){var m=Math.round(ms/60000);if(m<1)return '<1 min';if(m<60)r
 function loadTrips(i){var c=CARS[i];if(!c)return;var el=$('trips-'+i);if(!el)return;
  el.innerHTML='<div class="mut" style="padding:12px 10px;font-size:13px">Carregando percursos…</div>';
  api('/c/api/trips?car='+encodeURIComponent(c.id)).then(function(r){TRIPS[i]=r.trips||[];renderTrips(i);}).catch(function(x){el.innerHTML='<div class="mut" style="padding:12px 10px;font-size:13px">Não consegui carregar os percursos agora.</div>';});}
-function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];
- if(!ts.length){el.innerHTML='<div class="mut" style="padding:16px 10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso registrado ainda.<br>Os trajetos aparecem aqui depois que o carro andar.</div>';return;}
- var h='';for(var k=0;k<ts.length;k++){var t=ts[k];
+function tripModeBar(i){var md=(CARS[i]&&CARS[i].tripMode==='acc')?'acc':'move';
+ var mk=function(m,lbl){var on=md===m;return '<button onclick="setTripMode('+i+',\\''+m+'\\')" style="flex:1;padding:8px;border:1px solid '+(on?'var(--ac)':'var(--bd)')+';border-radius:9px;background:'+(on?'var(--ac)':'var(--s2)')+';color:'+(on?'#04201D':'var(--tx)')+';font-weight:'+(on?700:500)+';font-size:12px;cursor:pointer">'+lbl+'</button>';};
+ return '<div style="display:flex;gap:6px;margin:2px 0 6px">'+mk('move','Por viagem')+mk('acc','Por ignição')+'</div>'+
+  '<div class="mut" style="font-size:11px;margin-bottom:12px;line-height:1.4">'+(md==='acc'?'Um percurso a cada vez que o carro liga até desligar.':'Um percurso a cada vez que o carro anda e para (paradas curtas não cortam).')+'</div>';}
+function setTripMode(i,md){var c=CARS[i];if(!c)return;c.tripMode=md;renderTrips(i);api('/c/api/trip-mode',{car:c.id,mode:md}).catch(function(x){alert(x.message||'Não consegui salvar o modo agora.');});}
+function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];var bar=tripModeBar(i);
+ if(!ts.length){el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso registrado ainda.<br>Os trajetos aparecem aqui depois que o carro andar.</div>';return;}
+ var h=bar;for(var k=0;k<ts.length;k++){var t=ts[k];
   var km=(t.km!=null?t.km:(t.distKm!=null?t.distKm:null));
   var cons=(km!=null&&t.kwh!=null&&km>0.5)?(t.kwh/km*100):null;
   h+='<div class="trow" onclick="showTrip('+i+','+k+')" style="padding:11px 12px;border:1px solid var(--bd);border-radius:12px;margin-bottom:8px;cursor:pointer;background:var(--s2)">'+
