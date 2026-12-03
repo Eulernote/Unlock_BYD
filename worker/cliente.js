@@ -155,6 +155,12 @@ export async function handleCarLink(request, env, p, H){
   if(!id) return H.json({error:'id'}, 400);
   const c = await H.getCar(env, id);
   if(!c) return H.json({error:'car'}, 404);
+  // Segredo por carro: se o carro já tem um emitido, exige que bata (bloqueia quem só sabe o carId).
+  const sec = await env.KV.get('secret:' + id);
+  if(sec){
+    const given = request.method === 'POST' ? String(b.secret || '') : String(url.searchParams.get('secret') || '');
+    if(given !== sec) return H.json({error:'secret'}, 401);
+  }
   const m = await getMon(env, id);
 
   if(p === '/api/car-devices' && request.method === 'GET'){

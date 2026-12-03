@@ -64,6 +64,8 @@ function fmt(ms){
 }
 async function getCar(env, id){ return await env.KV.get('car:'+id, {type:'json'}); }
 async function putCar(env, c){ await env.KV.put('car:'+c.id, JSON.stringify(c)); }
+// Segredo por carro (v150+): 16 bytes hex, emitido uma única vez no register e exigido nas rotas de vínculo.
+function newSecret(){ const b = new Uint8Array(16); crypto.getRandomValues(b); let s = ''; for(const x of b) s += ('0' + x.toString(16)).slice(-2); return s; }
 // "visto por último" fica numa chave separada, pra o ping do carro nunca reescrever o cadastro.
 async function putSeen(env, id, ts){ await env.KV.put('seen:'+id, String(ts)); }
 async function getSeen(env, id){ const v = await env.KV.get('seen:'+id); return v ? parseInt(v) : 0; }
@@ -253,7 +255,8 @@ async function handle(request, env){
           await putCar(env, c);
           await putSeen(env, id, now);
           await touchVer(env, id, vc, sdk, au);
-          return json({status:'pending', plan:'basico', grupo:grupo, wipe:false});
+          let sec0 = ''; if(vc >= 151){ sec0 = newSecret(); try { await env.KV.put('secret:'+id, sec0); } catch(e){} }
+          return json({status:'pending', plan:'basico', grupo:grupo, wipe:false, secret: sec0});
         }
         // Cadastro ausente durante o polling = veículo foi excluído do painel.
         return json({status:'deleted'});
@@ -269,6 +272,8 @@ async function handle(request, env){
       const out = {status:c.status, wipe: c.status==='revoked' ? !!c.wipe : false, plan: c.plan||'basico', grupo: c.grupo||'byd_simples'};
       if(cmd) out.cmd = cmd.type;
       if(c.mon === true) out.mon = true;   // câmeras ao vivo liberadas: o carro conecta no hub (/ws/car)
+      // Segredo por carro: emitido só na 1ª vez que um app v150+ registra (devolvido uma única vez).
+      try { if(vc >= 151){ let sec = await env.KV.get('secret:'+id); if(!sec){ sec = newSecret(); await env.KV.put('secret:'+id, sec); out.secret = sec; } } } catch(e){}
       // Canal de teste: só este carro recebe a versão de teste.
       try {
         if(await getTestFlag(env, id)){
