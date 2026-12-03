@@ -142,6 +142,57 @@ export async function handleCarWs(request, env, p, H){
 }
 
 // ---------------------------------------------------------------------------
+//  Rotas do CARRO para o vínculo (sem login, autenticado pelo carId como /api/pos).
+//  O vínculo agora nasce no carro: ele gera o código, liga monitoramento/controles
+//  e lista/exclui os celulares vinculados.
+// ---------------------------------------------------------------------------
+export async function handleCarLink(request, env, p, H){
+  if(p.indexOf('/api/car-') !== 0) return null;
+  const url = new URL(request.url);
+  let b = {};
+  if(request.method === 'POST') b = await request.json().catch(() => ({}));
+  const id = String((request.method === 'POST' ? b.id : url.searchParams.get('id')) || '').trim();
+  if(!id) return H.json({error:'id'}, 400);
+  const c = await H.getCar(env, id);
+  if(!c) return H.json({error:'car'}, 404);
+  const m = await getMon(env, id);
+
+  if(p === '/api/car-devices' && request.method === 'GET'){
+    return H.json({on: !!m.on, ctl: !!m.ctl, clients: (m.clients || []), active: c.status === 'active'});
+  }
+  if(p === '/api/car-monitor' && request.method === 'POST'){
+    let acao = '';
+    if(typeof b.on === 'boolean'){ m.on = b.on; acao = m.on ? 'Monitoramento ligado (pelo carro)' : 'Monitoramento desligado (pelo carro)'; }
+    if(typeof b.ctl === 'boolean'){ m.ctl = b.ctl; acao = m.ctl ? 'Controles liberados (pelo carro)' : 'Controles desligados (pelo carro)'; }
+    m.by = 'carro'; m.at = Date.now();
+    await putMon(env, id, m);
+    c.mon = monAny(m); c.log = c.log || [];
+    if(acao) c.log.push({acao, by:'carro', when:H.fmt(Date.now()), cls:(b.on === true || b.ctl === true) ? 'a-act' : 'a-rev'});
+    await H.putCar(env, c);
+    return H.json({ok:true, on: !!m.on, ctl: !!m.ctl});
+  }
+  if(p === '/api/car-pair-code' && request.method === 'POST'){
+    if(c.status !== 'active') return H.json({error:'Carro não está ativado'}, 400);
+    if(!monAny(m)){ m.on = true; m.ctl = true; m.by = 'carro'; m.at = Date.now(); await putMon(env, id, m); c.mon = true; await H.putCar(env, c); }
+    const code = newCode();
+    await env.KV.put('pair:' + cleanCode(code), JSON.stringify({car:id, by:'carro', at:Date.now()}), {expirationTtl: PAIR_TTL_S});
+    return H.json({code: code, exp: Date.now() + PAIR_TTL_S * 1000});
+  }
+  if(p === '/api/car-device-remove' && request.method === 'POST'){
+    const u = cleanUser(b.user);
+    m.clients = (m.clients || []).filter(x => x !== u);
+    await putMon(env, id, m);
+    const cli = await getCli(env, u);
+    if(cli){ cli.cars = (cli.cars || []).filter(x => x !== id); await putCli(env, u, cli); }
+    c.log = c.log || [];
+    c.log.push({acao:'Celular desvinculado (pelo carro): ' + u, by:'carro', when:H.fmt(Date.now()), cls:'a-rev'});
+    await H.putCar(env, c);
+    return H.json({ok:true});
+  }
+  return H.json({error:'method'}, 405);
+}
+
+// ---------------------------------------------------------------------------
 //  Rotas do CLIENTE (/c...)
 // ---------------------------------------------------------------------------
 export async function handleClient(request, env, p, H){
@@ -640,12 +691,12 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
 
    return '<div class="card"><div class="car"><div class="ic">🚗</div><div style="flex:1"><b>'+esc(c.nome)+'</b><div class="dot" id="conn-'+i+'">'+conn+'</div></div></div>'+
     '<div style="margin-top:10px">'+st+'</div>'+
-    '<div class="tbar" id="tb-'+i+'"><b class="on" onclick="tab('+i+',\\'pa\\')">Painel</b><b onclick="tab('+i+',\\'cam\\')">Câmeras</b><b onclick="tab('+i+',\\'ct\\')">Controles</b><b onclick="tab('+i+',\\'rv\\')">Revisão</b><b onclick="tab('+i+',\\'pc\\')">Percursos</b></div>'+
+    '<div class="tbar" id="tb-'+i+'"><b class="on" onclick="tab('+i+',\\'pa\\')">Painel</b><b onclick="tab('+i+',\\'cam\\')">Câmeras</b><b onclick="tab('+i+',\\'ct\\')">Controles</b><b onclick="tab('+i+',\\'pc\\')">Percursos</b><b onclick="tab('+i+',\\'rv\\')">Revisão</b></div>'+
     '<div class="pane" id="pn-'+i+'-pa">'+painel+'</div>'+
     '<div class="pane hide" id="pn-'+i+'-cam">'+camBlock+'</div>'+
     '<div class="pane hide" id="pn-'+i+'-ct">'+ctl+'</div>'+
-    '<div class="pane hide" id="pn-'+i+'-rv">'+rev+'</div>'+
     '<div class="pane hide" id="pn-'+i+'-pc"><div id="trips-'+i+'" style="margin-top:6px"></div><div id="tmap-'+i+'" class="tmap" style="height:0;margin-top:10px;border-radius:12px;overflow:hidden;transition:height .25s"></div></div>'+
+    '<div class="pane hide" id="pn-'+i+'-rv">'+rev+'</div>'+
     '<button class="link" style="color:var(--fa);font-size:12.5px" onclick="unlink('+i+')">Desvincular este carro</button></div>';
   }).join('');
   for(var q=0;q<CARS.length;q++){fillPainel(q);ensureHist(q);}
@@ -738,7 +789,7 @@ function toggleBat(i){var el=$('bat-'+i),c=CARS[i];if(!el||!c)return;var open=el
  if(open&&!el._w)el._w=teleWidget(el,function(h){return api('/c/api/tele?car='+encodeURIComponent(c.id)+'&h='+h);},{noAlert:true});}
 
 /* abas da ficha do carro */
-function tab(i,name){var ns=['pa','cam','ct','rv','pc'];var tb=$('tb-'+i);if(tb){var bs=tb.getElementsByTagName('b');for(var k=0;k<bs.length;k++)bs[k].classList.toggle('on',ns[k]===name);}
+function tab(i,name){var ns=['pa','cam','ct','pc','rv'];var tb=$('tb-'+i);if(tb){var bs=tb.getElementsByTagName('b');for(var k=0;k<bs.length;k++)bs[k].classList.toggle('on',ns[k]===name);}
  ns.forEach(function(n){var p=$('pn-'+i+'-'+n);if(p)p.classList.toggle('hide',n!==name);});
  if(name!=='cam'&&LIVE&&LIVE.i===i)stopLive('Transmissão encerrada.');
  if(name==='pa'){ensureHist(i);var M=LMAPS[i];if(M&&M.map)setTimeout(function(){try{M.map.invalidateSize();}catch(e){}},120);}

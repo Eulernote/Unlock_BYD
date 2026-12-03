@@ -7,7 +7,7 @@
  *  Aba "Arquivos" (subir/apagar no R2): só FILE_ADMINS.
  */
 
-import { handleClient, handleMonitorStaff, handleCarWs } from './cliente.js';
+import { handleClient, handleMonitorStaff, handleCarWs, handleCarLink } from './cliente.js';
 import { TELE_UI_JS } from './tele.js';
 export { CarHub } from './cliente.js';
 
@@ -213,6 +213,8 @@ async function handle(request, env){
     if(cres) return cres;
     const wres = await handleCarWs(request, env, p, H);
     if(wres) return wres;
+    const lres = await handleCarLink(request, env, p, H);
+    if(lres) return lres;
 
     // painel
     if(p === '/' || p === '/index.html') return new Response(HTML, {headers:{'content-type':'text/html; charset=utf-8'}});
@@ -856,9 +858,6 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  if(c.cmdPending==='enable-autostart') h+='<div style="color:#f2c25b;font-size:12.5px;background:var(--amber-bg);border:1px solid #5a470f;border-radius:10px;padding:10px 12px">Comando enviado — aguardando o carro religar o início automático.</div>';
  else h+='<button class="btn" style="width:100%;background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="enableAutostart(\\''+c.id+'\\')">Reativar início automático</button>';
  T.dono=h;h='';
- h+='<div class="sec-title" style="margin:0 0 6px">Monitoramento <span style="color:var(--faint);font-weight:400">· app do cliente</span></div><div id="d-mon" style="font-size:12.5px;color:var(--faint)">Carregando…</div>';
- h+='<div class="sec-title" style="margin:14px 0 6px">Posição do veículo</div><div id="d-pos" style="font-size:12.5px;color:var(--faint)">Carregando…</div>';
- T.mon=h;h='';
  h+='<div class="sec-title" style="margin:0 0 6px">Canal de teste</div>';
  h+='<div style="font-size:12.5px;margin-bottom:8px">'+(c.test?('<span style="color:#f5a623;font-weight:650">● Recebe a versão de teste</span>'+(testLatest?(' <span style="color:var(--faint)">(v'+testLatest+(c.vc?(c.vc>=testLatest?' — já atualizado':' — carro na v'+c.vc):'')+')</span>'):'')):'<span style="color:var(--faint)">usa a versão normal</span>')+'</div>';
  if(c.test) h+='<button class="btn" style="width:100%;background:var(--surface2);color:var(--muted);border:1px solid var(--border)" onclick="setTest(\\''+c.id+'\\',false)">Tirar do canal de teste</button>';
@@ -872,7 +871,7 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  // Abas: abre na última usada (fica nela depois de uma ação que reabre a ficha).
  T.bat='<div id="d-tele"></div>';
  T.diag='<div id="d-diag" style="font-size:12.5px;color:var(--faint)">Carregando…</div>';
- var TABS=[['plano','Assinatura'],['mon','Monitoramento'],['bat','Bateria'],['dono','Device Owner'],['hist','Histórico'],['diag','Diagnóstico'],['teste','Teste · Excluir']];
+ var TABS=[['plano','Assinatura'],['bat','Bateria'],['dono','Device Owner'],['hist','Histórico'],['diag','Diagnóstico'],['teste','Teste · Excluir']];
  if(DCAR!==c.id){DCAR=c.id;DTAB='plano';}
  if(!DTAB||!T[DTAB])DTAB='plano';
  document.getElementById('d-tabs').innerHTML=TABS.map(function(t){return '<span class="chip'+(t[0]===DTAB?' on':'')+'" data-t="'+t[0]+'" onclick="detailTab(\\''+t[0]+'\\')">'+t[1]+'</span>';}).join('');
@@ -880,7 +879,7 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  var log=(c.log||[]).slice().reverse();var dl=document.getElementById('d-log');
  if(!log.length){dl.innerHTML='<div class="empty">Nenhuma ação ainda — registrado '+c.reg+', aguardando aprovação.</div>';}
  else{dl.innerHTML=log.map(function(e){var col=userColor(e.by);return '<div class="logrow"><span class="logact '+e.cls+'">'+e.acao+'</span><span class="logby">por <span style="color:'+col+';font-weight:650">'+e.by+'</span></span><span class="logwhen">'+e.when+'</span></div>';}).join('');}
- document.getElementById('detail').style.display='flex';planPreview();loadMon(c.id);loadPos(c.id);loadDiag(c.id);var te=document.getElementById('d-tele');if(te&&window.teleWidget)teleWidget(te,function(h){return api('/api/tele?id='+encodeURIComponent(c.id)+'&h='+h);},{admin:true});}
+ document.getElementById('detail').style.display='flex';planPreview();loadDiag(c.id);var te=document.getElementById('d-tele');if(te&&window.teleWidget)teleWidget(te,function(h){return api('/api/tele?id='+encodeURIComponent(c.id)+'&h='+h);},{admin:true});}
 var DTAB='plano',DCAR=null;
 // Diagnóstico (v131): relatórios que o carro manda — queda do app, microfone, teste de pronúncia do Hey Up.
 var DIAGN={crash:['💥 Queda do app','#ef5350'],mic:['🎤 Microfone','#f2c25b'],pronuncia:['🗣 Teste de pronúncia','#2bb0a6'],info:['ℹ Info','#9aa0a6'],teste:['🧪 Teste','#4f8cff'],completo:['🧪 Diagnóstico completo','#7c5cff']},DIAGD=[];
@@ -935,40 +934,6 @@ function fallbackCopy(t){var a=document.createElement('textarea');a.value=t;docu
 function clearDiag(id){if(!confirm('Apagar os relatórios deste veículo e começar uma nova sessão de teste?'))return;api('/api/diag-clear',{method:'POST',body:{id:id}}).then(function(){loadDiag(id);});}
 function detailTab(t){DTAB=t;document.querySelectorAll('#d-tabs .chip').forEach(function(x){x.classList.toggle('on',x.getAttribute('data-t')===t);});
  document.querySelectorAll('#d-actions .dpane').forEach(function(x){x.style.display=x.getAttribute('data-t')===t?'block':'none';});}
-var monCodeTimer=null;
-function loadMon(id){var el=document.getElementById('d-mon');if(!el)return;
- api('/api/monitor?id='+encodeURIComponent(id)).then(function(m){var h='';
-  var sw=function(k,on,t,d){return '<div class="logrow" style="align-items:center"><span><b style="color:var(--text)">'+t+'</b><br><span style="color:var(--faint);font-size:11.5px">'+d+'</span></span><button class="btn" style="min-width:92px;'+(on?'background:#27c08a;color:#04201d;border:0':'background:var(--surface2);color:var(--muted);border:1px solid var(--border)')+'" onclick="monToggle(\\''+id+'\\',\\''+k+'\\','+(!on)+')">'+(on?'● Ligado':'○ Desligado')+'</button></div>';};
-  h+=sw('on',m.on,'📷 Câmeras ao vivo','ver as câmeras pelo app do cliente');
-  h+=sw('ctl',m.ctl,'🎛 Controles do carro','ligar o carro (ar), temperatura, travas, janelas');
-  h+='<div style="height:8px"></div>';
-  if(m.on||m.ctl){
-   h+='<div id="mon-code"></div><button class="btn btn-approve" style="width:100%;margin-bottom:8px" onclick="genCode(\\''+id+'\\')">Gerar código de vínculo</button>';
-   h+='<div style="margin:6px 0 4px;color:var(--muted)">Celulares vinculados ('+m.clients.length+')</div>';
-   if(!m.clients.length)h+='<div style="color:var(--faint);margin-bottom:8px">Nenhum ainda.</div>';
-   m.clients.forEach(function(u){h+='<div class="logrow"><span class="logby" style="color:var(--text)">'+esc(u)+((m.resets&&m.resets[u])?'<br><span style="color:#f2c25b;font-weight:650">🔑 pediu nova senha — código <b style="font-family:ui-monospace,Menlo,monospace;letter-spacing:2px">'+m.resets[u].code+'</b></span>':'')+'</span><a href="#" style="color:var(--red);font-size:12px" onclick="monUnlink(\\''+id+'\\',\\''+encodeURIComponent(u)+'\\');return false">remover</a></div>';});
-   h+='<div style="color:var(--faint);font-size:11.5px;margin:8px 0">Endereço do app do cliente: <b style="color:var(--text)">'+location.origin+'/c</b></div>';
-  } else h+='<div style="color:var(--faint)">Ligue câmeras ou controles para gerar o código de vínculo do cliente.</div>';
-  el.innerHTML=h;el.style.color='var(--text)';
- }).catch(function(){el.textContent='Não consegui carregar.';});}
-function loadPos(id){var el=document.getElementById('d-pos');if(!el)return;
- api('/api/pos?id='+encodeURIComponent(id)).then(function(r){var p=r&&r.pos;
-  if(!p){el.textContent='Sem posição recebida ainda (precisa de GPS no carro e app v134+).';return;}
-  var idade=Math.max(0,Math.round((Date.now()-(p.at||0))/1000)),q=(idade<120?(idade+' s'):(Math.round(idade/60)+' min'));
-  var ll=(p.lat).toFixed(5)+', '+(p.lng).toFixed(5);
-  el.innerHTML='<div style="color:var(--text)"><b>📍 '+ll+'</b> <span style="color:var(--faint)">· ±'+Math.round(p.acc||0)+' m · há '+q+'</span></div>'+
-   '<a href="https://www.google.com/maps?q='+p.lat+','+p.lng+'" target="_blank" rel="noopener" style="display:inline-block;margin-top:6px;color:#4f8cff">Ver no mapa ↗</a>';
-  el.style.color='var(--text)';
- }).catch(function(){el.textContent='Não consegui carregar a posição.';});}
-function monToggle(id,k,on){var b={id:id};b[k]=on;api('/api/monitor',{method:'POST',body:b}).then(function(){toast((k==='ctl'?'Controles ':'Câmeras ')+(on?'liberados':'desligados'));loadMon(id);}).catch(function(){toast('Falha ao alterar');});}
-function monUnlink(id,u){u=decodeURIComponent(u);if(!confirm('Remover o celular '+u+' deste carro?'))return;api('/api/monitor-unlink',{method:'POST',body:{id:id,user:u}}).then(function(){toast('Celular removido');loadMon(id);}).catch(function(){toast('Falha ao remover');});}
-function genCode(id){api('/api/pair-code',{method:'POST',body:{id:id}}).then(function(r){var el=document.getElementById('mon-code');if(!el)return;
-  if(monCodeTimer)clearInterval(monCodeTimer);
-  var draw=function(){var s=Math.max(0,Math.round((r.exp-Date.now())/1000));if(!document.getElementById('mon-code')){clearInterval(monCodeTimer);return;}
-   el.innerHTML='<div style="background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:8px;text-align:center"><div style="font:700 26px ui-monospace,Menlo,monospace;letter-spacing:4px;color:#2bb0a6">'+r.code+'</div><div style="color:var(--faint);font-size:11.5px;margin-top:4px">'+(s>0?('vale por '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' · uso único · o cliente digita em '+location.origin+'/c'):'expirou — gere outro')+'</div></div>';
-   if(s<=0)clearInterval(monCodeTimer);};
-  draw();monCodeTimer=setInterval(draw,1000);
- }).catch(function(){toast('Falha ao gerar o código');});}
 function closeDetail(){document.getElementById('detail').style.display='none';if(doWatch){clearInterval(doWatch);doWatch=null;}}
 function allowRemoval(id){api('/api/allow-removal',{method:'POST',body:{id:id}}).then(function(){toast('Remoção de Device Owner autorizada');loadCars();closeDetail();}).catch(function(){});}
 function setTest(id,on){api('/api/set-test',{method:'POST',body:{id:id,on:on}}).then(function(){toast(on?'Canal de teste ativado — o carro atualiza no próximo ping':'Canal de teste desativado');loadCars();var d=document.getElementById('detail');if(d&&d.style.display==='flex')setTimeout(function(){openDetail(id);},500);}).catch(function(){toast('Falha ao alterar o canal');});}
