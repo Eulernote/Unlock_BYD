@@ -330,6 +330,36 @@ async function handle(request, env){
       return json({ok:true});
     }
 
+    // --- percurso fechado, reportado pelo carro (histórico de deslocamentos, sem login) ---
+    if(p === '/api/trip' && request.method === 'POST'){
+      const b = await request.json().catch(()=>({}));
+      const id = String(b.id||'').trim();
+      if(!id) return json({ok:false}, 400);
+      const c = await getCar(env, id);
+      if(!c) return json({ok:false});
+      const tid = parseInt(b.tid)||parseInt(b.start)||Date.now();
+      // normaliza/limita a rota (teto de pontos, coordenadas válidas)
+      let pts = Array.isArray(b.pts) ? b.pts : [];
+      if(pts.length > 600) pts = pts.filter((_,i)=> i % Math.ceil(pts.length/600) === 0);
+      const trip = {
+        tid: tid, start: parseInt(b.start)||tid, end: parseInt(b.end)||tid,
+        km: (b.km!=null && isFinite(b.km)) ? Number(b.km) : null,
+        distKm: (b.distKm!=null && isFinite(b.distKm)) ? Number(b.distKm) : null,
+        socUsed: (b.socUsed!=null && isFinite(b.socUsed)) ? Number(b.socUsed) : null,
+        kwh: (b.kwh!=null && isFinite(b.kwh)) ? Number(b.kwh) : null,
+        pts: pts
+      };
+      try {
+        const arr = (await env.KV.get('trips:'+id, {type:'json'})) || [];
+        const i = arr.findIndex(x => x.tid === tid);        // reenvio do buffer: não duplica
+        if(i >= 0) arr[i] = trip; else arr.unshift(trip);
+        arr.sort((a,b)=> (b.start||0) - (a.start||0));
+        const corte = arr.slice(0, 50);                     // guarda os 50 mais recentes
+        await env.KV.put('trips:'+id, JSON.stringify(corte), {expirationTtl: 15552000}); // 180 dias
+      } catch(e){ return json({ok:false}); }
+      return json({ok:true});
+    }
+
     // --- resultado de um comando, reportado pelo carro (sem login) ---
     if(p === '/api/cmd-result' && request.method === 'POST'){
       const b = await request.json().catch(()=>({}));

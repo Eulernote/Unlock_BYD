@@ -311,6 +311,14 @@ export async function handleClient(request, env, p, H){
     return H.json({user:user, cars:cars});
   }
 
+  if(p === '/c/api/trips' && request.method === 'GET'){
+    const u = new URL(request.url), id = String(u.searchParams.get('car') || '');
+    const m = await getMon(env, id);
+    if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0) return H.json({error:'unauth'}, 401);
+    const trips = (await env.KV.get('trips:'+id, {type:'json'})) || [];
+    return H.json({trips: trips});
+  }
+
   if(p === '/c/api/push-sub' && request.method === 'POST'){
     const b = await request.json().catch(() => ({}));
     if(!(await addSub(env, user, b.sub))) return H.json({error:'inscrição inválida'}, 400);
@@ -620,11 +628,12 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
 
    return '<div class="card"><div class="car"><div class="ic">🚗</div><div style="flex:1"><b>'+esc(c.nome)+'</b><div class="dot" id="conn-'+i+'">'+conn+'</div></div></div>'+
     '<div style="margin-top:10px">'+st+'</div>'+
-    '<div class="tbar" id="tb-'+i+'"><b class="on" onclick="tab('+i+',\\'pa\\')">Painel</b><b onclick="tab('+i+',\\'cam\\')">Câmeras</b><b onclick="tab('+i+',\\'ct\\')">Controles</b><b onclick="tab('+i+',\\'rv\\')">Revisão</b></div>'+
+    '<div class="tbar" id="tb-'+i+'"><b class="on" onclick="tab('+i+',\\'pa\\')">Painel</b><b onclick="tab('+i+',\\'cam\\')">Câmeras</b><b onclick="tab('+i+',\\'ct\\')">Controles</b><b onclick="tab('+i+',\\'rv\\')">Revisão</b><b onclick="tab('+i+',\\'pc\\')">Percursos</b></div>'+
     '<div class="pane" id="pn-'+i+'-pa">'+painel+'</div>'+
     '<div class="pane hide" id="pn-'+i+'-cam">'+camBlock+'</div>'+
     '<div class="pane hide" id="pn-'+i+'-ct">'+ctl+'</div>'+
     '<div class="pane hide" id="pn-'+i+'-rv">'+rev+'</div>'+
+    '<div class="pane hide" id="pn-'+i+'-pc"><div id="trips-'+i+'" style="margin-top:6px"></div><div id="tmap-'+i+'" class="tmap" style="height:0;margin-top:10px;border-radius:12px;overflow:hidden;transition:height .25s"></div></div>'+
     '<button class="link" style="color:var(--fa);font-size:12.5px" onclick="unlink('+i+')">Desvincular este carro</button></div>';
   }).join('');
   for(var q=0;q<CARS.length;q++){fillPainel(q);ensureHist(q);}
@@ -717,10 +726,11 @@ function toggleBat(i){var el=$('bat-'+i),c=CARS[i];if(!el||!c)return;var open=el
  if(open&&!el._w)el._w=teleWidget(el,function(h){return api('/c/api/tele?car='+encodeURIComponent(c.id)+'&h='+h);},{noAlert:true});}
 
 /* abas da ficha do carro */
-function tab(i,name){var ns=['pa','cam','ct','rv'];var tb=$('tb-'+i);if(tb){var bs=tb.getElementsByTagName('b');for(var k=0;k<bs.length;k++)bs[k].classList.toggle('on',ns[k]===name);}
+function tab(i,name){var ns=['pa','cam','ct','rv','pc'];var tb=$('tb-'+i);if(tb){var bs=tb.getElementsByTagName('b');for(var k=0;k<bs.length;k++)bs[k].classList.toggle('on',ns[k]===name);}
  ns.forEach(function(n){var p=$('pn-'+i+'-'+n);if(p)p.classList.toggle('hide',n!==name);});
  if(name!=='cam'&&LIVE&&LIVE.i===i)stopLive('Transmissão encerrada.');
- if(name==='pa'){ensureHist(i);var M=LMAPS[i];if(M&&M.map)setTimeout(function(){try{M.map.invalidateSize();}catch(e){}},120);}}
+ if(name==='pa'){ensureHist(i);var M=LMAPS[i];if(M&&M.map)setTimeout(function(){try{M.map.invalidateSize();}catch(e){}},120);}
+ if(name==='pc')loadTrips(i);}
 function ensureHist(i){var el=$('bat-'+i),c=CARS[i];if(!el||!c||el._w)return;
  el._w=teleWidget(el,function(h){return api('/c/api/tele?car='+encodeURIComponent(c.id)+'&h='+h);},{noAlert:true});}
 function setTxt(id,t){var e=$(id);if(e)e.textContent=t;}
@@ -772,6 +782,56 @@ function fillMapa(i,b){var mp=$('map-'+i);if(!mp||b.lat==null||b.lng==null)retur
    try{if(!M.map.getBounds().pad(-0.25).contains([b.lat,b.lng]))M.map.panTo([b.lat,b.lng],{animate:true,duration:.7});}catch(e){}}
  });
 }
+/* Histórico de deslocamentos: lista de percursos + trajeto no mapa escuro */
+var TRIPS={},TMAP={};
+function tz2(n){return (n<10?'0':'')+n;}
+function tripData(ms){var d=new Date(ms);var dd=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()];return dd+' '+tz2(d.getDate())+'/'+tz2(d.getMonth()+1);}
+function tripHora(ms){var d=new Date(ms);return tz2(d.getHours())+':'+tz2(d.getMinutes());}
+function tripDur(ms){var m=Math.round(ms/60000);if(m<1)return '<1 min';if(m<60)return m+' min';return Math.floor(m/60)+'h'+tz2(m%60);}
+function loadTrips(i){var c=CARS[i];if(!c)return;var el=$('trips-'+i);if(!el)return;
+ el.innerHTML='<div class="mut" style="padding:12px 10px;font-size:13px">Carregando percursos…</div>';
+ api('/c/api/trips?car='+encodeURIComponent(c.id)).then(function(r){TRIPS[i]=r.trips||[];renderTrips(i);}).catch(function(x){el.innerHTML='<div class="mut" style="padding:12px 10px;font-size:13px">Não consegui carregar os percursos agora.</div>';});}
+function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];
+ if(!ts.length){el.innerHTML='<div class="mut" style="padding:16px 10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso registrado ainda.<br>Os trajetos aparecem aqui depois que o carro andar.</div>';return;}
+ var h='';for(var k=0;k<ts.length;k++){var t=ts[k];
+  var km=(t.km!=null?t.km:(t.distKm!=null?t.distKm:null));
+  var cons=(km!=null&&t.kwh!=null&&km>0.5)?(t.kwh/km*100):null;
+  h+='<div class="trow" onclick="showTrip('+i+','+k+')" style="padding:11px 12px;border:1px solid var(--bd);border-radius:12px;margin-bottom:8px;cursor:pointer;background:var(--s2)">'+
+   '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">'+
+    '<b style="font-size:14px">'+tripData(t.start)+'</b>'+
+    '<span style="color:var(--ac);font-weight:700;font-size:14px">'+(km!=null?nb(km,1)+' km':'—')+'</span></div>'+
+   '<div class="mut" style="font-size:12px;margin-top:3px">'+tripHora(t.start)+' → '+tripHora(t.end)+' · '+tripDur(t.end-t.start)+'</div>'+
+   '<div style="display:flex;gap:14px;margin-top:7px;font-size:12px;flex-wrap:wrap">'+
+    (t.socUsed!=null&&t.socUsed>0?'<span>🔋 '+nb(t.socUsed,0)+'%</span>':'')+
+    (t.kwh!=null?'<span>⚡ '+nb(t.kwh,1)+' kWh</span>':'')+
+    (cons!=null?'<span>📊 '+nb(cons,1)+' kWh/100km</span>':'')+'</div></div>';}
+ el.innerHTML=h;}
+function showTrip(i,k){var ts=TRIPS[i]||[];var t=ts[k];var mp=$('tmap-'+i);if(!mp)return;
+ var rows=$('trips-'+i)?$('trips-'+i).getElementsByClassName('trow'):[];
+ for(var z=0;z<rows.length;z++)rows[z].style.borderColor='var(--bd)';
+ if(rows[k])rows[k].style.borderColor='var(--ac)';
+ if(!t||!t.pts||t.pts.length<2){mp.style.height='0';mp.innerHTML='<div class="mut" style="padding:10px;font-size:12px">Esse percurso não tem trajeto de GPS registrado.</div>';mp.style.height='44px';return;}
+ loadLeaflet(function(){
+  mp.style.height='260px';
+  var M=TMAP[i];
+  if(M&&(!M.map||M.map.getContainer()!==mp)){try{M.map.remove();}catch(e){}M=null;delete TMAP[i];}
+  if(!M){mp.innerHTML='';mp.classList.add('ulmap');
+   var map=L.map(mp,{zoomControl:true,attributionControl:true,scrollWheelZoom:false,dragging:true});
+   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abc',attribution:'© OpenStreetMap'}).addTo(map);
+   M=TMAP[i]={map:map,layer:null};
+   setTimeout(function(){try{map.invalidateSize();}catch(e){}},150);}
+  if(M.layer){try{M.map.removeLayer(M.layer);}catch(e){}}
+  var pts=t.pts.map(function(p){return [p[0],p[1]];});
+  var ac=(getComputedStyle(document.documentElement).getPropertyValue('--ac')||'#19e3c3').trim()||'#19e3c3';
+  var grp=L.featureGroup();
+  L.polyline(pts,{color:ac,weight:5,opacity:.9}).addTo(grp);
+  L.circleMarker(pts[0],{radius:6,color:'#fff',fillColor:ac,fillOpacity:1,weight:2}).addTo(grp);
+  L.marker(pts[pts.length-1],{icon:carMarkerIcon()}).addTo(grp);
+  grp.addTo(M.map);M.layer=grp;
+  var fit=function(){try{M.map.invalidateSize();M.map.fitBounds(grp.getBounds().pad(0.15));}catch(e){}};
+  fit();setTimeout(fit,180);
+  try{mp.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(e){}
+ });}
 function tripReset(i,which){var c=CARS[i];if(!c)return;api('/c/api/trip-reset',{car:c.id,trip:which}).then(function(r){c.trips=r.trips;fillPainel(i);}).catch(function(x){alert(x.message||'Não consegui zerar agora.');});}
 /* envia um comando ao carro pelo canal ao vivo (mesma via dos controles) e mostra o resultado */
 function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(elId):null;if(st){st.innerHTML='<div style="color:var(--mu);font-size:13px;margin-bottom:10px">⏳ Enviando ao carro…</div>';}
