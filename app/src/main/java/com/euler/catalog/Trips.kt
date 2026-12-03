@@ -190,10 +190,12 @@ object Trips {
         } catch (_: Throwable) {}
     }
 
-    private fun curTrip(ctx: Context): JSONObject? = try {
-        val s = p(ctx).getString(CUR, null) ?: return null
-        JSONObject(s)
-    } catch (_: Throwable) { null }
+    private fun curTrip(ctx: Context): JSONObject? {
+        return try {
+            val s = p(ctx).getString(CUR, null) ?: return null
+            JSONObject(s)
+        } catch (_: Throwable) { null }
+    }
 
     private fun salvarCur(ctx: Context, o: JSONObject) { p(ctx).edit().putString(CUR, o.toString()).apply() }
     private fun limparCur(ctx: Context) { p(ctx).edit().remove(CUR).apply() }
