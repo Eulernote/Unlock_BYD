@@ -243,7 +243,17 @@ object FullDiag {
             val r = AdbShell.run(ctx, "for ns in system secure global; do echo \"-- \$ns --\"; settings list \$ns 2>/dev/null | grep -iE 'wall|paper|desktop|background|bg_|theme|launcher|桌面|壁纸'; done; echo '-- props --'; getprop | grep -iE 'theme|wallpaper|launcher' 2>/dev/null", 15000)
             sb.append(r.output.take(1500))
         } catch (t: Throwable) { sb.append("settings: ${t.message}") }
-        return sb.toString().take(3000)
+        // Estado REAL do papel de parede da BYD — para replicar o "aplicar foto" sem tela preta.
+        // Aplique uma foto pela UI nativa da BYD e rode o diagnóstico: compara-se o antes/depois aqui.
+        try {
+            val q = AdbShell.run(ctx, "content query --uri content://com.byd.wallpaper/wallpaperState 2>&1", 10000)
+            sb.append("\n-- wallpaperState (provider BYD) --\n").append(q.output.trim().take(1400))
+        } catch (t: Throwable) { sb.append("\nwallpaperState: ${t.message}") }
+        try {
+            val cfg = AdbShell.run(ctx, "echo '-- pref.json --'; cat /data/launcher/wallpaper_config/pref.json 2>&1; echo; echo '-- /data/launcher/wallpaper --'; ls -la /data/launcher/wallpaper/ 2>&1", 10000)
+            sb.append("\n").append(cfg.output.trim().take(1400))
+        } catch (t: Throwable) { sb.append("\npref/arquivos: ${t.message}") }
+        return sb.toString().take(5200)
     }
 
     private fun telemetria(ctx: Context): String = try {
