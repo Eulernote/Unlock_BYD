@@ -249,11 +249,60 @@ object FullDiag {
             val q = AdbShell.run(ctx, "content query --uri content://com.byd.wallpaper/wallpaperState 2>&1", 10000)
             sb.append("\n-- wallpaperState (provider BYD) --\n").append(q.output.trim().take(1400))
         } catch (t: Throwable) { sb.append("\nwallpaperState: ${t.message}") }
+        sb.append("\n").append(wallpaperProbe(ctx))
+        return sb.toString().take(6500)
+    }
+
+    private fun protLevel(p: Int): String {
+        val base = when (p and 0xf) { 0 -> "normal"; 1 -> "dangerous"; 2 -> "signature"; 3 -> "signatureOrSystem"; else -> "base" + (p and 0xf) }
+        val f = StringBuilder()
+        if (p and 0x10 != 0) f.append("|privileged")
+        if (p and 0x40 != 0) f.append("|development")
+        if (p and 0x1000 != 0) f.append("|installer")
+        return base + f + " (0x" + Integer.toHexString(p) + ")"
+    }
+
+    /** Sonda qual porta está aberta pra aplicar o papel de parede da BYD (provider, permissões, intents). */
+    private fun wallpaperProbe(ctx: Context): String {
+        val sb = StringBuilder("== SONDA DO PAPEL DE PAREDE ==\n")
+        val pm = ctx.packageManager
+        val perms = listOf("com.byd.wallpaper.permission.READ_SETTINGS", "com.byd.wallpaper.permission.WRITE_SETTINGS")
+        for (perm in perms) {
+            val nome = perm.substringAfterLast('.')
+            try {
+                val pi = pm.getPermissionInfo(perm, 0)
+                sb.append(nome).append(": ").append(protLevel(pi.protectionLevel)).append(" · dono=").append(pi.packageName)
+            } catch (t: Throwable) { sb.append(nome).append(": não encontrada") }
+            val temApp = try { ctx.checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
+            sb.append(" · nós temos? ").append(if (temApp) "SIM" else "não").append("\n")
+        }
+        // tenta conceder via Device Owner/pm e re-testa
         try {
-            val cfg = AdbShell.run(ctx, "echo '-- pref.json --'; cat /data/launcher/wallpaper_config/pref.json 2>&1; echo; echo '-- /data/launcher/wallpaper --'; ls -la /data/launcher/wallpaper/ 2>&1", 10000)
-            sb.append("\n").append(cfg.output.trim().take(1400))
-        } catch (t: Throwable) { sb.append("\npref/arquivos: ${t.message}") }
-        return sb.toString().take(5200)
+            val g = AdbShell.run(ctx, "pm grant com.euler.catalog com.byd.wallpaper.permission.WRITE_SETTINGS 2>&1; pm grant com.euler.catalog com.byd.wallpaper.permission.READ_SETTINGS 2>&1", 8000)
+            val out = g.output.trim()
+            sb.append("pm grant: ").append(if (out.isEmpty()) "ok (sem erro)" else out.take(200)).append("\n")
+        } catch (t: Throwable) { sb.append("pm grant: ${t.message}\n") }
+        // lê o provider PELO APP (uid do app, não o shell)
+        try {
+            val cur = ctx.contentResolver.query(android.net.Uri.parse("content://com.byd.wallpaper/wallpaperState"), null, null, null, null)
+            if (cur != null) {
+                sb.append("provider (app): ").append(cur.count).append(" linha(s) · colunas=").append(cur.columnNames.joinToString(",")).append("\n")
+                if (cur.moveToFirst()) for (i in 0 until cur.columnCount) sb.append("   ").append(cur.getColumnName(i)).append("=").append(try { cur.getString(i) } catch (_: Throwable) { "?" }).append("\n")
+                cur.close()
+            } else sb.append("provider (app): null\n")
+        } catch (t: Throwable) { sb.append("provider (app): ${t.javaClass.simpleName}: ${t.message?.take(160)}\n") }
+        // componentes EXPORTADOS dos apps de wallpaper/tema (procurando um intent pra aplicar a foto)
+        for (p in listOf("com.byd.wallpaper", "com.byd.wallpaperhome", "com.byd.automultipletheme")) {
+            try {
+                val gi = pm.getPackageInfo(p, PackageManager.GET_ACTIVITIES or PackageManager.GET_RECEIVERS or PackageManager.GET_SERVICES or PackageManager.GET_PROVIDERS)
+                sb.append("[").append(p).append("]\n")
+                gi.activities?.forEach { if (it.exported) sb.append("  act* ").append(it.name.substringAfterLast('.')).append("\n") }
+                gi.receivers?.forEach { if (it.exported) sb.append("  rcv* ").append(it.name.substringAfterLast('.')).append("\n") }
+                gi.services?.forEach { if (it.exported) sb.append("  svc* ").append(it.name.substringAfterLast('.')).append("\n") }
+                gi.providers?.forEach { sb.append("  prov ").append(it.name.substringAfterLast('.')).append(" auth=").append(it.authority).append(" exp=").append(it.exported).append("\n") }
+            } catch (t: Throwable) { sb.append("[").append(p).append("] ausente/erro\n") }
+        }
+        return sb.toString().take(3200)
     }
 
     private fun telemetria(ctx: Context): String = try {
