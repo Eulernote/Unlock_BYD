@@ -107,26 +107,30 @@ object Wallpaper {
     }
 
     /** Leitura completa do wallpaperState (precisa de READ_SETTINGS, que é 'normal'). */
-    fun estado(ctx: Context): String = try {
-        val c = ctx.contentResolver.query(STATE, null, null, null, null) ?: return "provider: null"
-        val sb = StringBuilder("colunas=").append(c.columnNames.joinToString(",")).append(" linhas=").append(c.count).append("\n")
-        var n = 0
-        while (c.moveToNext() && n < 3) {
-            for (i in 0 until c.columnCount) sb.append("  ").append(c.getColumnName(i)).append("=").append(try { c.getString(i) } catch (_: Throwable) { "?" })
-            sb.append("\n"); n++
-        }
-        c.close(); sb.toString()
-    } catch (t: Throwable) { "provider ERRO: ${t.javaClass.simpleName} ${t.message?.take(120)}" }
+    fun estado(ctx: Context): String {
+        return try {
+            val c = ctx.contentResolver.query(STATE, null, null, null, null) ?: return "provider: null"
+            val sb = StringBuilder("colunas=").append(c.columnNames.joinToString(",")).append(" linhas=").append(c.count).append("\n")
+            var n = 0
+            while (c.moveToNext() && n < 3) {
+                for (i in 0 until c.columnCount) sb.append("  ").append(c.getColumnName(i)).append("=").append(try { c.getString(i) } catch (_: Throwable) { "?" })
+                sb.append("\n"); n++
+            }
+            c.close(); sb.toString()
+        } catch (t: Throwable) { "provider ERRO: ${t.javaClass.simpleName} ${t.message?.take(120)}" }
+    }
 
-    private fun estadoCurto(ctx: Context): String = try {
-        val c = ctx.contentResolver.query(STATE, null, null, null, null) ?: return "null"
-        var s = "—"
-        if (c.moveToFirst()) {
-            val ip = c.getColumnIndex("selectPath"); val it = c.getColumnIndex("type")
-            s = "type=" + (if (it >= 0) c.getString(it) else "?") + " path=" + (if (ip >= 0) (c.getString(ip) ?: "") else "?")
-        }
-        c.close(); s
-    } catch (t: Throwable) { "err:${t.message?.take(50)}" }
+    private fun estadoCurto(ctx: Context): String {
+        return try {
+            val c = ctx.contentResolver.query(STATE, null, null, null, null) ?: return "null"
+            var s = "—"
+            if (c.moveToFirst()) {
+                val ip = c.getColumnIndex("selectPath"); val it = c.getColumnIndex("type")
+                s = "type=" + (if (it >= 0) c.getString(it) else "?") + " path=" + (if (ip >= 0) (c.getString(ip) ?: "") else "?")
+            }
+            c.close(); s
+        } catch (t: Throwable) { "err:${t.message?.take(50)}" }
+    }
 
     private fun shortAuth(a: String) = if (a.endsWith(".link")) "link" else "main"
     private fun bundleStr(b: Bundle?): String {
