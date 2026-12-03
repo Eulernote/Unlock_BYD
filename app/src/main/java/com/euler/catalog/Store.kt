@@ -69,6 +69,9 @@ object Store {
     fun vinculoAsked(ctx: Context): Boolean = prefs(ctx).getBoolean("vinc_asked", false)
     fun setVinculoAsked(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("vinc_asked", v).apply() }
 
+    /** Segredo por carro (emitido no register, v150+). Autentica as rotas de vínculo (/api/car-*). */
+    fun carSecret(ctx: Context): String = prefs(ctx).getString("car_secret", "") ?: ""
+
     // ---- trava FIFA 26 x GTA ----
     /** Fica true quando o GTA é instalado sem o FIFA 26 antes: o FIFA 26 fica indisponível neste carro. */
     fun fifaBlocked(ctx: Context): Boolean = prefs(ctx).getBoolean("fifaBlocked", false)
@@ -138,6 +141,9 @@ object Store {
             val serverGrupo = o.optString("grupo", grupo ?: "byd_simples")
             // Mantém o grupo local em dia com o painel (a trava do início automático depende dele).
             if (serverGrupo.isNotBlank()) prefs(ctx).edit().putString("grupo", serverGrupo).apply()
+            // Segredo por carro (v150+): emitido só na 1ª vez; guardado pra autenticar as rotas de vínculo.
+            val sec = o.optString("secret", "")
+            if (sec.isNotBlank()) prefs(ctx).edit().putString("car_secret", sec).apply()
             // Câmeras ao vivo: liga/desliga a conexão com o hub conforme o painel (só com resposta válida).
             val st = o.optString("status", "error")
             if (st != "error") MonitorService.sync(ctx, st == "active" && o.optBoolean("mon", false))

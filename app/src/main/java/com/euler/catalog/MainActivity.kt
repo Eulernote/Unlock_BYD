@@ -601,7 +601,7 @@ class MainActivity : Activity() {
         container.addView(tv("Carregando…", 14f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
         Thread {
             val linked = try {
-                val r = Store.httpGet(Store.SERVER + "/api/car-devices?id=" + enc(Store.carId(this)))
+                val r = Store.httpGet(Store.SERVER + "/api/car-devices?id=" + enc(Store.carId(this)) + "&secret=" + enc(Store.carSecret(this)))
                 val arr = JSONObject(r ?: "{}").optJSONArray("clients"); (arr?.length() ?: 0) > 0
             } catch (e: Exception) { null }
             runOnUiThread {
@@ -704,7 +704,7 @@ class MainActivity : Activity() {
     private fun gerarCodigo() {
         vincCodeView?.text = "····"; vincCodeSub?.text = "gerando…"
         Thread {
-            val r = try { Store.httpPostJson(Store.SERVER + "/api/car-pair-code", "{\"id\":\"${Store.carId(this)}\"}") } catch (e: Exception) { null }
+            val r = try { Store.httpPostJson(Store.SERVER + "/api/car-pair-code", "{\"id\":\"${Store.carId(this)}\",\"secret\":\"${Store.carSecret(this)}\"}") } catch (e: Exception) { null }
             val code = try { JSONObject(r ?: "{}").optString("code", "") } catch (e: Exception) { "" }
             runOnUiThread {
                 if (!vincActive) return@runOnUiThread
@@ -716,7 +716,7 @@ class MainActivity : Activity() {
 
     private fun atualizarDispositivos() {
         Thread {
-            val r = try { Store.httpGet(Store.SERVER + "/api/car-devices?id=" + enc(Store.carId(this))) } catch (e: Exception) { null }
+            val r = try { Store.httpGet(Store.SERVER + "/api/car-devices?id=" + enc(Store.carId(this)) + "&secret=" + enc(Store.carSecret(this))) } catch (e: Exception) { null }
             val o = try { JSONObject(r ?: "{}") } catch (e: Exception) { JSONObject() }
             val on = o.optBoolean("on", false); val ctl = o.optBoolean("ctl", false)
             val arr = o.optJSONArray("clients"); val list = ArrayList<String>()
@@ -748,7 +748,7 @@ class MainActivity : Activity() {
             .setMessage("Remover \"$u\" deste veículo? Ele perde o acesso ao monitoramento e aos controles.")
             .setPositiveButton("Excluir") { _, _ ->
                 Thread {
-                    try { Store.httpPostJson(Store.SERVER + "/api/car-device-remove", "{\"id\":\"${Store.carId(this)}\",\"user\":${JSONObject.quote(u)}}") } catch (e: Exception) {}
+                    try { Store.httpPostJson(Store.SERVER + "/api/car-device-remove", "{\"id\":\"${Store.carId(this)}\",\"secret\":\"${Store.carSecret(this)}\",\"user\":${JSONObject.quote(u)}}") } catch (e: Exception) {}
                     runOnUiThread { if (vincActive) atualizarDispositivos() }
                 }.start()
             }
@@ -757,7 +757,7 @@ class MainActivity : Activity() {
 
     private fun setMonitor(key: String, value: Boolean) {
         Thread {
-            try { Store.httpPostJson(Store.SERVER + "/api/car-monitor", "{\"id\":\"${Store.carId(this)}\",\"$key\":$value}") } catch (e: Exception) {}
+            try { Store.httpPostJson(Store.SERVER + "/api/car-monitor", "{\"id\":\"${Store.carId(this)}\",\"secret\":\"${Store.carSecret(this)}\",\"$key\":$value}") } catch (e: Exception) {}
             runOnUiThread { if (vincActive) atualizarDispositivos() }
         }.start()
     }
