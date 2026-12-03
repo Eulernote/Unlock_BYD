@@ -52,8 +52,24 @@ object Wallpaper {
         val b64 = try { Store.httpGet(Store.SERVER + "/c/api/wall-img?car=" + Store.carId(app)) } catch (t: Throwable) { return "erro ao baixar: ${t.message}" }
         if (b64.isNullOrBlank()) return "sem imagem no servidor"
         val bytes = try { Base64.decode(b64.trim(), Base64.DEFAULT) } catch (t: Throwable) { return "imagem inválida" }
-        val path = salvar(app, bytes) ?: return "erro ao salvar imagem"
-        return aplicar(app, path)
+        // Salva no álbum e abre a galeria da BYD na foto — o usuário toca "Usar como papel de parede"
+        // (setter sancionado da BYD, sem tela preta). O set silencioso é barrado por permissão signature.
+        val uri = salvarNoAlbumUri(app, bytes) ?: return "erro ao salvar no álbum"
+        return abrirGaleria(app, uri)
+    }
+
+    /** Abre a nossa foto do álbum na galeria da BYD (ImageShowActivity exportada) pra aplicar com 1 toque. */
+    fun abrirGaleria(ctx: Context, uri: android.net.Uri): String {
+        val alvo = android.content.Intent(android.content.Intent.ACTION_VIEW)
+            .setDataAndType(uri, "image/jpeg")
+            .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        return try {
+            ctx.startActivity(android.content.Intent(alvo).setClassName("com.byd.auto_photo", "com.byd.auto_photo.ImageShowActivity"))
+            "foto no álbum — abri a galeria; toque em \"Usar como papel de parede\""
+        } catch (t: Throwable) {
+            try { ctx.startActivity(alvo); "foto no álbum — abri o visualizador; toque em usar como papel de parede" }
+            catch (e: Throwable) { "foto salva no álbum (abra Álbuns → a foto → \"Usar como papel de parede\")" }
+        }
     }
 
     /** Aplica a imagem via call() set_wallpaper_path. Varre os candidatos de type e confirma pelo get_wallpaper_info. */
@@ -118,18 +134,49 @@ object Wallpaper {
         val path = salvar(ctx, bytes)
         if (path != null) { sb.append("\n[A] arquivo do app:\n").append(aplicar(ctx, path)) }
 
-        // B) imagem no ÁLBUM (galeria) — o carro aceita foto que esteja no álbum (type SYS_ALBUM_PHOTO)
-        val album = salvarNoAlbum(ctx, bytes)
-        sb.append("\n[B] álbum: ").append(album ?: "falhou ao salvar no álbum").append("\n")
+        // B) imagem no ÁLBUM via set_wallpaper_path (type SYS_ALBUM_PHOTO)
+        val albumUri = salvarNoAlbumUri(ctx, bytes)
+        val album = albumUri?.let { uriPath(ctx, it) }
+        sb.append("\n[B] álbum: ").append(album ?: albumUri?.toString() ?: "falhou").append("\n")
         if (album != null) sb.append(aplicarAlbum(ctx, album))
 
-        // C) quem responde ao "definir como papel de parede" (intents sancionados da BYD)
-        sb.append("\n[C] handlers de intent:\n").append(handlersIntent(ctx))
-        return sb.toString().take(3600)
+        // C) handlers de intent de papel de parede
+        sb.append("\n[C] handlers:\n").append(handlersIntent(ctx))
+
+        // D) providers de tema (multipletheme/automultipletheme) — se a escrita for 'normal'
+        sb.append("\n[D] tema:\n").append(tentarTema(ctx, album ?: ""))
+        return sb.toString().take(4000)
     }
 
-    /** Salva a imagem no álbum (MediaStore/Pictures) e devolve o caminho real (_data). */
-    private fun salvarNoAlbum(ctx: Context, bytes: ByteArray): String? {
+    /** Tenta aplicar pelos providers de tema da BYD (multipletheme/automultipletheme). */
+    private fun tentarTema(ctx: Context, path: String): String {
+        val sb = StringBuilder()
+        val autoridades = listOf("com.byd.multipletheme.ContentProvider", "com.byd.automultipletheme.ContentProvider")
+        for (auth in autoridades) {
+            val base = "content://$auth/wallpaper"
+            // 1) query (ver se temos leitura + esquema)
+            try {
+                val cur = ctx.contentResolver.query(android.net.Uri.parse(base), null, null, null, null)
+                if (cur != null) { sb.append(auth).append(" query: cols=").append(cur.columnNames.joinToString(",")).append(" linhas=").append(cur.count).append("\n"); cur.close() }
+                else sb.append(auth).append(" query: null\n")
+            } catch (t: Throwable) { sb.append(auth).append(" query ERRO: ").append(t.message?.take(70)).append("\n") }
+            // 2) insert com colunas prováveis
+            if (path.isNotEmpty()) {
+                try {
+                    val cv = android.content.ContentValues().apply {
+                        put("path", path); put("type", 2); put("wallpaper_path", path); put("wallpaper_type", 2)
+                        put("package_name", ctx.packageName)
+                    }
+                    val u = ctx.contentResolver.insert(android.net.Uri.parse(base), cv)
+                    sb.append(auth).append(" insert → ").append(u?.toString() ?: "null").append(" | info: ").append(infoResumo(ctx)).append("\n")
+                } catch (t: Throwable) { sb.append(auth).append(" insert ERRO: ").append(t.javaClass.simpleName).append(" ").append(t.message?.take(60)).append("\n") }
+            }
+        }
+        return sb.toString().take(1000)
+    }
+
+    /** Salva a imagem no álbum (MediaStore/Pictures) e devolve o URI do MediaStore. */
+    private fun salvarNoAlbumUri(ctx: Context, bytes: ByteArray): android.net.Uri? {
         return try {
             val cv = android.content.ContentValues().apply {
                 put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "ul_wall.jpg")
@@ -138,11 +185,16 @@ object Wallpaper {
             }
             val uri = ctx.contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv) ?: return null
             ctx.contentResolver.openOutputStream(uri)?.use { it.write(bytes); it.flush() }
-            var data: String? = null
-            ctx.contentResolver.query(uri, arrayOf(android.provider.MediaStore.Images.Media.DATA), null, null, null)?.use { if (it.moveToFirst()) data = it.getString(0) }
-            data
+            uri
         } catch (t: Throwable) { null }
     }
+
+    /** Caminho real (_data) de um URI do MediaStore. */
+    private fun uriPath(ctx: Context, uri: android.net.Uri): String? = try {
+        var data: String? = null
+        ctx.contentResolver.query(uri, arrayOf(android.provider.MediaStore.Images.Media.DATA), null, null, null)?.use { if (it.moveToFirst()) data = it.getString(0) }
+        data
+    } catch (t: Throwable) { null }
 
     /** Aplica a imagem do álbum via set_wallpaper_path com os tipos de foto de álbum. */
     private fun aplicarAlbum(ctx: Context, path: String): String {

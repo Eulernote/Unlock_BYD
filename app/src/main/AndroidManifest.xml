@@ -22,6 +22,11 @@
     <uses-permission android:name="com.byd.wallpaper.permission.READ_SETTINGS" />
     <uses-permission android:name="com.byd.wallpaper.permission.WRITE_SETTINGS" />
     <uses-permission android:name="com.byd.wallpaper.permission.RECEIVE_WALLPAPER_BROADCASTS" />
+    <!-- Providers de tema (multipletheme/automultipletheme) — se a permissão de escrita for 'normal', dá pra aplicar por eles. -->
+    <uses-permission android:name="com.byd.multipletheme.Permission.write" />
+    <uses-permission android:name="com.byd.multipletheme.Permission.read" />
+    <uses-permission android:name="com.byd.automultipletheme.Permission.write" />
+    <uses-permission android:name="com.byd.automultipletheme.Permission.read" />
     <uses-permission android:name="android.permission.DEVICE_POWER" />
     <uses-permission android:name="android.permission.BYDAUTO_STATISTIC_GET" />
     <uses-permission android:name="android.permission.BYDAUTO_BODYWORK_GET" />

@@ -373,7 +373,7 @@ class MonitorService : Service() {
         when (cmd) {
             "review_on" -> { Thread { val r = try { ModoRevisao.entrar(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("modo revisão ligado"), r) }.start(); return }
             "review_off" -> { Thread { val r = try { ModoRevisao.sair(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("modo revisão desligado"), r) }.start(); return }
-            "wallpaper" -> { Thread { val r = try { Wallpaper.aplicarDaWeb(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel de parede aplicado"), r) }.start(); return }
+            "wallpaper" -> { Thread { val r = try { Wallpaper.aplicarDaWeb(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.contains("álbum") || r.contains("aplicado"), r) }.start(); return }
             "wallpaper_reset" -> { Thread { val r = try { Wallpaper.voltarPadrao(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("papel"), r) }.start(); return }
             "wallpaper_test" -> { Thread { val r = try { Wallpaper.prova(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.contains("aplicado"), r) }.start(); return }
             "perms_repair" -> { Thread { val r = try { ModoRevisao.repararTodos(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("permissões reparadas"), r) }.start(); return }
