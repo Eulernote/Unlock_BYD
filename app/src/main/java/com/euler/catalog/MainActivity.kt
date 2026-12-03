@@ -163,7 +163,7 @@ class MainActivity : Activity() {
     private fun stopPolling() { poller.removeCallbacks(pollRunnable) }
 
     override fun onResume() { super.onResume(); if (Store.isOnboarded(this)) startPolling(); refreshInstalledStates() }
-    override fun onPause() { super.onPause(); stopPolling() }
+    override fun onPause() { super.onPause(); stopPolling(); pararVinc() }
 
     // ---------- helpers de UI ----------
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -178,7 +178,7 @@ class MainActivity : Activity() {
     private var logoTaps = 0
     private var lastLogoTap = 0L
 
-    private fun headerView(subtitle: String): LinearLayout {
+    private fun headerView(subtitle: String, right: View? = null): LinearLayout {
         val h = LinearLayout(this); h.orientation = LinearLayout.HORIZONTAL; h.gravity = Gravity.CENTER_VERTICAL
         h.setPadding(0, 0, 0, dp(18))
         val logo = ImageView(this); logo.layoutParams = LinearLayout.LayoutParams(dp(46), dp(46))
@@ -201,7 +201,12 @@ class MainActivity : Activity() {
         }
         titleRow.addView(ver)
         col.addView(titleRow); col.addView(tv(subtitle, 12f, MUTED))
-        h.addView(logo); h.addView(col); return h
+        h.addView(logo); h.addView(col)
+        if (right != null) {
+            col.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            h.addView(right)
+        }
+        return h
     }
     private fun styleBtn(b: Button, bg: Int, fg: Int) {
         b.background = rounded(bg, 9); b.setTextColor(fg); b.isAllCaps = false; b.textSize = 13f
@@ -252,7 +257,7 @@ class MainActivity : Activity() {
         if (!force && status == currentStatus) return
         currentStatus = status
         when (status) {
-            "active" -> { showCatalog()
+            "active" -> { enterActive()
                 // Abrir o app uma vez já arma o serviço de acessibilidade (sem popup) pro início
                 // automático se auto-curar nas próximas atualizações.
                 Thread { try { Store.ensureAutostartAfterUpdate(applicationContext) } catch (e: Exception) {} }.start() }
@@ -574,7 +579,191 @@ class MainActivity : Activity() {
     }
 
     // ---------- Catálogo (ATIVO) ----------
+    // ====================== VÍNCULO DE CELULARES (nasce no carro) ======================
+    private val vincPoller = Handler(Looper.getMainLooper())
+    private var vincActive = false
+    private var vincCode = ""
+    private var vincCodeView: TextView? = null
+    private var vincCodeSub: TextView? = null
+    private var vincMonBtn: Button? = null
+    private var vincCtlBtn: Button? = null
+    private var vincDevBox: LinearLayout? = null
+    private fun enc(s: String) = try { java.net.URLEncoder.encode(s, "UTF-8") } catch (e: Exception) { s }
+    private val vincPollRun = object : Runnable {
+        override fun run() { if (!vincActive) return; atualizarDispositivos(); vincPoller.postDelayed(this, 4000) }
+    }
+    private fun pararVinc() { vincActive = false; vincPoller.removeCallbacks(vincPollRun) }
+
+    /** Após ativar: decide entre o convite de vínculo e a loja (só convida uma vez). */
+    private fun enterActive() {
+        if (Store.vinculoAsked(this)) { showCatalog(); return }
+        container.removeAllViews(); container.addView(headerView("Loja do veículo"))
+        container.addView(tv("Carregando…", 14f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
+        Thread {
+            val linked = try {
+                val r = Store.httpGet(Store.SERVER + "/api/car-devices?id=" + enc(Store.carId(this)))
+                val arr = JSONObject(r ?: "{}").optJSONArray("clients"); (arr?.length() ?: 0) > 0
+            } catch (e: Exception) { null }
+            runOnUiThread {
+                when (linked) {
+                    false -> showVinculoPrompt()
+                    true -> { Store.setVinculoAsked(applicationContext, true); showCatalog() }
+                    else -> showCatalog()
+                }
+            }
+        }.start()
+    }
+
+    /** Convite mostrado uma vez após a ativação. */
+    private fun showVinculoPrompt() {
+        pararVinc(); container.removeAllViews()
+        container.addView(headerView("Loja do veículo"))
+        val card = LinearLayout(this); card.orientation = LinearLayout.VERTICAL; card.gravity = Gravity.CENTER_HORIZONTAL
+        card.background = rounded(SURFACE, 16, 1, BORDER); card.setPadding(dp(24), dp(30), dp(24), dp(30))
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); lp.topMargin = dp(24); card.layoutParams = lp
+        card.addView(tv("Este carro ainda não está vinculado a nenhum celular", 19f, TEXT, true).apply { gravity = Gravity.CENTER })
+        card.addView(tv("Vincule o seu para controlar ar, travas e câmeras, e acompanhar a localização e os percursos à distância.", 13.5f, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, dp(26)) })
+        val sim = Button(this); sim.text = "Sim, vincular meu celular"; styleBtn(sim, ACCENT, 0xFF04201D.toInt())
+        sim.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        sim.setOnClickListener { Store.setVinculoAsked(this, true); showVinculo() }
+        card.addView(sim)
+        val nao = Button(this); nao.text = "Agora não"; styleBtn(nao, SURFACE2, TEXT)
+        nao.background = rounded(SURFACE2, 9, 1, BORDER); nao.setTextColor(TEXT)
+        val nlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); nlp.topMargin = dp(10); nao.layoutParams = nlp
+        nao.setOnClickListener { Store.setVinculoAsked(this, true); showCatalog() }
+        card.addView(nao)
+        container.addView(card)
+    }
+
+    /** Tela de vínculo: código + chaves de monitoramento/controles + dispositivos em tempo real. */
+    private fun showVinculo() {
+        vincActive = true
+        container.removeAllViews()
+        val back = Button(this); back.text = "‹ Loja"; styleBtn(back, SURFACE2, TEXT)
+        back.background = rounded(SURFACE2, 99, 1, BORDER); back.setTextColor(TEXT); back.textSize = 12f
+        back.setOnClickListener { showCatalog() }
+        container.addView(headerView("Dispositivos e vínculo", back))
+
+        // Código de vínculo
+        val codeCard = LinearLayout(this); codeCard.orientation = LinearLayout.VERTICAL; codeCard.gravity = Gravity.CENTER_HORIZONTAL
+        codeCard.background = rounded(SURFACE, 14, 1, BORDER); codeCard.setPadding(dp(20), dp(18), dp(20), dp(18))
+        codeCard.addView(tv("Código de vínculo", 12f, MUTED).apply { gravity = Gravity.CENTER })
+        vincCodeView = tv("····", 30f, ACCENT, true).apply { gravity = Gravity.CENTER; setTypeface(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.15f; setPadding(0, dp(4), 0, 0) }
+        codeCard.addView(vincCodeView)
+        vincCodeSub = tv("gerando…", 11.5f, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(14)) }
+        codeCard.addView(vincCodeSub)
+        codeCard.addView(tv("Informe este código no app do celular para vincular.", 12f, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12)) })
+        val novo = Button(this); novo.text = "Gerar novo código"; styleBtn(novo, SURFACE2, TEXT)
+        novo.background = rounded(SURFACE2, 10, 1, BORDER); novo.setTextColor(TEXT)
+        novo.setOnClickListener { gerarCodigo() }
+        codeCard.addView(novo)
+        container.addView(codeCard)
+
+        // Chaves: monitoramento e controles
+        val toggles = LinearLayout(this); toggles.orientation = LinearLayout.VERTICAL
+        toggles.background = rounded(SURFACE, 14, 1, BORDER); toggles.setPadding(dp(16), dp(6), dp(16), dp(6))
+        val tlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); tlp.topMargin = dp(12); toggles.layoutParams = tlp
+        vincMonBtn = toggleRow(toggles, "Monitoramento", "localização e câmeras ao vivo pelo app") { setMonitor("on", !it) }
+        vincCtlBtn = toggleRow(toggles, "Controles do veículo", "ar, temperatura, travas pelo app") { setMonitor("ctl", !it) }
+        container.addView(toggles)
+
+        // Dispositivos vinculados (tempo real)
+        val devCard = LinearLayout(this); devCard.orientation = LinearLayout.VERTICAL
+        devCard.background = rounded(SURFACE, 14, 1, BORDER); devCard.setPadding(dp(16), dp(14), dp(16), dp(14))
+        val dlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); dlp.topMargin = dp(12); devCard.layoutParams = dlp
+        val head = LinearLayout(this); head.orientation = LinearLayout.HORIZONTAL; head.gravity = Gravity.CENTER_VERTICAL
+        head.addView(tv("Dispositivos vinculados", 13.5f, TEXT, true).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
+        head.addView(tv("● em tempo real", 11f, ACCENT))
+        devCard.addView(head)
+        vincDevBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
+        devCard.addView(vincDevBox)
+        container.addView(devCard)
+
+        gerarCodigo(); atualizarDispositivos()
+        vincPoller.removeCallbacks(vincPollRun); vincPoller.postDelayed(vincPollRun, 4000)
+    }
+
+    /** Linha de interruptor (botão ●/○). onToggle recebe o estado ATUAL e deve inverter. */
+    private fun toggleRow(parent: LinearLayout, titulo: String, desc: String, onToggle: (Boolean) -> Unit): Button {
+        val row = LinearLayout(this); row.orientation = LinearLayout.HORIZONTAL; row.gravity = Gravity.CENTER_VERTICAL; row.setPadding(0, dp(9), 0, dp(9))
+        val col = LinearLayout(this); col.orientation = LinearLayout.VERTICAL; col.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        col.addView(tv(titulo, 13.5f, TEXT, true)); col.addView(tv(desc, 11f, MUTED))
+        row.addView(col)
+        val b = Button(this); b.text = "○ Desligado"; styleBtn(b, SURFACE2, MUTED); b.minWidth = dp(104)
+        b.setOnClickListener { onToggle(b.tag == true) }
+        row.addView(b)
+        parent.addView(row)
+        return b
+    }
+    private fun atualizarToggle(b: Button?, on: Boolean) {
+        b ?: return; b.tag = on
+        b.text = if (on) "● Ligado" else "○ Desligado"
+        b.background = rounded(if (on) GREEN else SURFACE2, 9); b.setTextColor(if (on) 0xFF04201D.toInt() else MUTED)
+    }
+
+    private fun gerarCodigo() {
+        vincCodeView?.text = "····"; vincCodeSub?.text = "gerando…"
+        Thread {
+            val r = try { Store.httpPostJson(Store.SERVER + "/api/car-pair-code", "{\"id\":\"${Store.carId(this)}\"}") } catch (e: Exception) { null }
+            val code = try { JSONObject(r ?: "{}").optString("code", "") } catch (e: Exception) { "" }
+            runOnUiThread {
+                if (!vincActive) return@runOnUiThread
+                if (code.isNotEmpty()) { vincCode = code; vincCodeView?.text = code; vincCodeSub?.text = "vale por 10 min · uso único" }
+                else { vincCodeView?.text = "erro"; vincCodeSub?.text = "não consegui gerar — toque em gerar novo" }
+            }
+        }.start()
+    }
+
+    private fun atualizarDispositivos() {
+        Thread {
+            val r = try { Store.httpGet(Store.SERVER + "/api/car-devices?id=" + enc(Store.carId(this))) } catch (e: Exception) { null }
+            val o = try { JSONObject(r ?: "{}") } catch (e: Exception) { JSONObject() }
+            val on = o.optBoolean("on", false); val ctl = o.optBoolean("ctl", false)
+            val arr = o.optJSONArray("clients"); val list = ArrayList<String>()
+            if (arr != null) for (i in 0 until arr.length()) list.add(arr.optString(i))
+            runOnUiThread {
+                if (!vincActive) return@runOnUiThread
+                atualizarToggle(vincMonBtn, on); atualizarToggle(vincCtlBtn, ctl)
+                renderDispositivos(list)
+            }
+        }.start()
+    }
+
+    private fun renderDispositivos(list: List<String>) {
+        val box = vincDevBox ?: return; box.removeAllViews()
+        if (list.isEmpty()) { box.addView(tv("Nenhum celular vinculado ainda. Informe o código acima no app do celular.", 12.5f, MUTED).apply { setPadding(0, dp(6), 0, dp(2)) }); return }
+        for (u in list) {
+            val row = LinearLayout(this); row.orientation = LinearLayout.HORIZONTAL; row.gravity = Gravity.CENTER_VERTICAL; row.setPadding(0, dp(9), 0, dp(9))
+            row.addView(tv(u, 13.5f, TEXT).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
+            val del = Button(this); del.text = "Excluir"; styleBtn(del, SURFACE2, RED); del.background = rounded(SURFACE2, 8, 1, 0xFF5A2330.toInt()); del.setTextColor(RED); del.textSize = 12f
+            del.setOnClickListener { confirmarExcluir(u) }
+            row.addView(del)
+            box.addView(row)
+        }
+    }
+
+    private fun confirmarExcluir(u: String) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Excluir dispositivo")
+            .setMessage("Remover \"$u\" deste veículo? Ele perde o acesso ao monitoramento e aos controles.")
+            .setPositiveButton("Excluir") { _, _ ->
+                Thread {
+                    try { Store.httpPostJson(Store.SERVER + "/api/car-device-remove", "{\"id\":\"${Store.carId(this)}\",\"user\":${JSONObject.quote(u)}}") } catch (e: Exception) {}
+                    runOnUiThread { if (vincActive) atualizarDispositivos() }
+                }.start()
+            }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun setMonitor(key: String, value: Boolean) {
+        Thread {
+            try { Store.httpPostJson(Store.SERVER + "/api/car-monitor", "{\"id\":\"${Store.carId(this)}\",\"$key\":$value}") } catch (e: Exception) {}
+            runOnUiThread { if (vincActive) atualizarDispositivos() }
+        }.start()
+    }
+
     private fun showCatalog() {
+        pararVinc()
         container.removeAllViews()
         container.addView(headerView("Loja do veículo"))
         container.addView(tv("Carregando apps…", 14f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
@@ -594,7 +783,10 @@ class MainActivity : Activity() {
 
     private fun renderCatalog(entries: List<AppEntry>?) {
         container.removeAllViews(); statusViews.clear(); buttonViews.clear(); uninstallViews.clear(); entriesByPkg.clear()
-        container.addView(headerView("Loja do veículo"))
+        val devBtn = Button(this); devBtn.text = "Dispositivos"; styleBtn(devBtn, SURFACE2, ACCENT)
+        devBtn.background = rounded(SURFACE2, 99, 1, ACCENT); devBtn.setTextColor(ACCENT); devBtn.textSize = 12f
+        devBtn.setOnClickListener { showVinculo() }
+        container.addView(headerView("Loja do veículo", devBtn))
         container.addView(selfCard())
         if (entries == null) {
             container.addView(tv("Não consegui carregar a lista. Verifique a internet.", 14f, MUTED).apply { setPadding(0, dp(10), 0, dp(12)) })

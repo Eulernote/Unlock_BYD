@@ -65,6 +65,10 @@ object Store {
     }
     fun clearOnboarding(ctx: Context) { prefs(ctx).edit().remove("model").remove("firstname").remove("grupo").remove("ask").apply() }
 
+    // ---- vínculo (convite pós-ativação): true depois que o usuário já respondeu Sim/Não uma vez ----
+    fun vinculoAsked(ctx: Context): Boolean = prefs(ctx).getBoolean("vinc_asked", false)
+    fun setVinculoAsked(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("vinc_asked", v).apply() }
+
     // ---- trava FIFA 26 x GTA ----
     /** Fica true quando o GTA é instalado sem o FIFA 26 antes: o FIFA 26 fica indisponível neste carro. */
     fun fifaBlocked(ctx: Context): Boolean = prefs(ctx).getBoolean("fifaBlocked", false)
