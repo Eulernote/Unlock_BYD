@@ -32,9 +32,13 @@ object Wallpaper {
     private const val K_TYPE = "wallpaper_type"
     private const val K_SERVICE = "wallpaper_service"
     private const val K_THEME = "theme_id"
+    private const val K_PKG = "package_name"
+    private const val K_VC = "app_version_code"
+    private const val K_VN = "app_version_name"
+    private const val K_USER = "account_user_id"
     private const val SERVICE = "com.byd.wallpaper.service.BydWallpaperService"
-    // Candidatos de type pra foto (o default do carro é 2). A prova varre e confirma pela leitura.
-    private val TIPOS = listOf(1, 3, 4, 6, 9, 15, 16, 17, 18, 19, 20)
+    // Tipos de foto estática (valores reais do DEX), em ordem de probabilidade. A prova varre e confirma.
+    private val TIPOS = listOf(2 to "SINGLE_PICTURE", 11 to "THIRD_PARTY", 12 to "SYS_ALBUM_PHOTO", 6 to "SENSE_SINGLE_PICTURE", 3 to "PHONE")
 
     private fun salvar(ctx: Context, bytes: ByteArray): String? = try {
         val dir = ctx.getExternalFilesDir(null) ?: ctx.filesDir
@@ -52,24 +56,35 @@ object Wallpaper {
         return aplicar(app, path)
     }
 
-    /** Aplica a imagem via call() set_wallpaper_path. Varre os candidatos de type e confirma pela leitura. */
+    /** Aplica a imagem via call() set_wallpaper_path. Varre os candidatos de type e confirma pelo get_wallpaper_info. */
     fun aplicar(ctx: Context, path: String): String {
         val tema = temaAtual(ctx)
-        val log = StringBuilder("aplicar path=$path tema=$tema\nantes: ").append(estadoCurto(ctx)).append("\n")
+        val vc = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { @Suppress("DEPRECATION") it.versionCode } } catch (_: Throwable) { 0 }
+        val vn = try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" } catch (_: Throwable) { "" }
+        val log = StringBuilder("aplicar path=$path tema=$tema\nantes info: ").append(infoResumo(ctx)).append("\n")
         var ok = false
-        for (tipo in TIPOS) {
+        for ((tipo, nome) in TIPOS) {
             val ex = Bundle().apply {
-                putString(K_PATH, path); putInt(K_TYPE, tipo)
-                putString(K_SERVICE, SERVICE); if (tema.isNotEmpty()) putString(K_THEME, tema)
+                putString(K_PATH, path); putInt(K_TYPE, tipo); putString(K_SERVICE, SERVICE)
+                if (tema.isNotEmpty()) putString(K_THEME, tema)
+                putString(K_PKG, ctx.packageName); putInt(K_VC, vc); putString(K_VN, vn); putInt(K_USER, 0)
             }
             try {
                 val r = ctx.contentResolver.call(MAIN, M_SET, path, ex)
-                val depois = estadoCurto(ctx)
-                log.append("type=").append(tipo).append(" → ret=").append(bundleStr(r)).append(" | depois: ").append(depois).append("\n")
-                if (depois.contains("ul_wall")) { ok = true; break }
-            } catch (t: Throwable) { log.append("type=").append(tipo).append(" ERRO: ").append(t.javaClass.simpleName).append(" ").append(t.message?.take(90)).append("\n") }
+                val info = infoResumo(ctx)
+                log.append("type=").append(tipo).append("(").append(nome).append(") → ret=").append(bundleStr(r)).append(" | info: ").append(info).append("\n")
+                if (info.contains("ul_wall") || estadoCurto(ctx).contains("ul_wall")) { ok = true; break }
+            } catch (t: Throwable) { log.append("type=").append(tipo).append("(").append(nome).append(") ERRO: ").append(t.javaClass.simpleName).append(" ").append(t.message?.take(80)).append("\n") }
         }
-        return (if (ok) "papel de parede aplicado\n" else "não confirmei a aplicação (ver log)\n") + log.toString().take(1800)
+        return (if (ok) "papel de parede aplicado\n" else "não confirmei a aplicação (ver log)\n") + log.toString().take(1900)
+    }
+
+    /** Resumo do get_wallpaper_info (path/type/status) — é onde o papel de parede ativo aparece. */
+    private fun infoResumo(ctx: Context): String {
+        return try {
+            val r = ctx.contentResolver.call(MAIN, M_INFO, null, Bundle()) ?: return "info=null"
+            "path=" + (r.getString("wallpaper_path") ?: "") + " type=" + r.get("wallpaper_type") + " status=" + r.get("wallpaper_status")
+        } catch (t: Throwable) { "info err:${t.message?.take(50)}" }
     }
 
     fun voltarPadrao(ctx: Context): String {
