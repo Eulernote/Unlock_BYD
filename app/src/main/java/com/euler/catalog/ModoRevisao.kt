@@ -84,7 +84,10 @@ object ModoRevisao {
     fun sair(ctx: Context): String {
         val app = ctx.applicationContext
         val d = dpm(app); val ad = admin(app)
-        val escondidos = prefs(app).getString("hidden", "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
+        var escondidos = prefs(app).getString("hidden", "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
+        // Recuperação: se a lista salva está vazia (ex.: perdida por um review_on duplo antigo) mas há
+        // apps ocultos no sistema, reexibe TODOS os ocultos — ninguém precisa reinstalar nada.
+        if (escondidos.isEmpty()) escondidos = ocultosNoSistema(app)
         var devolvidos = 0
         for (pkg in escondidos) try { if (d.setApplicationHidden(ad, pkg, false)) devolvidos++ } catch (_: Throwable) {}
         // Devolve as permissões que a BYD zerou ao reexibir (localização, câmera, mic etc.).
@@ -125,6 +128,28 @@ object ModoRevisao {
             }
         } catch (_: Throwable) {}
         return "modo revisão desligado — $devolvidos app(s) de volta, papel de parede restaurado"
+    }
+
+    /** Lista os pacotes que estão OCULTOS (hidden) pelo Device Owner — exceto o nosso. */
+    private fun ocultosNoSistema(app: Context): List<String> {
+        val d = dpm(app); val ad = admin(app); val pm = app.packageManager
+        val out = ArrayList<String>()
+        try {
+            for (ai in pm.getInstalledApplications(PackageManager.MATCH_UNINSTALLED_PACKAGES)) {
+                val pkg = ai.packageName
+                if (pkg == app.packageName) continue
+                try { if (d.isApplicationHidden(ad, pkg)) out.add(pkg) } catch (_: Throwable) {}
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    /** Recuperação manual: reexibe TODOS os apps ocultos e sai do modo revisão. Mesmos passos do sair(). */
+    fun reexibirTodos(ctx: Context): String {
+        val app = ctx.applicationContext
+        if (!dpm(app).isDeviceOwnerApp(app.packageName)) return "sem Device Owner — não dá para reexibir neste carro"
+        prefs(app).edit().remove("hidden").apply()   // força o sair() a varrer todos os ocultos
+        return sair(app)
     }
 
     /** Permissões de runtime atualmente CONCEDIDAS a um app (para restaurar depois do modo revisão). */

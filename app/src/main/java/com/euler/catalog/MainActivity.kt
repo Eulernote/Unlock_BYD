@@ -436,6 +436,13 @@ class MainActivity : Activity() {
                     runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
                 }.start(); Unit
             },
+            "♻ Reexibir TODOS os apps (recuperar ocultos)" to {
+                toast("Reexibindo todos os apps ocultos…")
+                Thread {
+                    val r = try { ModoRevisao.reexibirTodos(applicationContext) } catch (e: Throwable) { "falhou: ${e.message}" }
+                    runOnUiThread { android.app.AlertDialog.Builder(this).setTitle("Reexibir apps").setMessage(r).setPositiveButton("OK", null).show() }
+                }.start(); Unit
+            },
             "⬆ Procurar atualização do Upgrade Lab agora" to { checkUpdatesNow() },
             "📷 Teste de câmeras" to { startActivity(Intent(this, CameraTestActivity::class.java)); Unit },
             "🛡 Vigia (teste): manter acordada com o carro desligado" to { showVigiaTest() },
