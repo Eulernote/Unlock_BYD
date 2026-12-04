@@ -57,19 +57,11 @@ object Wallpaper {
         val b64 = try { Store.httpGet(url) } catch (t: Throwable) { return "erro ao baixar: ${t.message}" }
         if (b64.isNullOrBlank()) return "sem imagem no servidor"
         val bytes = try { Base64.decode(b64.trim(), Base64.DEFAULT) } catch (t: Throwable) { return "imagem inválida" }
-        // Dimensão de ORIGEM da imagem baixada — p/ diagnóstico (foto do cliente = 1920x1080/1080x1920;
-        // a imagem de teste do app = 1280x1280).
-        val origem = try {
-            val o = BitmapFactory.Options(); o.inJustDecodeBounds = true
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o); "${o.outWidth}x${o.outHeight}"
-        } catch (_: Throwable) { "?" }
-        // 1º: caminho NATIVO da BYD (android.app.BydWallpaperManager) — o mesmo que a galeria usa, que
-        // renderiza de verdade (type=2). O WallpaperManager padrão (type=11) está saindo preto neste launcher.
-        val rb = aplicarBYD(app, bytes)
-        if (rb.startsWith("papel BYD aplicado")) return "$rb · origem $origem, ${bytes.size}B"
-        // 2º: WallpaperManager padrão (reserva).
+        // NOTA: o caminho nativo da BYD (android.app.BydWallpaperManager) não é acessível a app normal
+        // nesta ROM (ClassNotFoundException); o provider de tema precisa de permissão de assinatura. Então
+        // ficamos no WallpaperManager padrão, que funciona em carro "limpo" (ver aplicarBYD/[F] na prova).
         val r = aplicarPadrao(app, bytes)
-        if (r.startsWith("papel de parede aplicado")) return "$r · origem $origem, ${bytes.size}B · (BYD: ${rb.take(80)})"
+        if (r.startsWith("papel de parede aplicado")) return "papel de parede aplicado"
         // Reserva: salva no álbum e abre a galeria da BYD (1 toque) caso o padrão falhe.
         val uri = salvarNoAlbumUri(app, bytes) ?: return r
         return "$r | reserva: " + abrirGaleria(app, uri)
