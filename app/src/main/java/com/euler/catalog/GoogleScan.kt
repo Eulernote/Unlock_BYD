@@ -74,6 +74,15 @@ object GoogleScan {
             val txt = try { montar(app, varredura, atuar, aoVivo) } catch (t: Throwable) { "Falhou: ${t.javaClass.simpleName} ${t.message}" }
             enviarEmPartes(app, if (varredura) "VARREDURA COMPLETA" else "DIAGNÓSTICO GOOGLE", txt)
             aoFim?.invoke(txt)
+            if (varredura) {
+                // v171: repete microfone/câmera/localização com o app FORA da tela (uso real, Android 14)
+                val ui = Handler(Looper.getMainLooper())
+                ui.post { try { android.widget.Toast.makeText(app, "Varredura: aperte HOME agora (teste em segundo plano em 20 s)", android.widget.Toast.LENGTH_LONG).show() } catch (_: Throwable) {} }
+                SystemClock.sleep(20000)
+                val bg = try { testeSegundoPlano(app) } catch (t: Throwable) { "Teste em segundo plano falhou: ${t.javaClass.simpleName} ${t.message}" }
+                enviarEmPartes(app, "VARREDURA — SEGUNDO PLANO", bg)
+                ui.post { try { android.widget.Toast.makeText(app, "Teste em segundo plano enviado ao painel ✓", android.widget.Toast.LENGTH_LONG).show() } catch (_: Throwable) {} }
+            }
         }.start()
     }
 
@@ -166,6 +175,7 @@ object GoogleScan {
     private fun shell(r: Rel): Boolean {
         val out = sh(r.app, "id; echo ADBPORT=\$(getprop service.adb.tcp.port)/\$(getprop persist.adb.tcp.port); settings get global adb_enabled", 15000)
         r.l(out.take(400))
+        if (android.os.Build.VERSION.SDK_INT >= 30) r.l("Android ${android.os.Build.VERSION.RELEASE}: o app fala com o ADB do próprio carro pela porta 5555 (modo TCP clássico). A \"Depuração sem fio\" com código de pareamento NÃO serve. Se o shell falhar: ligue a depuração, conecte um computador e rode  adb tcpip 5555  (e tente  adb shell setprop persist.adb.tcp.port 5555  para sobreviver ao reinício). Na 1ª vez o carro pergunta \"Permitir depuração?\" — marque \"sempre\".")
         return if (out.contains("uid=2000") || out.contains("uid=0")) { r.ok("Shell", "shell ADB local", "comandos do sistema disponíveis"); true }
         else { r.no("Shell", "shell ADB local", "sem shell: depuração desligada/porta 5555 fechada — tudo que depende de shell fica de fora"); false }
     }
@@ -249,7 +259,8 @@ object GoogleScan {
 
         // 1) Conceder permissões (no BYD simples: setPermissionGrantState do Device Owner)
         val perms = listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.RECORD_AUDIO", "android.permission.CAMERA") +
-            CarCtl.PERMS.map { "android.permission.$it" }.filter { it.contains("BYDAUTO") }
+            CarCtl.PERMS.map { "android.permission.$it" }.filter { it.contains("BYDAUTO") } +
+            listOf("CAR_ENERGY", "CAR_SPEED", "CAR_POWERTRAIN", "CAR_INFO", "CAR_EXTERIOR_ENVIRONMENT", "CAR_MILEAGE", "CONTROL_CAR_DOORS", "CONTROL_CAR_WINDOWS", "CONTROL_CAR_CLIMATE").map { "android.car.permission.$it" }
         val antes = perms.count { temPerm(r.app, it) }
         val semUser = sh(r.app, perms.joinToString("; ") { "pm grant $pkg $it" }, 20000)
         val depois1 = perms.count { temPerm(r.app, it) }
@@ -688,6 +699,7 @@ object GoogleScan {
 
     private fun microfone(r: Rel) {
         r.l("Permissão RECORD_AUDIO: ${temPerm(r.app, android.Manifest.permission.RECORD_AUDIO)}")
+        if (android.os.Build.VERSION.SDK_INT >= 31) privacidade(r)
         val tap = MicHub.open(r.app, "varredura")
         if (tap == null) { r.no("Microfone", "microfone (caminho atual)", MicHub.lastInfo.take(140)); return }
         var amostras = 0; var pico = 0
@@ -705,6 +717,53 @@ object GoogleScan {
             pico < 300 -> r.av("Microfone", "microfone (caminho atual)", "áudio muito baixo (pico $pico) — fale perto no teste")
             else -> r.ok("Microfone", "microfone (caminho atual)", "pico $pico")
         }
+    }
+
+    /** Android 12+: chave de privacidade do microfone/câmera (no carro Google pode estar desligada e o app recebe silêncio/preto). */
+    private fun privacidade(r: Rel) {
+        val o = sh(r.app, "dumpsys sensor_privacy | grep -iE 'enabled|sensor|toggle|user' | head -16", 8000)
+        r.l("Privacidade de microfone/câmera do sistema:\n" + o.ifBlank { "(sem informação)" })
+        if (Regex("(?i)(microphone|camera).{0,40}enabled[=: ]+true").containsMatchIn(o)) r.no("Microfone", "chave de privacidade do sistema", "microfone/câmera BLOQUEADOS nas configurações de privacidade do carro")
+    }
+
+    /**
+     * Teste em SEGUNDO PLANO: no uso real (câmera/áudio pelo celular, mapa ao vivo) o app está fechado.
+     * No Android 14 o sistema pode cortar microfone/câmera/localização de app em segundo plano — então
+     * repete os testes com o app fora da tela e compara.
+     */
+    @SuppressLint("MissingPermission")
+    fun testeSegundoPlano(ctx: Context): String {
+        val r = Rel(ctx.applicationContext)
+        val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val imp = try { am.runningAppProcesses?.firstOrNull { it.pid == android.os.Process.myPid() }?.importance ?: -1 } catch (_: Throwable) { -1 }
+        val fundo = imp > android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        r.l("Importância do processo agora: $imp (${if (fundo) "app FORA da tela ✓" else "app ainda NA TELA — o teste de segundo plano não vale; aperte Home da próxima vez"})")
+        r.sec("MICROFONE (segundo plano)"); try { microfone(r) } catch (t: Throwable) { r.l(err(t)) }
+        r.sec("CÂMERA (segundo plano)")
+        try {
+            val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+            val avm = try { LiveCam.listCams() } catch (_: Throwable) { emptyList<String>() }
+            r.l("AVMCamera: ${if (avm.isEmpty()) "nenhuma" else avm.joinToString()}")
+            cm.cameraIdList.firstOrNull()?.let { id -> val res = testaCamera2(ctx, cm, id); r.l("Camera2 id $id: $res"); if (res.startsWith("OK")) r.ok("2º plano", "câmera $id em segundo plano") else r.no("2º plano", "câmera $id em segundo plano", res.take(100)) }
+        } catch (t: Throwable) { r.l(err(t)) }
+        r.sec("LOCALIZAÇÃO (segundo plano)")
+        try {
+            val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+            val n = intArrayOf(0); val ht = HandlerThread("bg-loc").apply { start() }
+            val lst = object : LocationListener {
+                override fun onLocationChanged(l: Location) { n[0]++ }
+                @Deprecated("") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            val prov = if (lm.allProviders.contains(LocationManager.GPS_PROVIDER)) LocationManager.GPS_PROVIDER else lm.allProviders.first()
+            lm.requestLocationUpdates(prov, 1000L, 0f, lst, ht.looper); SystemClock.sleep(12000); lm.removeUpdates(lst); ht.quitSafely()
+            r.l("$prov: ${n[0]} posição(ões) em 12 s com o app fora da tela")
+            if (n[0] >= 3) r.ok("2º plano", "localização em segundo plano") else r.no("2º plano", "localização em segundo plano", "${n[0]} posições")
+        } catch (t: Throwable) { r.l(err(t)) }
+        val head = "================ TESTE EM SEGUNDO PLANO (app fora da tela) ================\n" +
+            r.resumo.joinToString("\n") { "${it.status} ${it.item}${if (it.detalhe.isNotBlank()) " — ${it.detalhe}" else ""}" } + "\n"
+        return head + r.sb.toString()
     }
 
     // ---------------------------------------------------------------- localização
