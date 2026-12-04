@@ -907,7 +907,7 @@ function tz2(n){return (n<10?'0':'')+n;}
 function tHms(ms){var d=new Date(ms);return tz2(d.getHours())+':'+tz2(d.getMinutes())+':'+tz2(d.getSeconds());}
 function tripData(ms){var d=new Date(ms);var dd=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()];return dd+' '+tz2(d.getDate())+'/'+tz2(d.getMonth()+1);}
 function tripHora(ms){var d=new Date(ms);return tz2(d.getHours())+':'+tz2(d.getMinutes());}
-function tripDur(ms){var m=Math.round(ms/60000);if(m<1)return '<1 min';if(m<60)return m+' min';return Math.floor(m/60)+'h'+tz2(m%60);}
+function tripDur(ms){var m=Math.round(ms/60000);if(m<1)return '<1 min';if(m<60)return m+' min';var h=Math.floor(m/60),mm=m%60;return h+' h'+(mm>0?' '+mm+' min':'');}
 function loadTrips(i){var c=CARS[i];if(!c)return;var el=$('trips-'+i);if(!el)return;
  el.innerHTML='<div class="mut" style="padding:12px 10px;font-size:13px">Carregando percursos…</div>';
  api('/c/api/trips?car='+encodeURIComponent(c.id)).then(function(r){TRIPS[i]=r.trips||[];renderTrips(i);}).catch(function(x){el.innerHTML='<div class="mut" style="padding:12px 10px;font-size:13px">Não consegui carregar os percursos agora.</div>';});}
@@ -937,13 +937,14 @@ function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];v
  var f=TFILT[i]||{};var ws=null,we=null;
  if(f.mode==='day'&&f.day){var dp=f.day.split('-'),fp=(f.from||'00:00').split(':'),tp=(f.to||'23:59').split(':');
   ws=new Date(+dp[0],+dp[1]-1,+dp[2],+fp[0],+fp[1],0,0).getTime();we=new Date(+dp[0],+dp[1]-1,+dp[2],+tp[0],+tp[1],59,999).getTime();}
- var idx=[];for(var k=0;k<ts.length;k++){var t=ts[k];if(ws!=null){if(!(t.start<we&&t.end>ws))continue;}idx.push(k);}
- if(!idx.length){el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso nesse período.</div>';return;}
+ var selMode=(CARS[i]&&CARS[i].tripMode==='acc')?'acc':'move';
+ var idx=[];for(var k=0;k<ts.length;k++){var t=ts[k];if((t.mode||'move')!==selMode)continue;if(ws!=null){if(!(t.start<we&&t.end>ws))continue;}idx.push(k);}
+ if(!idx.length){el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso '+(selMode==='acc'?'por ignição':'por viagem')+(f.mode==='day'?' nesse período':'')+'.</div>';return;}
  var expanded=!!f.expanded;var showN=expanded?idx.length:Math.min(5,idx.length);var h=bar;
  for(var z=0;z<showN;z++){var k=idx[z];var t=ts[k];
   var km=(t.km!=null?t.km:(t.distKm!=null?t.distKm:null));
   var cons=(km!=null&&t.kwh!=null&&km>0.5)?(t.kwh/km*100):null;
-  h+='<div class="trow" onclick="showTrip('+i+','+k+')" style="padding:11px 12px;border:1px solid var(--bd);border-radius:12px;margin-bottom:8px;cursor:pointer;background:var(--s2)">'+
+  h+='<div class="trow" data-tk="'+k+'" onclick="showTrip('+i+','+k+')" style="padding:11px 12px;border:1px solid var(--bd);border-radius:12px;margin-bottom:8px;cursor:pointer;background:var(--s2)">'+
    '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">'+
     '<b style="font-size:14px">'+tripData(t.start)+'</b>'+
     '<span style="color:var(--ac);font-weight:700;font-size:14px">'+(km!=null?nb(km,1)+' km':'—')+'</span></div>'+
@@ -956,8 +957,7 @@ function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];v
  el.innerHTML=h;}
 function showTrip(i,k){var ts=TRIPS[i]||[];var t=ts[k];var mp=$('tmap-'+i);if(!mp)return;
  var rows=$('trips-'+i)?$('trips-'+i).getElementsByClassName('trow'):[];
- for(var z=0;z<rows.length;z++)rows[z].style.borderColor='var(--bd)';
- if(rows[k])rows[k].style.borderColor='var(--ac)';
+ for(var z=0;z<rows.length;z++)rows[z].style.borderColor=(rows[z].getAttribute('data-tk')==String(k)?'var(--ac)':'var(--bd)');
  var sl=$('tslider-'+i);
  if(!t||!t.pts||t.pts.length<2){mp.style.height='0';mp.innerHTML='<div class="mut" style="padding:10px;font-size:12px">Esse percurso não tem trajeto de GPS registrado.</div>';mp.style.height='44px';if(sl)sl.innerHTML='';return;}
  loadLeaflet(function(){
@@ -983,8 +983,8 @@ function showTrip(i,k){var ts=TRIPS[i]||[];var t=ts[k];var mp=$('tmap-'+i);if(!m
   // marcador que desliza pela rota conforme a barra de tempo
   M.scrub=L.circleMarker(pts[0],{radius:8,color:'#04201D',fillColor:'#f2c25b',fillOpacity:1,weight:3}).addTo(M.map);
   TSCRUB[i]={pts:pts,times:times,marker:M.scrub};
-  var fit=function(){try{M.map.invalidateSize();M.map.fitBounds(grp.getBounds().pad(0.15));}catch(e){}};
-  fit();setTimeout(fit,180);
+  var fit=function(){try{M.map.invalidateSize(true);var b=grp.getBounds();if(b&&b.isValid())M.map.fitBounds(b.pad(0.15));}catch(e){}};
+  fit();setTimeout(fit,120);setTimeout(fit,400);setTimeout(fit,900);
   if(sl)sl.innerHTML='<div style="padding:2px 2px 0"><input type="range" min="0" max="1000" value="0" oninput="tripScrub('+i+',this.value)" style="width:100%"><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mu);margin-top:2px"><span>'+tHms(times[0])+'</span><b id="tslbl-'+i+'" style="color:var(--ac)">'+tHms(times[0])+'</b><span>'+tHms(times[n-1])+'</span></div></div>';
   try{mp.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(e){}
  });}

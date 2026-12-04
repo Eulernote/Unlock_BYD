@@ -70,23 +70,13 @@ export class CarHub {
     // zerou: recarrega do armazenamento ANTES de mesclar, senão uma posição sozinha apagaria o resto.
     try{
       if(!this._batx) this._batx = (await this.ctx.storage.get('batx')) || {};
-      const prev = this._batx;
-      const prevSoc = num(prev.soc), prevOdo = num(prev.odo), prevOdoTs = num(prev.odoTs);
       const snap = Object.assign({}, this._batx);
       ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
       snap.ts = now;
-      // Acumuladores de VIDA p/ Trip A/B (o painel guarda a base no "zerar" e mostra o delta).
-      // Bateria usada = soma só das QUEDAS de soc (carregar não desconta → pode passar de 100%).
-      let socUsedLife = num(prev.socUsedLife) || 0, driveMsLife = num(prev.driveMsLife) || 0;
-      const mSoc = num(m.soc), mOdo = num(m.odo);
-      if(mSoc != null && prevSoc != null && mSoc < prevSoc) socUsedLife += (prevSoc - mSoc);
-      if(mOdo != null){
-        // Tempo dirigindo = intervalos entre leituras de odômetro em que o carro andou (teto 10 min/leitura).
-        if(prevOdo != null && prevOdoTs != null && mOdo > prevOdo){ const dt = now - prevOdoTs; if(dt > 0 && dt <= 600000) driveMsLife += dt; }
-        snap.odoTs = now;
-      } else { snap.odoTs = prevOdoTs != null ? prevOdoTs : now; }
-      snap.socUsedLife = socUsedLife;
-      snap.driveMsLife = driveMsLife;
+      // Acumuladores de VIDA (bateria usada / tempo dirigindo) p/ Trip A/B — contados NO CARRO (mesmo
+      // offline) e reportados aqui; o painel guarda a base no "zerar" e mostra o delta. Só guarda.
+      { const sl = num(m.socUsedLife); if(sl != null) snap.socUsedLife = sl; }
+      { const dl = num(m.driveMsLife); if(dl != null) snap.driveMsLife = dl; }
       this._batx = snap;
       this.ctx.storage.put('batx', snap);
     }catch(e){}

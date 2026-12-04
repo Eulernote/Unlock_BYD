@@ -354,6 +354,7 @@ async function handle(request, env){
         distKm: (b.distKm!=null && isFinite(b.distKm)) ? Number(b.distKm) : null,
         socUsed: (b.socUsed!=null && isFinite(b.socUsed)) ? Number(b.socUsed) : null,
         kwh: (b.kwh!=null && isFinite(b.kwh)) ? Number(b.kwh) : null,
+        mode: (b.mode === 'acc' ? 'acc' : (b.mode === 'move' ? 'move' : null)),   // modo em que foi gravado
         pts: pts
       };
       try {
