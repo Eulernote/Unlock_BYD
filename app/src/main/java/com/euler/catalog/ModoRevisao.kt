@@ -107,6 +107,16 @@ object ModoRevisao {
         }
         restaurarWallpaper(app)
         prefs(app).edit().putBoolean("on", false).remove("hidden").apply()
+        // A BYD zera o início automático ao reexibir e os appops nem sempre colam (microG/Equalizer).
+        // Então, além do caminho programático acima, espera 3 s e abre a tela de início automático da
+        // BYD pra conferir/ligar os 3 apps (Upgrade Lab + microG + Equalizer) pela UI — o jeito que cola.
+        try {
+            if (Store.autostartAllowed(app) && AutostartService.isEnabled(app)) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    try { AutostartService.requestEnable(app) } catch (_: Throwable) {}
+                }, 3000)
+            }
+        } catch (_: Throwable) {}
         return "modo revisão desligado — $devolvidos app(s) de volta, papel de parede restaurado"
     }
 

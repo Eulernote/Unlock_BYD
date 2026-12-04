@@ -101,50 +101,48 @@ class AutostartService : AccessibilityService() {
     private fun tryToggle() {
         val root = rootInActiveWindow ?: return
         val dump = StringBuilder()
-        val me = packageName
-        val label = getString(R.string.app_name)
+        val alvos = AutostartService.targets
+        if (alvos.isEmpty()) { finish(false); return }
 
-        // 1) Nó de texto do nosso app que esteja desenhado na tela (bounds válidos).
-        val textNode = findOnScreenLabel(root, label, me, dump)
-        if (textNode == null) {
-            // Não está visível: rola pra baixo e espera o próximo evento.
-            attempts++
-            if (attempts <= MAX_SCROLLS) {
-                findScrollable(root)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        // Varre os alvos ainda não resolvidos que estejam VISÍVEIS. Resolve de uma vez os que já estão
+        // certos (switch desligado = inicia com o carro) e clica no máximo UM por passada (o clique muda
+        // a tela e dispara novo evento, que re-varre a mesma posição).
+        var clicked = false
+        for ((pkg, label) in alvos) {
+            if (AutostartService.done.contains(pkg)) continue
+            val textNode = findOnScreenLabel(root, label, pkg, dump) ?: continue
+            val textRect = Rect().also { textNode.getBoundsInScreen(it) }
+            val sw = findSwitchOnRow(root, textRect, dump) ?: continue
+            // Tela "Desativar inicialização automática": switch LIGADO = autostart DESLIGADO.
+            if (sw.isChecked) {
+                val target = if (sw.isClickable) sw else clickableAncestor(sw) ?: sw
+                val ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                lastResult = "ligando início automático de \"$label\" (clique ${if (ok) "ok" else "falhou"})"
+                if (ok) { AutostartService.done.add(pkg); clicked = true; break }
             } else {
-                lastResult = "não achei a linha do app visível após rolar ${MAX_SCROLLS}x"
-                lastDump = dump.toString().take(6000)
-                finish(false)
+                AutostartService.done.add(pkg)
+                lastResult = "\"$label\" já inicia com o carro"
             }
-            return
         }
 
-        val textRect = Rect().also { textNode.getBoundsInScreen(it) }
+        // Todos resolvidos (instalados) → fecha.
+        if (AutostartService.done.size >= alvos.size) { lastDump = dump.toString().take(6000); finish(true); return }
+        // Clicou um: aguarda o evento de mudança de tela pra continuar.
+        if (clicked) return
 
-        // 2) Switch/checkable da MESMA linha (centro vertical próximo ao do texto).
-        val sw = findSwitchOnRow(root, textRect, dump)
-        if (sw == null) {
-            lastResult = "achei a linha mas não o botão da linha (ver textos lidos)"
-            lastDump = dump.toString().take(6000)
-            // tenta rolar um pouco, talvez o switch esteja cortado
-            attempts++
-            if (attempts <= MAX_SCROLLS) findScrollable(root)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
-            else finish(false)
-            return
-        }
-
-        // ATENÇÃO: esta tela é "Desativar inicialização automática" — o switch é INVERTIDO.
-        // Switch LIGADO = início automático DESLIGADO. Para HABILITAR, precisamos DESLIGAR o switch.
-        val switchOn = sw.isChecked      // true = início automático está desabilitado
-        if (switchOn) {
-            val target = if (sw.isClickable) sw else clickableAncestor(sw) ?: sw
-            val clicked = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            lastResult = "início automático estava DESLIGADO (switch ligado na tela 'desativar'); " +
-                    "desliguei o switch pra habilitar (clique ${if (clicked) "ok" else "falhou"})"
-            finish(clicked)
+        // Faltam alvos não vistos nesta rolagem → rola pra baixo. A tela abre no topo, então uma
+        // varredura topo→fim cobre tudo; o que não aparecer, não está listado → marca como resolvido.
+        attempts++
+        if (attempts <= MAX_SCROLLS) {
+            val moved = findScrollable(root)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) ?: false
+            if (!moved) { // fim da lista
+                for ((pkg, _) in alvos) AutostartService.done.add(pkg)
+                lastDump = dump.toString().take(6000)
+                finish(true)
+            }
         } else {
-            lastResult = "início automático já habilitado (switch da linha desligado)"
-            finish(true)
+            lastDump = dump.toString().take(6000)
+            finish(AutostartService.done.isNotEmpty())
         }
     }
 
@@ -235,6 +233,25 @@ class AutostartService : AccessibilityService() {
         @Volatile var armed = false
         @Volatile var lastResult = "(ainda não rodou)"
         @Volatile var lastDump = ""
+        // Fila de apps a verificar na tela de início automático (pacote → nome exibido). Resolvida em
+        // requestEnable só com os que estão instalados; `done` marca os já acertados nesta passada.
+        @Volatile var targets: List<Pair<String, String>> = emptyList()
+        val done = java.util.Collections.synchronizedSet(HashSet<String>())
+
+        /** Upgrade Lab + microG + Equalizer, só os instalados, com o rótulo real que aparece na tela. */
+        private fun buildTargets(ctx: Context): List<Pair<String, String>> {
+            val pm = ctx.packageManager
+            val wanted = listOf(ctx.packageName, "app.revanced.android.gms", "com.jazibkhan.equalizer")
+            val out = ArrayList<Pair<String, String>>()
+            for (p in wanted) {
+                try {
+                    val ai = pm.getApplicationInfo(p, 0)
+                    val label = (pm.getApplicationLabel(ai)?.toString() ?: p).trim()
+                    out.add(p to label)
+                } catch (_: Exception) { /* não instalado → pula */ }
+            }
+            return out
+        }
 
         private const val MAX_SCROLLS = 12
         private const val MAX_AUTO_TRIES = 8
@@ -259,6 +276,8 @@ class AutostartService : AccessibilityService() {
 
         /** Abre a tela de início automático da BYD e arma o serviço pra ligar o botão da nossa linha. */
         fun requestEnable(ctx: Context) {
+            targets = buildTargets(ctx)
+            done.clear()
             // Marcado como ligado, mas o sistema não reconectou o serviço (ex.: logo após atualizar):
             // sem isso a tela da BYD abre e ninguém liga o botão.
             if (instance == null && isEnabled(ctx)) {
