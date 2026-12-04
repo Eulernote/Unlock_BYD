@@ -64,20 +64,37 @@ object Wallpaper {
         return "$r | reserva: " + abrirGaleria(app, uri)
     }
 
-    /** Aplica via WallpaperManager padrão (home + bloqueio), escalando pro tamanho da tela. */
+    /** Aplica via WallpaperManager padrão (home + bloqueio). Faz center-crop pra proporção da
+     *  tela (sem distorcer). A tela do Dolphin Mini gira: usamos o maior lado como alvo e deixamos
+     *  o sistema recortar ao girar. */
     fun aplicarPadrao(ctx: Context, bytes: ByteArray): String {
         val wm = WallpaperManager.getInstance(ctx.applicationContext)
         val raw = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return "imagem inválida"
         val dm = ctx.resources.displayMetrics
-        val w = Math.max(if (wm.desiredMinimumWidth > 0) wm.desiredMinimumWidth else 0, dm.widthPixels)
-        val h = Math.max(if (wm.desiredMinimumHeight > 0) wm.desiredMinimumHeight else 0, dm.heightPixels)
-        val bmp = try { if (w > 0 && h > 0) Bitmap.createScaledBitmap(raw, w, h, true) else raw } catch (_: Throwable) { raw }
+        // alvo = tela atual (cobrindo os dois lados caso a tela gire)
+        val sw = Math.max(dm.widthPixels, if (wm.desiredMinimumWidth > 0) wm.desiredMinimumWidth else 0)
+        val sh = Math.max(dm.heightPixels, if (wm.desiredMinimumHeight > 0) wm.desiredMinimumHeight else 0)
+        val tw = if (sw > 0) sw else raw.width
+        val th = if (sh > 0) sh else raw.height
+        val bmp = try { centerCrop(raw, tw, th) } catch (_: Throwable) { raw }
         return try {
             if (Build.VERSION.SDK_INT >= 24) wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK)
             else @Suppress("DEPRECATION") wm.setBitmap(bmp)
             try { wm.forgetLoadedWallpaper() } catch (_: Throwable) {}
             "papel de parede aplicado (${bmp.width}x${bmp.height})"
         } catch (t: Throwable) { "erro ao aplicar padrão: ${t.javaClass.simpleName} ${t.message}" }
+    }
+
+    /** Recorta a imagem no centro pra preencher tw×th preservando a proporção (sem esticar). */
+    private fun centerCrop(src: Bitmap, tw: Int, th: Int): Bitmap {
+        if (tw <= 0 || th <= 0) return src
+        val scale = Math.max(tw.toFloat() / src.width, th.toFloat() / src.height)
+        val sw = Math.round(src.width * scale)
+        val sh = Math.round(src.height * scale)
+        val scaled = Bitmap.createScaledBitmap(src, Math.max(sw, tw), Math.max(sh, th), true)
+        val x = Math.max(0, (scaled.width - tw) / 2)
+        val y = Math.max(0, (scaled.height - th) / 2)
+        return Bitmap.createBitmap(scaled, x, y, Math.min(tw, scaled.width), Math.min(th, scaled.height))
     }
 
     /** Abre a nossa foto do álbum na galeria da BYD (ImageShowActivity exportada) pra aplicar com 1 toque. */
