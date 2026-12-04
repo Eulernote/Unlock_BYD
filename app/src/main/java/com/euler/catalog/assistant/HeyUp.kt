@@ -26,11 +26,15 @@ object HeyUp {
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("ubyd_heyup", Context.MODE_PRIVATE)
 
-    /** Ligado por padrão: assim que tiver microfone, o Hey Up responde sozinho nos testes. */
-    fun habilitado(ctx: Context): Boolean = prefs(ctx).getBoolean("sempre", true)
+    /**
+     * v169: DESLIGADO por padrão. Só liga quando alguém aperta "Ligar Hey Up" (carro novo ou atualizado
+     * vem desligado). Chave nova de propósito: quem estava com o "sempre" antigo ligado volta desligado.
+     */
+    private const val K_SEMPRE = "sempre_v169"
+    fun habilitado(ctx: Context): Boolean = prefs(ctx).getBoolean(K_SEMPRE, false)
 
     fun setHabilitado(ctx: Context, v: Boolean) {
-        prefs(ctx).edit().putBoolean("sempre", v).apply()
+        prefs(ctx).edit().putBoolean(K_SEMPRE, v).apply()
         if (v) ligar(ctx) else desligar()
     }
 

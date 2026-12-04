@@ -1,0 +1,21 @@
+name: checar-compilacao
+# Só COMPILA o código (sem gerar/publicar APK). Serve para conferir mudanças acumuladas
+# numa branch de trabalho antes de virar versão de teste. Nada vai para os carros.
+on:
+  push:
+    branches: [ v169-wip ]
+  workflow_dispatch:
+
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Compilar Kotlin (debug)
+        run: |
+          chmod +x gradlew
+          ./gradlew compileDebugKotlin --no-daemon --stacktrace

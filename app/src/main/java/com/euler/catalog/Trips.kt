@@ -59,30 +59,41 @@ object Trips {
     fun socUsedLife(ctx: Context): Double = try { p(ctx).getFloat(VIDA_SOC, 0f).toDouble() } catch (_: Throwable) { 0.0 }
     fun driveMsLife(ctx: Context): Long = try { p(ctx).getLong(VIDA_MS, 0L) } catch (_: Throwable) { 0L }
 
-    /** Modo de gravação escolhido pelo cliente (vem do painel via resposta do /api/pos). */
+    /**
+     * v169: o carro grava os DOIS modos ao mesmo tempo, cada um com seu percurso em andamento:
+     *   "move" (anda→para: parado 5 min fecha) e "acc" (liga→desliga: fecha no ACC_OFF).
+     * O botão "Por viagem / Por ignição" do app do cliente passa a ser só o filtro da lista.
+     * (Antes o carro gravava só no modo escolhido, por isso a aba de ignição ficava vazia.)
+     * setModo fica só para compatibilidade com a resposta do /api/pos.
+     */
     fun setModo(ctx: Context, m: String) {
         try {
             val v = if (m == "acc") "acc" else "move"
             if (p(ctx).getString(MODE, "move") != v) p(ctx).edit().putString(MODE, v).apply()
         } catch (_: Throwable) {}
     }
-    private fun modo(ctx: Context) = try { p(ctx).getString(MODE, "move") ?: "move" } catch (_: Throwable) { "move" }
 
-    /** Ignição do carro (ACC_ON/ACC_OFF), só usada no modo "acc": abre/fecha o percurso. */
+    private val MODOS = arrayOf("move", "acc")
+    private fun kCur(m: String) = if (m == "acc") "trip_cur_acc" else CUR
+    private fun kSeedLat(m: String) = if (m == "acc") "trip_seed_lat_acc" else SEED_LAT
+    private fun kSeedLng(m: String) = if (m == "acc") "trip_seed_lng_acc" else SEED_LNG
+    private const val ACC_PARADA_MS = 30 * 60_000L  // ignição: se ficar 30 min parado sem ACC_OFF, fecha mesmo assim
+
+    /** Ignição do carro (ACC_ON/ACC_OFF): abre/fecha o percurso do modo "acc". */
     fun onAcc(ctx: Context, on: Boolean) {
         try {
-            if (modo(ctx) != "acc") return
-            val cur = curTrip(ctx)
+            val m = "acc"
+            val cur = curTrip(ctx, m)
             if (on) {
                 if (cur == null) {
                     val pr = p(ctx)
-                    val sLat = pr.getFloat(SEED_LAT, Float.NaN); val sLng = pr.getFloat(SEED_LNG, Float.NaN)
-                    salvarCur(ctx, abrir(ctx,
+                    val sLat = pr.getFloat(kSeedLat(m), Float.NaN); val sLng = pr.getFloat(kSeedLng(m), Float.NaN)
+                    salvarCur(ctx, m, abrir(ctx,
                         if (sLat.isNaN()) Double.NaN else sLat.toDouble(),
                         if (sLng.isNaN()) Double.NaN else sLng.toDouble(),
                         System.currentTimeMillis()))
                 }
-            } else if (cur != null) fechar(ctx, cur)
+            } else if (cur != null) fechar(ctx, m, cur)
         } catch (_: Throwable) {}
     }
 
@@ -95,17 +106,18 @@ object Trips {
             if (t.has("soc")) e.putFloat(LAST_SOC, t.optDouble("soc").toFloat())
             if (t.has("kwh")) e.putFloat(LAST_KWH, t.optDouble("kwh").toFloat())
             e.apply()
-            val cur = curTrip(ctx)
-            if (cur == null) { enviarPendentes(ctx); return }
-            if (t.has("odo")) cur.put("endOdo", t.optDouble("odo"))
-            if (t.has("soc")) cur.put("endSoc", t.optDouble("soc"))
-            if (t.has("kwh")) cur.put("endKwh", t.optDouble("kwh"))
-            salvarCur(ctx, cur)
+            for (m in MODOS) {
+                val cur = curTrip(ctx, m) ?: continue
+                if (t.has("odo")) cur.put("endOdo", t.optDouble("odo"))
+                if (t.has("soc")) cur.put("endSoc", t.optDouble("soc"))
+                if (t.has("kwh")) cur.put("endKwh", t.optDouble("kwh"))
+                salvarCur(ctx, m, cur)
+            }
             enviarPendentes(ctx)
         } catch (_: Throwable) {}
     }
 
-    /** Posição ao vivo: detecta movimento, abre/atualiza/fecha o percurso e monta a rota. */
+    /** Posição ao vivo: detecta movimento, abre/atualiza/fecha os percursos (dos 2 modos) e monta a rota. */
     fun onPos(ctx: Context, lat: Double, lng: Double, spd: Double, acc: Double) {
         try {
             if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) return
@@ -120,51 +132,57 @@ object Trips {
                 if (movendo && pts0 > 0L) { val dt = agora - pts0; if (dt in 1..60000L) pr.edit().putLong(VIDA_MS, pr.getLong(VIDA_MS, 0L) + dt).apply() }
                 pr.edit().putFloat(VIDA_LAT, lat.toFloat()).putFloat(VIDA_LNG, lng.toFloat()).putLong(VIDA_TS, agora).apply()
             }
-            val md = modo(ctx)
-            val cur = curTrip(ctx)
-            if (cur == null) {
-                val pr = p(ctx)
-                // Abre no movimento nos dois modos (robusto mesmo se o ACC_ON não disparar).
-                // A diferença do modo "acc" é só no fechamento (parada não corta; só desligar).
-                val sLat = pr.getFloat(SEED_LAT, Float.NaN)
-                val sLng = pr.getFloat(SEED_LNG, Float.NaN)
-                if (!sLat.isNaN() && !sLng.isNaN()) {
-                    val d = dist(sLat.toDouble(), sLng.toDouble(), lat, lng)
-                    if (d >= MOVE_M || spd > SPD_MOVE) {
-                        val novo = abrir(ctx, sLat.toDouble(), sLng.toDouble(), agora)
-                        addPonto(novo, lat, lng, agora)
-                        novo.put("distM", d)
-                        novo.put("lastMove", agora)
-                        salvarCur(ctx, novo)
-                        return
-                    }
-                }
-                pr.edit().putFloat(SEED_LAT, lat.toFloat()).putFloat(SEED_LNG, lng.toFloat()).apply()
-                return
-            }
-            // percurso ativo (qualquer modo): acumula pontos
-            val lla = cur.optDouble("lastLat", Double.NaN)
-            if (lla.isNaN()) {
-                addPonto(cur, lat, lng, agora); cur.put("lastMove", agora)
-            } else {
-                val d = dist(lla, cur.optDouble("lastLng", Double.NaN), lat, lng)
-                if (d >= MOVE_M || spd > SPD_MOVE) {
-                    addPonto(cur, lat, lng, agora)
-                    cur.put("distM", cur.optDouble("distM") + d)
-                    cur.put("lastMove", agora)
-                }
-            }
-            // só o modo "move" fecha o percurso por parada; o modo "acc" fecha no ACC_OFF.
-            if (md == "move" && agora - cur.optLong("lastMove") >= PARADA_MS) fechar(ctx, cur)
-            else salvarCur(ctx, cur)
+            for (m in MODOS) try { onPosModo(ctx, m, lat, lng, spd, agora) } catch (_: Throwable) {}
         } catch (_: Throwable) {}
+    }
+
+    private fun onPosModo(ctx: Context, m: String, lat: Double, lng: Double, spd: Double, agora: Long) {
+        val cur = curTrip(ctx, m)
+        if (cur == null) {
+            val pr = p(ctx)
+            // Abre no movimento nos dois modos (robusto mesmo se o ACC_ON não disparar).
+            // A diferença do modo "acc" é só no fechamento (parada curta não corta; só desligar).
+            val sLat = pr.getFloat(kSeedLat(m), Float.NaN)
+            val sLng = pr.getFloat(kSeedLng(m), Float.NaN)
+            if (!sLat.isNaN() && !sLng.isNaN()) {
+                val d = dist(sLat.toDouble(), sLng.toDouble(), lat, lng)
+                if (d >= MOVE_M || spd > SPD_MOVE) {
+                    val novo = abrir(ctx, sLat.toDouble(), sLng.toDouble(), agora)
+                    addPonto(novo, lat, lng, agora)
+                    novo.put("distM", d)
+                    novo.put("lastMove", agora)
+                    salvarCur(ctx, m, novo)
+                    return
+                }
+            }
+            pr.edit().putFloat(kSeedLat(m), lat.toFloat()).putFloat(kSeedLng(m), lng.toFloat()).apply()
+            return
+        }
+        // percurso ativo: acumula pontos
+        val lla = cur.optDouble("lastLat", Double.NaN)
+        if (lla.isNaN()) {
+            addPonto(cur, lat, lng, agora); cur.put("lastMove", agora)
+        } else {
+            val d = dist(lla, cur.optDouble("lastLng", Double.NaN), lat, lng)
+            if (d >= MOVE_M || spd > SPD_MOVE) {
+                addPonto(cur, lat, lng, agora)
+                cur.put("distM", cur.optDouble("distM") + d)
+                cur.put("lastMove", agora)
+            }
+        }
+        val parada = agora - cur.optLong("lastMove")
+        // "move" fecha por parada de 5 min; "acc" fecha no ACC_OFF (ou 30 min parado, de segurança).
+        if ((m == "move" && parada >= PARADA_MS) || (m == "acc" && parada >= ACC_PARADA_MS)) fechar(ctx, m, cur)
+        else salvarCur(ctx, m, cur)
     }
 
     /** No start do serviço: fecha percurso velho pendurado (power-off) e reenvia o buffer. */
     fun aoIniciar(ctx: Context) {
         try {
-            val cur = curTrip(ctx)
-            if (cur != null && System.currentTimeMillis() - cur.optLong("lastMove") >= STALE_MS) fechar(ctx, cur)
+            for (m in MODOS) {
+                val cur = curTrip(ctx, m)
+                if (cur != null && System.currentTimeMillis() - cur.optLong("lastMove") >= STALE_MS) fechar(ctx, m, cur)
+            }
             enviarPendentes(ctx)
         } catch (_: Throwable) {}
     }
@@ -195,7 +213,7 @@ object Trips {
     private fun ponto(lat: Double, lng: Double, ms: Long): JSONArray =
         JSONArray().put(round5(lat)).put(round5(lng)).put(ms)
 
-    private fun fechar(ctx: Context, cur: JSONObject) {
+    private fun fechar(ctx: Context, m: String, cur: JSONObject) {
         try {
             val pr = p(ctx)
             val end = cur.optLong("lastMove")
@@ -203,21 +221,23 @@ object Trips {
             if (!cur.has("endOdo")) pr.getFloat(LAST_ODO, Float.NaN).let { if (!it.isNaN()) cur.put("endOdo", it.toDouble()) }
             if (!cur.has("endSoc")) pr.getFloat(LAST_SOC, Float.NaN).let { if (!it.isNaN()) cur.put("endSoc", it.toDouble()) }
             if (!cur.has("endKwh")) pr.getFloat(LAST_KWH, Float.NaN).let { if (!it.isNaN()) cur.put("endKwh", it.toDouble()) }
-            limparCur(ctx)
+            limparCur(ctx, m)
             // atualiza a semente p/ a posição final (parada)
-            pr.edit().putFloat(SEED_LAT, cur.optDouble("lastLat").toFloat()).putFloat(SEED_LNG, cur.optDouble("lastLng").toFloat()).apply()
+            if (cur.has("lastLat")) pr.edit().putFloat(kSeedLat(m), cur.optDouble("lastLat").toFloat()).putFloat(kSeedLng(m), cur.optDouble("lastLng").toFloat()).apply()
             val distM = cur.optDouble("distM")
             val durMs = end - cur.optLong("start")
             if (distM < MIN_DIST_M && durMs < MIN_DUR_MS) return // percurso insignificante, descarta
-            enfileirar(ctx, montarResumo(ctx, cur))
+            if (m == "acc" && distM < 100.0) return               // ligou e desligou sem sair do lugar
+            enfileirar(ctx, montarResumo(ctx, m, cur))
             enviarPendentes(ctx)
-        } catch (_: Throwable) { limparCur(ctx) }
+        } catch (_: Throwable) { limparCur(ctx, m) }
     }
 
-    private fun montarResumo(ctx: Context, cur: JSONObject): JSONObject {
+    private fun montarResumo(ctx: Context, m: String, cur: JSONObject): JSONObject {
         val o = JSONObject()
         o.put("id", Store.carId(ctx))
-        o.put("tid", cur.optLong("start"))
+        // tid do modo ignição desloca 1 ms p/ nunca colidir com o percurso "move" que abriu no mesmo instante
+        o.put("tid", cur.optLong("start") + (if (m == "acc") 1L else 0L))
         o.put("start", cur.optLong("start"))
         o.put("end", cur.optLong("end"))
         o.put("distKm", Math.round(cur.optDouble("distM") / 100.0) / 10.0)
@@ -231,7 +251,7 @@ object Trips {
         val sk = cur.opt("startKwh"); val ek = cur.opt("endKwh")
         if (sk is Number && ek is Number) { val k = ek.toDouble() - sk.toDouble(); if (k in 0.0..500.0) o.put("kwh", Math.round(k * 100) / 100.0) }
         o.put("pts", cur.optJSONArray("pts") ?: JSONArray())
-        o.put("mode", modo(ctx))   // marca o modo em que o percurso foi gravado (move/acc)
+        o.put("mode", m)   // modo em que o percurso foi gravado (move/acc)
         return o
     }
 
@@ -261,15 +281,15 @@ object Trips {
         } catch (_: Throwable) {}
     }
 
-    private fun curTrip(ctx: Context): JSONObject? {
+    private fun curTrip(ctx: Context, m: String): JSONObject? {
         return try {
-            val s = p(ctx).getString(CUR, null) ?: return null
+            val s = p(ctx).getString(kCur(m), null) ?: return null
             JSONObject(s)
         } catch (_: Throwable) { null }
     }
 
-    private fun salvarCur(ctx: Context, o: JSONObject) { p(ctx).edit().putString(CUR, o.toString()).apply() }
-    private fun limparCur(ctx: Context) { p(ctx).edit().remove(CUR).apply() }
+    private fun salvarCur(ctx: Context, m: String, o: JSONObject) { p(ctx).edit().putString(kCur(m), o.toString()).apply() }
+    private fun limparCur(ctx: Context, m: String) { p(ctx).edit().remove(kCur(m)).apply() }
     private fun round5(v: Double) = Math.round(v * 100000.0) / 100000.0
 
     private fun dist(la1: Double, lo1: Double, la2: Double, lo2: Double): Double {

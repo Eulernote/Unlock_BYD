@@ -44,18 +44,23 @@ object AudioMic {
                 //  - fala normal: amplifica até ~2.4x, mas nunca deixa o pico passar de ~28000 (sem clipe);
                 //  - silêncio (pico < GATE): abaixa pra cortar o chiado de fundo.
                 //  - suavização: o ganho caminha devagar entre buffers, sem clique.
-                val GATE = 220; val TETO = 28000.0; val MAXG = 2.4; val PISO = 0.30
+                // v169: mais alto (o cliente só ouvia bem com o celular quase no máximo): teto do ganho
+                // 2,4x -> 4,5x e mínimo de 1,2x (+20%) na fala; o limitador continua segurando o pico.
+                val GATE = 220; val TETO = 30000.0; val MAXG = 4.5; val PISO = 0.30; val MING = 1.2
                 var gain = 1.0
                 while (running && t.open) {
                     val b = t.read(250) ?: continue
                     if (dc.state() != DataChannel.State.OPEN) break
                     var peak = 1
                     for (s in b) { val a = Math.abs(s.toInt()); if (a > peak) peak = a }
-                    val alvo = if (peak < GATE) PISO else Math.min(MAXG, TETO / peak)
+                    val alvo = if (peak < GATE) PISO else Math.max(MING, Math.min(MAXG, TETO / peak))
                     gain += (alvo - gain) * 0.25   // suaviza entre buffers (~60 ms), sem clique
                     val bb = ByteBuffer.allocate(b.size * 2).order(ByteOrder.LITTLE_ENDIAN)
                     for (s in b) {
                         var v = Math.round(s * gain).toInt()
+                        // limitador suave acima de ~0,85 (evita o estalo de clipe quando o ganho sobe)
+                        val av = Math.abs(v)
+                        if (av > 27800) v = (if (v > 0) 1 else -1) * (27800 + ((av - 27800) * 0.25).toInt())
                         if (v > 32767) v = 32767 else if (v < -32768) v = -32768
                         bb.putShort(v.toShort())
                     }

@@ -155,6 +155,37 @@ object ClusterCast {
     private fun resetGeom(ctx: Context, id: Int) {
         if (id < 0) return
         AdbShell.run(ctx, "wm density reset -d $id 2>&1; wm overscan reset -d $id 2>&1", 8000)
+        destravaGiro(ctx, id)
+    }
+
+    /**
+     * v169: TRAVA o cluster em paisagem enquanto um vídeo está nele. O YouTube abria em paisagem e,
+     * 1–2 s depois, pedia retrato (requestedOrientation) e a janela girava — o vídeo seguia tocando,
+     * mas fora da área visível. Com "fixo na rotação do usuário" o Android ignora o pedido do app
+     * naquele display. Comandos do WindowManager do Android 10 (+ o equivalente do 12/13); os que a
+     * ROM não tiver só falham em silêncio. Devolve a saída p/ o diagnóstico.
+     */
+    private fun travaGiro(ctx: Context, id: Int): String = try {
+        AdbShell.run(ctx,
+            "cmd window set-fix-to-user-rotation -d $id enabled 2>&1; " +
+            "cmd window set-user-rotation lock -d $id 0 2>&1; " +
+            "cmd window set-ignore-orientation-request -d $id true 2>&1; " +
+            "wm set-ignore-orientation-request -d $id true 2>&1; echo UBYD_OK", 9000).output.trim().take(300)
+    } catch (_: Throwable) { "" }
+
+    private fun destravaGiro(ctx: Context, id: Int) {
+        try {
+            AdbShell.run(ctx,
+                "cmd window set-fix-to-user-rotation -d $id default 2>&1; " +
+                "cmd window set-user-rotation free -d $id 2>&1; " +
+                "cmd window set-ignore-orientation-request -d $id false 2>&1; echo UBYD_OK", 9000)
+        } catch (_: Throwable) {}
+    }
+
+    private fun ehVideo(pkg: String): Boolean {
+        val p = pkg.lowercase()
+        return p.contains("youtube") || p.contains("video") || p.contains("player") || p.contains("netflix") ||
+            p.contains("tv") || p.contains("iptv") || p.contains("mxtech") || p.contains("vlc")
     }
 
     // ---------- superfície do cluster ----------
@@ -424,6 +455,9 @@ object ClusterCast {
         // Ajusta densidade/letterbox conforme o perfil, ANTES de abrir o app.
         val geom = geomFor(pkg, if (prof.found && prof.w > 0) prof.w else 1280, if (prof.found && prof.h > 0) prof.h else 480)
         applyGeom(ctx, id, prof.w, prof.h, geom)
+        // v169: vídeo (YouTube) não pode girar pra retrato no cluster — trava antes de abrir.
+        val giro = if (ehVideo(pkg)) travaGiro(ctx, id) else ""
+        if (giro.isNotEmpty()) lastGiro = giro
 
         // Move a stack e relança no display do cluster (o que de fato renderiza).
         // IMPORTANTE: NUNCA cold-start (-S) na ida — o vídeo tem que continuar tocando (o usuário
@@ -467,6 +501,9 @@ object ClusterCast {
     /** true se há algo jogado no cluster agora (controle do ícone: jogar x voltar). */
     fun isCasting(): Boolean = lastPkg.isNotEmpty()
 
+    /** Saída dos comandos de trava de rotação da última projeção de vídeo (vai pro diagnóstico). */
+    @Volatile var lastGiro: String = ""
+
     // ---------- diagnóstico (primeiro teste no carro) ----------
 
     /** Relatório pra confirmar, no carro, o código de abertura e o display certos. */
@@ -474,6 +511,7 @@ object ClusterCast {
         val sb = StringBuilder()
 
         // Firmware do carro (ajuda a casar qual variante de cluster usar).
+        if (lastGiro.isNotEmpty()) sb.append("Trava de rotação (última projeção de vídeo):\n  ").append(lastGiro.replace("\n", "\n  ")).append("\n\n")
         sb.append("Firmware / modelo:\n")
         val fw = AdbShell.run(ctx, "getprop ro.build.display.id; getprop ro.build.version.incremental; getprop ro.product.model; getprop | grep -iE 'dilink|byd.*version' | head -6", 8000)
         sb.append(fw.output.lines().filter { it.isNotBlank() }.joinToString("\n") { "  $it" }.ifBlank { "  (vazio)" }).append("\n\n")

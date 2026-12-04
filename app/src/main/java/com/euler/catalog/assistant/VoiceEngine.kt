@@ -49,10 +49,12 @@ class VoiceEngine(
         val channels = 1
         private var pend: ShortArray? = null
         private var off = 0
+        /** v169: passa-alta + ganho automático (mín. +20%) + limitador, antes do reconhecedor. */
+        val prep = VozPrep()
         /** Copia até [n] amostras; espera no máximo ~300 ms. 0 = nada chegou. */
         fun read(buf: ShortArray, o: Int, n: Int): Int {
             var p = pend
-            if (p == null || off >= p.size) { p = tap.read(300) ?: return 0; pend = p; off = 0 }
+            if (p == null || off >= p.size) { p = prep.processa(tap.read(300) ?: return 0); pend = p; off = 0 }
             val k = minOf(n, p.size - off)
             System.arraycopy(p, off, buf, o, k); off += k
             return k
@@ -278,6 +280,74 @@ class VoiceEngine(
         return arr.toString()
     }
 
+    // v169: últimos ~2,5 s de áudio (já tratado) — para conferir a palavra de acordar com o modelo livre
+    private val anel = ShortArray(16000 * 5 / 2)
+    private var anelPos = 0
+    private var anelCheio = false
+    private fun anelPoe(a: ShortArray, n: Int) {
+        for (i in 0 until n) { anel[anelPos] = a[i]; anelPos++; if (anelPos >= anel.size) { anelPos = 0; anelCheio = true } }
+    }
+    private fun anelUltimos(ms: Int): ShortArray {
+        val k = minOf(16 * ms, if (anelCheio) anel.size else anelPos)
+        val out = ShortArray(k)
+        var p = anelPos - k; if (p < 0) p += anel.size
+        for (i in 0 until k) { out[i] = anel[p]; p++; if (p >= anel.size) p = 0 }
+        return out
+    }
+
+    /** Fala livre que "soa" como Hey Up (o modelo pt transcreve de vários jeitos). */
+    private val PARECE_WAKE = Regex("(^|\\s)(h?e[iy]|rei|hei|hey|ei|ai|e|eu|re|rê)\\s*(up|ap|ape|apa|apo|upi|ope|op|ab|abe)(\\s|$)|reape|reup|heyup|eiup|rei ap|hey ap")
+
+    @Volatile var wakeAceitos = 0; private set
+    @Volatile var wakeRecusados = 0; private set
+    @Volatile var ultimaRecusa = ""; private set
+    private var ultimoRelatoRecusa = 0L
+
+    /**
+     * v169: confirma a palavra de acordar em 3 filtros, para parar o disparo à toa:
+     *  1) energia: o trecho tem fala de verdade (acima do ruído medido);
+     *  2) confiança do reconhecedor com gramática (palavra a palavra) ≥ 0,80;
+     *  3) o reconhecedor LIVRE, sobre o mesmo áudio, também ouviu algo parecido com "Hey Up".
+     */
+    private fun confirmaWake(json: String, pick: MicPick): Boolean {
+        var motivo = ""
+        try {
+            val trecho = anelUltimos(1800)
+            var pico = 0.0
+            run { var i = 0; while (i + 320 <= trecho.size) { var s = 0.0; for (j in i until i + 320) { val v = trecho[j] / 32768.0; s += v * v }; val r = sqrt(s / 320); if (r > pico) pico = r; i += 320 } }
+            // o trecho já está com ganho; exige pico bem acima do ruído (também com ganho aplicado)
+            val ruidoG = pick.prep.chaoRuido() * pick.prep.ultimoGanho
+            if (pico < maxOf(ruidoG * 4.0, 0.03)) { motivo = "pouca energia (pico ${"%.3f".format(pico)})"; return recusa(motivo) }
+            val res = try { JSONObject(json).optJSONArray("result") } catch (_: Throwable) { null }
+            if (res != null && res.length() > 0) {
+                var soma = 0.0; var c = 0
+                for (i in 0 until res.length()) { val o = res.optJSONObject(i) ?: continue; val w = o.optString("word"); if (w == "[unk]") continue; soma += o.optDouble("conf", 0.0); c++ }
+                val conf = if (c > 0) soma / c else 0.0
+                if (conf < 0.80) { motivo = "confiança baixa (${"%.2f".format(conf)})"; return recusa(motivo) }
+            }
+            val livre = try {
+                val r = Recognizer(model, OUT_RATE.toFloat())
+                try { r.acceptWaveForm(trecho, trecho.size); textoDe(r.finalResult).lowercase() } finally { r.close() }
+            } catch (_: Throwable) { "" }
+            val limpo = java.text.Normalizer.normalize(livre, java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+            if (limpo.isNotBlank() && !PARECE_WAKE.containsMatchIn(limpo)) { motivo = "modelo livre ouviu \"$livre\""; return recusa(motivo) }
+            wakeAceitos++
+            return true
+        } catch (_: Throwable) { return true }
+    }
+
+    private fun recusa(motivo: String): Boolean {
+        wakeRecusados++
+        ultimaRecusa = motivo
+        CrashLog.stage(ctx, "voz: Hey Up recusado — $motivo")
+        val agora = System.currentTimeMillis()
+        if (agora - ultimoRelatoRecusa > 10 * 60_000L) {   // no máx. 1 relato a cada 10 min no painel
+            ultimoRelatoRecusa = agora
+            Thread { try { com.euler.catalog.CrashReport.teste(ctx, "Hey Up: disparo falso barrado", true, "$motivo · aceitos=$wakeAceitos recusados=$wakeRecusados") } catch (_: Throwable) {} }.start()
+        }
+        return false
+    }
+
     private fun loop() {
         val pick = try { openLiveMic(OWNER_AMBIENT) } catch (_: Throwable) { null }
         if (pick == null) {
@@ -285,7 +355,7 @@ class VoiceEngine(
             Thread { try { com.euler.catalog.CrashReport.send(ctx, "mic", "Hey Up (modo ambiente): ${MicHub.lastInfo}") } catch (_: Throwable) {} }.start()
             return
         }
-        val wake = try { Recognizer(model, OUT_RATE.toFloat(), gramaticaWake()) } catch (e: Throwable) {
+        val wake = try { Recognizer(model, OUT_RATE.toFloat(), gramaticaWake()).also { try { it.setWords(true) } catch (_: Throwable) {} } } catch (e: Throwable) {
             pick.close(); onError("Erro ao criar o reconhecedor: ${e.message}"); return
         }
         val buf = ShortArray(1600)   // 100 ms
@@ -295,10 +365,12 @@ class VoiceEngine(
                 val n = pick.read(buf, 0, buf.size)
                 if (n <= 0) continue
                 val a16 = buf.copyOf(n)
+                anelPoe(a16, n)
                 // Decide SÓ no resultado final (nunca no parcial): o parcial oscila e o reconhecedor
                 // com gramática curta "encaixa" fala de fundo (rádio) na palavra de acordar → disparava à toa.
                 if (!wake.acceptWaveForm(a16, a16.size)) continue
-                val bruto = textoDe(wake.result).lowercase()
+                val json = wake.result
+                val bruto = textoDe(json).lowercase()
                 try { wake.reset() } catch (_: Throwable) {}
                 if (bruto.isBlank()) continue
                 val limpo = bruto.replace("[unk]", " ").replace(Regex("\\s+"), " ").trim()
@@ -307,7 +379,7 @@ class VoiceEngine(
                 // Só acorda se a fala FINAL for curta (até 3 palavras) E contiver a palavra de acordar
                 // como palavra isolada — assim uma frase inteira do rádio não dispara.
                 val bateu = WAKE.any { val w = it.trim(); limpo == w || limpo.startsWith("$w ") || limpo.endsWith(" $w") || limpo.contains(" $w ") }
-                if (bateu && nPalavras <= 3) {
+                if (bateu && nPalavras <= 3 && confirmaWake(json, pick)) {
                     onWake()
                     val comando = capturarComando(pick, buf)
                     if (comando.isNotBlank()) onText(comando)
