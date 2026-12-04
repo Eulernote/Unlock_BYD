@@ -376,6 +376,18 @@ export async function handleClient(request, env, p, H){
     return H.json({trips: trips});
   }
 
+  // v169: limpar o histórico de percursos de UM modo (move = por viagem, acc = por ignição)
+  if(p === '/c/api/trips-clear' && request.method === 'POST'){
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.car || ''), mode = (b.mode === 'acc' ? 'acc' : 'move');
+    const m = await getMon(env, id);
+    if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0) return H.json({error:'unauth'}, 401);
+    const arr = (await env.KV.get('trips:'+id, {type:'json'})) || [];
+    const rest = arr.filter(t => (t.mode || 'move') !== mode);
+    await env.KV.put('trips:'+id, JSON.stringify(rest), {expirationTtl: 15552000});
+    return H.json({ok:true, removed: arr.length - rest.length, trips: rest});
+  }
+
   if(p === '/c/api/trip-mode' && request.method === 'POST'){
     const b = await request.json().catch(() => ({}));
     const id = String(b.car || ''), mode = (b.mode === 'acc' ? 'acc' : 'move');
@@ -902,7 +914,10 @@ function fillMapa(i,b){var mp=$('map-'+i);if(!mp||b.lat==null||b.lng==null)retur
  });
 }
 /* Histórico de deslocamentos: lista de percursos + trajeto no mapa escuro */
-var TRIPS={},TMAP={},TFILT={},TSCRUB={};
+var TRIPS={},TMAP={},TFILT={},TSCRUB={},TSEL={};
+function ensureMapCss(){if($('ulmapcss'))return;var st=document.createElement('style');st.id='ulmapcss';
+ st.textContent='.ulmap .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.82)}.ulmap .leaflet-control-zoom a{background:var(--s2);color:var(--tx);border-color:var(--bd)}.ulmap .leaflet-control-attribution{background:rgba(10,12,16,.7);color:var(--mu)}.ulmap .leaflet-control-attribution a{color:var(--ac)}';
+ document.head.appendChild(st);}
 function tz2(n){return (n<10?'0':'')+n;}
 function tHms(ms){var d=new Date(ms);return tz2(d.getHours())+':'+tz2(d.getMinutes())+':'+tz2(d.getSeconds());}
 function tripData(ms){var d=new Date(ms);var dd=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()];return dd+' '+tz2(d.getDate())+'/'+tz2(d.getMonth()+1);}
@@ -914,7 +929,7 @@ function loadTrips(i){var c=CARS[i];if(!c)return;var el=$('trips-'+i);if(!el)ret
 function tripModeBar(i){var md=(CARS[i]&&CARS[i].tripMode==='acc')?'acc':'move';
  var mk=function(m,lbl){var on=md===m;return '<button onclick="setTripMode('+i+',\\''+m+'\\')" style="flex:1;padding:8px;border:1px solid '+(on?'var(--ac)':'var(--bd)')+';border-radius:9px;background:'+(on?'var(--ac)':'var(--s2)')+';color:'+(on?'#04201D':'var(--tx)')+';font-weight:'+(on?700:500)+';font-size:12px;cursor:pointer">'+lbl+'</button>';};
  return '<div style="display:flex;gap:6px;margin:2px 0 6px">'+mk('move','Por viagem')+mk('acc','Por ignição')+'</div>'+
-  '<div class="mut" style="font-size:11px;margin-bottom:12px;line-height:1.4">'+(md==='acc'?'Um percurso a cada vez que o carro liga até desligar.':'Um percurso a cada vez que o carro anda e para (paradas curtas não cortam).')+'</div>';}
+  '<div class="mut" style="font-size:11px;margin-bottom:12px;line-height:1.4">'+(md==='acc'?'Um percurso a cada vez que o carro liga até desligar.':'Um percurso a cada vez que o carro anda e para (paradas curtas não cortam).')+' O carro grava os dois modos ao mesmo tempo; aqui você escolhe qual ver.'+'</div>';}
 function setTripMode(i,md){var c=CARS[i];if(!c)return;c.tripMode=md;renderTrips(i);api('/c/api/trip-mode',{car:c.id,mode:md}).catch(function(x){alert(x.message||'Não consegui salvar o modo agora.');});}
 function tripFilterBar(i){var f=TFILT[i]||{mode:'all'};
  var mk=function(mode,lbl){var on=(f.mode||'all')===mode;return '<button onclick="setTripFilterMode('+i+',\\''+mode+'\\')" style="flex:1;padding:7px;border:1px solid '+(on?'var(--ac)':'var(--bd)')+';border-radius:9px;background:'+(on?'var(--ac)':'var(--s2)')+';color:'+(on?'#04201D':'var(--tx)')+';font-weight:'+(on?700:500)+';font-size:12px;cursor:pointer">'+lbl+'</button>';};
@@ -933,13 +948,13 @@ function setTripFilterMode(i,mode){var f=TFILT[i]||{};f.mode=mode;f.expanded=fal
 function tripSetFilter(i,patch){var f=TFILT[i]||{mode:'day'};for(var k in patch)f[k]=patch[k];f.expanded=false;TFILT[i]=f;renderTrips(i);}
 function tripExpand(i,v){var f=TFILT[i]||{};f.expanded=v;TFILT[i]=f;renderTrips(i);}
 function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];var bar=tripModeBar(i)+tripFilterBar(i);
- if(!ts.length){el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso registrado ainda.<br>Os trajetos aparecem aqui depois que o carro andar.</div>';return;}
+ if(!ts.length){tripMapClear(i);el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso registrado ainda.<br>Os trajetos aparecem aqui depois que o carro andar.</div>';return;}
  var f=TFILT[i]||{};var ws=null,we=null;
  if(f.mode==='day'&&f.day){var dp=f.day.split('-'),fp=(f.from||'00:00').split(':'),tp=(f.to||'23:59').split(':');
   ws=new Date(+dp[0],+dp[1]-1,+dp[2],+fp[0],+fp[1],0,0).getTime();we=new Date(+dp[0],+dp[1]-1,+dp[2],+tp[0],+tp[1],59,999).getTime();}
  var selMode=(CARS[i]&&CARS[i].tripMode==='acc')?'acc':'move';
  var idx=[];for(var k=0;k<ts.length;k++){var t=ts[k];if((t.mode||'move')!==selMode)continue;if(ws!=null){if(!(t.start<we&&t.end>ws))continue;}idx.push(k);}
- if(!idx.length){el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso '+(selMode==='acc'?'por ignição':'por viagem')+(f.mode==='day'?' nesse período':'')+'.</div>';return;}
+ if(!idx.length){tripMapClear(i);el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso '+(selMode==='acc'?'por ignição':'por viagem')+(f.mode==='day'?' nesse período':'')+'.</div>';return;}
  var expanded=!!f.expanded;var showN=expanded?idx.length:Math.min(5,idx.length);var h=bar;
  for(var z=0;z<showN;z++){var k=idx[z];var t=ts[k];
   var km=(t.km!=null?t.km:(t.distKm!=null?t.distKm:null));
@@ -954,39 +969,49 @@ function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];v
     (t.kwh!=null?'<span>⚡ '+nb(t.kwh,1)+' kWh</span>':'')+
     (cons!=null?'<span>📊 '+nb(cons,1)+' kWh/100km</span>':'')+'</div></div>';}
  if(idx.length>5)h+=(expanded?'<button class="btn btn-g" onclick="tripExpand('+i+',false)">ver menos</button>':'<button class="btn btn-g" onclick="tripExpand('+i+',true)">ver mais ('+(idx.length-5)+')</button>');
- el.innerHTML=h;}
-function showTrip(i,k){var ts=TRIPS[i]||[];var t=ts[k];var mp=$('tmap-'+i);if(!mp)return;
+ h+=tripClearBtn(i,selMode);
+ el.innerHTML=h;
+ // v169: mostra no mapa o percurso selecionado (ou o mais recente da lista), sem precisar tocar
+ var sel=(TSEL[i]!=null&&idx.indexOf(TSEL[i])>=0)?TSEL[i]:idx[0];showTrip(i,sel);}
+function tripClearBtn(i,md){return '<button onclick="tripsClear('+i+',\\''+md+'\\')" style="width:100%;margin-top:10px;padding:9px;border:1px solid #7a2e2e;border-radius:10px;background:transparent;color:#ff8a8a;font-size:12px;font-weight:600;cursor:pointer">🗑 Limpar todo o histórico '+(md==='acc'?'por ignição':'por viagem')+'</button>';}
+function tripsClear(i,md){var c=CARS[i];if(!c)return;var nm=(md==='acc'?'por ignição':'por viagem');
+ if(!confirm('Apagar TODO o histórico de percursos '+nm+' deste carro? Os percursos do outro modo continuam. Não dá para desfazer.'))return;
+ api('/c/api/trips-clear',{car:c.id,mode:md}).then(function(r){TRIPS[i]=r.trips||[];TSEL[i]=null;tripMapClear(i);renderTrips(i);}).catch(function(x){alert(x.message||'Não consegui limpar agora.');});}
+function tripMapClear(i){var M=TMAP[i];if(M&&M.map){try{M.map.remove();}catch(e){}}delete TMAP[i];delete TSCRUB[i];
+ var mp=$('tmap-'+i);if(mp){mp.innerHTML='';mp.style.height='0';}var sl=$('tslider-'+i);if(sl)sl.innerHTML='';}
+function showTrip(i,k){var ts=TRIPS[i]||[];var t=ts[k];var mp=$('tmap-'+i);if(!mp)return;TSEL[i]=k;
  var rows=$('trips-'+i)?$('trips-'+i).getElementsByClassName('trow'):[];
  for(var z=0;z<rows.length;z++)rows[z].style.borderColor=(rows[z].getAttribute('data-tk')==String(k)?'var(--ac)':'var(--bd)');
  var sl=$('tslider-'+i);
- if(!t||!t.pts||t.pts.length<2){mp.style.height='0';mp.innerHTML='<div class="mut" style="padding:10px;font-size:12px">Esse percurso não tem trajeto de GPS registrado.</div>';mp.style.height='44px';if(sl)sl.innerHTML='';return;}
+ // sempre recomeça do zero (antes a mensagem "sem GPS" apagava o mapa por dentro e os próximos ficavam em branco)
+ var old=TMAP[i];if(old&&old.map){try{old.map.remove();}catch(e){}}delete TMAP[i];delete TSCRUB[i];
+ var pts=[],times=[];
+ if(t&&t.pts){for(var q=0;q<t.pts.length;q++){var pp=t.pts[q];if(!pp||pp.length<2)continue;var la=Number(pp[0]),lo=Number(pp[1]);
+  if(!isFinite(la)||!isFinite(lo)||(la===0&&lo===0)||Math.abs(la)>90||Math.abs(lo)>180)continue;
+  pts.push([la,lo]);times.push((typeof pp[2]==='number')?pp[2]:null);}}
+ var n=pts.length;
+ for(var q2=0;q2<n;q2++){if(times[q2]==null)times[q2]=t.start+(t.end-t.start)*q2/Math.max(1,n-1);}
+ if(n<1){mp.innerHTML='<div class="mut" style="padding:12px 10px;font-size:12px">Esse percurso não tem trajeto de GPS registrado.</div>';mp.style.height='auto';if(sl)sl.innerHTML='';return;}
+ if(n===1){pts.push(pts[0]);times.push(times[0]);n=2;}
+ mp.innerHTML='<div id="tmapc-'+i+'" class="ulmap" style="width:100%;height:280px"></div>';mp.style.height='280px';
+ ensureMapCss();
  loadLeaflet(function(){
-  mp.style.height='260px';
-  var M=TMAP[i];
-  if(M&&(!M.map||M.map.getContainer()!==mp)){try{M.map.remove();}catch(e){}M=null;delete TMAP[i];}
-  if(!M){mp.innerHTML='';mp.classList.add('ulmap');
-   var map=L.map(mp,{zoomControl:true,attributionControl:true,scrollWheelZoom:false,dragging:true});
-   L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abc',attribution:'© OpenStreetMap'}).addTo(map);
-   M=TMAP[i]={map:map,layer:null};
-   setTimeout(function(){try{map.invalidateSize();}catch(e){}},150);}
-  if(M.layer){try{M.map.removeLayer(M.layer);}catch(e){}}
-  if(M.scrub){try{M.map.removeLayer(M.scrub);}catch(e){}M.scrub=null;}
-  var pts=t.pts.map(function(p){return [p[0],p[1]];});
-  var n=t.pts.length;
-  var times=t.pts.map(function(p,z){return (typeof p[2]==='number')?p[2]:(t.start+(t.end-t.start)*z/Math.max(1,n-1));});
+  var box=$('tmapc-'+i);if(!box||TSEL[i]!==k)return;
+  var map=L.map(box,{zoomControl:true,attributionControl:true,scrollWheelZoom:false,dragging:true});
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,subdomains:'abc',attribution:'© OpenStreetMap'}).addTo(map);
   var ac=(getComputedStyle(document.documentElement).getPropertyValue('--ac')||'#19e3c3').trim()||'#19e3c3';
   var grp=L.featureGroup();
   L.polyline(pts,{color:ac,weight:5,opacity:.9}).addTo(grp);
-  L.circleMarker(pts[0],{radius:6,color:'#fff',fillColor:ac,fillOpacity:1,weight:2}).addTo(grp);
-  L.marker(pts[pts.length-1],{icon:carMarkerIcon()}).addTo(grp);
-  grp.addTo(M.map);M.layer=grp;
-  // marcador que desliza pela rota conforme a barra de tempo
-  M.scrub=L.circleMarker(pts[0],{radius:8,color:'#04201D',fillColor:'#f2c25b',fillOpacity:1,weight:3}).addTo(M.map);
-  TSCRUB[i]={pts:pts,times:times,marker:M.scrub};
-  var fit=function(){try{M.map.invalidateSize(true);var b=grp.getBounds();if(b&&b.isValid())M.map.fitBounds(b.pad(0.15));}catch(e){}};
-  fit();setTimeout(fit,120);setTimeout(fit,400);setTimeout(fit,900);
-  if(sl)sl.innerHTML='<div style="padding:2px 2px 0"><input type="range" min="0" max="1000" value="0" oninput="tripScrub('+i+',this.value)" style="width:100%"><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mu);margin-top:2px"><span>'+tHms(times[0])+'</span><b id="tslbl-'+i+'" style="color:var(--ac)">'+tHms(times[0])+'</b><span>'+tHms(times[n-1])+'</span></div></div>';
-  try{mp.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(e){}
+  L.circleMarker(pts[0],{radius:6,color:'#fff',fillColor:'#f2c25b',fillOpacity:1,weight:2}).bindTooltip('Início '+tHms(times[0])).addTo(grp);
+  L.circleMarker(pts[n-1],{radius:6,color:'#fff',fillColor:'#ff6b6b',fillOpacity:1,weight:2}).bindTooltip('Fim '+tHms(times[n-1])).addTo(grp);
+  grp.addTo(map);
+  // o carrinho anda pela rota conforme a barra de tempo (começa no fim do percurso)
+  var car=L.marker(pts[n-1],{icon:carMarkerIcon(),zIndexOffset:1000}).addTo(map);
+  TMAP[i]={map:map,layer:grp};TSCRUB[i]={pts:pts,times:times,marker:car};
+  try{map.setView(pts[n-1],15);}catch(e){}
+  var fit=function(){try{if(!$('tmapc-'+i))return;map.invalidateSize(true);var bb=grp.getBounds();if(bb&&bb.isValid())map.fitBounds(bb.pad(0.15),{maxZoom:17});}catch(e){}};
+  fit();setTimeout(fit,150);setTimeout(fit,450);setTimeout(fit,1000);
+  if(sl)sl.innerHTML='<div style="padding:2px 2px 0"><input type="range" min="0" max="1000" value="1000" oninput="tripScrub('+i+',this.value)" style="width:100%"><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mu);margin-top:2px"><span>'+tHms(times[0])+'</span><b id="tslbl-'+i+'" style="color:var(--ac)">'+tHms(times[n-1])+'</b><span>'+tHms(times[n-1])+'</span></div></div>';
  });}
 function tripScrub(i,val){var S=TSCRUB[i];if(!S||!S.pts.length)return;var tm=S.times,pts=S.pts,n=pts.length;
  var t0=tm[0],t1=tm[n-1],tt=t0+(t1-t0)*(Number(val)/1000);

@@ -359,7 +359,7 @@ async function handle(request, env){
       };
       try {
         const arr = (await env.KV.get('trips:'+id, {type:'json'})) || [];
-        const i = arr.findIndex(x => x.tid === tid);        // reenvio do buffer: não duplica
+        const i = arr.findIndex(x => x.tid === tid && (x.mode||'move') === (trip.mode||'move'));   // reenvio do buffer: não duplica (v169: por modo)
         if(i >= 0) arr[i] = trip; else arr.unshift(trip);
         arr.sort((a,b)=> (b.start||0) - (a.start||0));
         // Retenção POR CARRO (chave trips:<id>): últimos 7 dias de calendário (UTC-3, horário do Brasil)
