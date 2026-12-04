@@ -30,7 +30,11 @@ object ModoRevisao {
         val app = ctx.applicationContext
         if (!dpm(app).isDeviceOwnerApp(app.packageName)) return "sem Device Owner — não dá para esconder os apps neste carro"
         val d = dpm(app); val ad = admin(app)
-        salvarWallpaper(app)
+        // IDEMPOTENTE: se já está em revisão (ex.: apertaram 2x), NÃO recalcula do zero — senão a 2ª
+        // chamada acha 0 apps (já escondidos) e sobrescreveria a lista salva, perdendo tudo ao sair.
+        val jaAtivo = ativo(app)
+        val jaEscondidos = LinkedHashSet<String>(prefs(app).getString("hidden", "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList())
+        if (!jaAtivo) salvarWallpaper(app)   // salva o papel de parede só na PRIMEIRA entrada
         val escondidos = ArrayList<String>()
         // Esconde TODOS os apps com ícone que NÃO sejam do sistema (nativos da BYD) nem o nosso.
         // Assim some tudo que foi instalado (loja, Aurora, Hey Up, YouTube, Waze…), e ficam só os
@@ -51,12 +55,14 @@ object ModoRevisao {
         // ANTES de esconder: guarda as permissões concedidas de cada app. Nesta ROm BYD, esconder/reexibir
         // pelo Device Owner faz force-stop e ZERA as permissões de runtime (ex.: localização do Waze).
         // Ao sair, a gente devolve exatamente o que estava concedido.
-        val permSnap = org.json.JSONObject()
+        val permSnap = if (jaAtivo) (try { org.json.JSONObject(prefs(app).getString("perms", "{}") ?: "{}") } catch (_: Throwable) { org.json.JSONObject() }) else org.json.JSONObject()
         for (pkg in alvos) {
-            try {
-                val g = permsConcedidas(app, pkg)
-                if (g.isNotEmpty()) permSnap.put(pkg, org.json.JSONArray(g))
-            } catch (_: Throwable) {}
+            if (!permSnap.has(pkg)) {   // captura ANTES de esconder; não sobrescreve as já salvas numa re-entrada
+                try {
+                    val g = permsConcedidas(app, pkg)
+                    if (g.isNotEmpty()) permSnap.put(pkg, org.json.JSONArray(g))
+                } catch (_: Throwable) {}
+            }
             try { d.setApplicationHidden(ad, pkg, true); escondidos.add(pkg) } catch (_: Throwable) {}
         }
         prefs(app).edit().putString("perms", permSnap.toString()).apply()
@@ -70,8 +76,9 @@ object ModoRevisao {
             } catch (_: Throwable) {}
         }
         try { WallpaperManager.getInstance(app).clear() } catch (_: Throwable) {}
-        prefs(app).edit().putBoolean("on", true).putString("hidden", escondidos.joinToString(",")).apply()
-        return "modo revisão ligado — ${escondidos.size} app(s) escondido(s), papel de parede de fábrica"
+        jaEscondidos.addAll(escondidos)   // mescla com o que já estava escondido — re-entrada nunca apaga a lista
+        prefs(app).edit().putBoolean("on", true).putString("hidden", jaEscondidos.joinToString(",")).apply()
+        return "modo revisão ligado — ${jaEscondidos.size} app(s) escondido(s), papel de parede de fábrica"
     }
 
     fun sair(ctx: Context): String {

@@ -52,13 +52,21 @@ object Wallpaper {
 
     fun aplicarDaWeb(ctx: Context): String {
         val app = ctx.applicationContext
-        val b64 = try { Store.httpGet(Store.SERVER + "/c/api/wall-img?car=" + Store.carId(app)) } catch (t: Throwable) { return "erro ao baixar: ${t.message}" }
+        // Fura cache (CF/cliente): a leitura logo após o upload podia pegar imagem antiga.
+        val url = Store.SERVER + "/c/api/wall-img?car=" + Store.carId(app) + "&t=" + System.currentTimeMillis()
+        val b64 = try { Store.httpGet(url) } catch (t: Throwable) { return "erro ao baixar: ${t.message}" }
         if (b64.isNullOrBlank()) return "sem imagem no servidor"
         val bytes = try { Base64.decode(b64.trim(), Base64.DEFAULT) } catch (t: Throwable) { return "imagem inválida" }
+        // Dimensão de ORIGEM da imagem baixada — p/ diagnóstico (foto do cliente = 1920x1080/1080x1920;
+        // a imagem de teste do app = 1280x1280).
+        val origem = try {
+            val o = BitmapFactory.Options(); o.inJustDecodeBounds = true
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o); "${o.outWidth}x${o.outHeight}"
+        } catch (_: Throwable) { "?" }
         // Caminho padrão (igual ao Wallcraft): WallpaperManager do Android — 100% automático, aparece
         // na BYD como THIRD_PARTY. Só precisa de SET_WALLPAPER (que temos).
         val r = aplicarPadrao(app, bytes)
-        if (r.startsWith("papel de parede aplicado")) return r
+        if (r.startsWith("papel de parede aplicado")) return "$r · origem $origem, ${bytes.size}B"
         // Reserva: salva no álbum e abre a galeria da BYD (1 toque) caso o padrão falhe.
         val uri = salvarNoAlbumUri(app, bytes) ?: return r
         return "$r | reserva: " + abrirGaleria(app, uri)
