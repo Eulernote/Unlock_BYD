@@ -37,7 +37,27 @@ object Trips {
 
     private const val MODE = "trip_mode"   // "move" (andar→parar) | "acc" (ligar→desligar)
 
+    // Acumuladores de VIDA (p/ Trip A/B): contados NO CARRO, mesmo offline. O painel guarda a base no
+    // "zerar" e mostra o delta. Bateria = soma só das QUEDAS de SOC; tempo = tempo em movimento.
+    private const val VIDA_SOC = "vida_soc"          // % total já caído (Float)
+    private const val VIDA_SOC_PREV = "vida_soc_prev" // último SOC visto
+    private const val VIDA_MS = "vida_ms"            // ms dirigindo (Long)
+    private const val VIDA_LAT = "vida_lat"; private const val VIDA_LNG = "vida_lng"; private const val VIDA_TS = "vida_ts"
+
     private fun p(ctx: Context) = Store.prefs(ctx)
+
+    /** Atualiza o acumulador de bateria usada (só quedas de SOC). Chamado antes de enviar a telemetria. */
+    fun acumulaVida(ctx: Context, t: JSONObject) {
+        try {
+            if (!t.has("soc")) return
+            val cur = t.optDouble("soc"); val pr = p(ctx)
+            val prev = pr.getFloat(VIDA_SOC_PREV, Float.NaN)
+            if (!prev.isNaN() && cur < prev) pr.edit().putFloat(VIDA_SOC, pr.getFloat(VIDA_SOC, 0f) + (prev - cur).toFloat()).apply()
+            pr.edit().putFloat(VIDA_SOC_PREV, cur.toFloat()).apply()
+        } catch (_: Throwable) {}
+    }
+    fun socUsedLife(ctx: Context): Double = try { p(ctx).getFloat(VIDA_SOC, 0f).toDouble() } catch (_: Throwable) { 0.0 }
+    fun driveMsLife(ctx: Context): Long = try { p(ctx).getLong(VIDA_MS, 0L) } catch (_: Throwable) { 0L }
 
     /** Modo de gravação escolhido pelo cliente (vem do painel via resposta do /api/pos). */
     fun setModo(ctx: Context, m: String) {
@@ -91,6 +111,15 @@ object Trips {
             if (!lat.isFinite() || !lng.isFinite() || (lat == 0.0 && lng == 0.0)) return
             if (acc > 0 && acc > 120) return // posição muito imprecisa: ignora
             val agora = System.currentTimeMillis()
+            // Acumulador de VIDA: tempo dirigindo (independente de ter percurso ativo). Conta o intervalo
+            // entre posições quando o carro se moveu (posição mudou ≥ MOVE_M ou velocidade > limiar).
+            run {
+                val pr = p(ctx)
+                val plat = pr.getFloat(VIDA_LAT, Float.NaN); val plng = pr.getFloat(VIDA_LNG, Float.NaN); val pts0 = pr.getLong(VIDA_TS, 0L)
+                val movendo = spd > SPD_MOVE || (!plat.isNaN() && !plng.isNaN() && dist(plat.toDouble(), plng.toDouble(), lat, lng) >= MOVE_M)
+                if (movendo && pts0 > 0L) { val dt = agora - pts0; if (dt in 1..60000L) pr.edit().putLong(VIDA_MS, pr.getLong(VIDA_MS, 0L) + dt).apply() }
+                pr.edit().putFloat(VIDA_LAT, lat.toFloat()).putFloat(VIDA_LNG, lng.toFloat()).putLong(VIDA_TS, agora).apply()
+            }
             val md = modo(ctx)
             val cur = curTrip(ctx)
             if (cur == null) {
@@ -202,6 +231,7 @@ object Trips {
         val sk = cur.opt("startKwh"); val ek = cur.opt("endKwh")
         if (sk is Number && ek is Number) { val k = ek.toDouble() - sk.toDouble(); if (k in 0.0..500.0) o.put("kwh", Math.round(k * 100) / 100.0) }
         o.put("pts", cur.optJSONArray("pts") ?: JSONArray())
+        o.put("mode", modo(ctx))   // marca o modo em que o percurso foi gravado (move/acc)
         return o
     }
 

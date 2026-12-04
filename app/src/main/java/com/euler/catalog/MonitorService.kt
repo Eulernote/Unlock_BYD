@@ -266,6 +266,10 @@ class MonitorService : Service() {
                         t.put("lat", p.optDouble("lat")).put("lng", p.optDouble("lng"))
                             .put("gpsAcc", p.optDouble("acc")).put("spd", p.optDouble("spd")).put("fix", p.optLong("fix"))
                     } } catch (_: Throwable) {}
+                    // Acumuladores de vida (bateria usada / tempo dirigindo) p/ o Trip A/B — contados no carro.
+                    try { Trips.acumulaVida(applicationContext, t)
+                        t.put("socUsedLife", Trips.socUsedLife(applicationContext)).put("driveMsLife", Trips.driveMsLife(applicationContext))
+                    } catch (_: Throwable) {}
                     if (t.has("soc") || t.has("v12") || t.has("lat")) ws?.send(t.toString())
                     if (t.has("lat")) try { LivePos.enviar(applicationContext) } catch (_: Throwable) {}
                     try { Trips.onTele(applicationContext, t) } catch (_: Throwable) {}
