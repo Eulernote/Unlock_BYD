@@ -1,0 +1,763 @@
+package com.euler.catalog
+
+import android.annotation.SuppressLint
+import android.app.WallpaperManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.ImageReader
+import android.os.Bundle
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.Looper
+import android.os.SystemClock
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * v169 — DIAGNÓSTICO COMPLETO VERSÃO GOOGLE + VARREDURA COMPLETA DO VEÍCULO.
+ *
+ * Feito para os carros "Google" (DiLink5 / DiLink100, Android Automotive, ex.: Song Plus), onde várias
+ * funções que funcionam no DiLink3 não respondem. Duas ferramentas no menu oculto:
+ *
+ *  • DIAGNÓSTICO GOOGLE  — testa cada função pelo caminho que o app USA HOJE e diz ✅/❌ e o motivo.
+ *  • VARREDURA COMPLETA  — além disso, para cada função, procura no sistema do carro OUTROS caminhos
+ *    (serviço de propriedades do Android Automotive, API android.car, serviço da BYD, shell, cada câmera,
+ *    cada provedor de localização…) e testa um a um, marcando qual o carro ACEITA. Também lista
+ *    serviços, pacotes, provedores e classes da BYD/Automotive no sistema. Serve para a próxima versão
+ *    trocar para o caminho que funciona naquele carro.
+ *
+ * Só aciona o carro (trava, vidro, ar) se [atuar] = true, sempre devolvendo ao estado anterior.
+ * Nada aqui muda Device Owner, permissões do sistema ou configurações permanentes: o que for
+ * "mudança de estado" (ex.: virar Device Owner) só é AVALIADO e relatado.
+ * Nada lança exceção para fora. O relatório vai inteiro para a aba Diagnóstico (em partes).
+ */
+object GoogleScan {
+
+    // IDs padrão do Android Automotive (VehiclePropertyIds). Usados se a classe não existir no carro.
+    private val PROPS_PADRAO = linkedMapOf(
+        "DOOR_LOCK" to 371198722, "WINDOW_POS" to 322964416, "WINDOW_MOVE" to 322964417, "WINDOW_LOCK" to 320867268,
+        "HVAC_POWER_ON" to 354419984, "HVAC_AC_ON" to 354419973, "HVAC_TEMPERATURE_SET" to 358614275,
+        "HVAC_FAN_SPEED" to 356517120, "EV_BATTERY_LEVEL" to 291504905, "PERF_ODOMETER" to 291504644,
+        "PERF_VEHICLE_SPEED" to 291504647, "IGNITION_STATE" to 289408009, "RANGE_REMAINING" to 291504904,
+        "INFO_EV_BATTERY_CAPACITY" to 291504390, "GEAR_SELECTION" to 289408000, "PARKING_BRAKE_ON" to 287310850,
+        "HEADLIGHTS_STATE" to 289410560, "HAZARD_LIGHTS_SWITCH" to 289410872, "ENV_OUTSIDE_TEMPERATURE" to 291505923)
+
+    private class Linha(val area: String, val item: String, val status: String, val detalhe: String)
+
+    private class Rel(val app: Context) {
+        val sb = StringBuilder()
+        val resumo = ArrayList<Linha>()
+        fun sec(t: String) { sb.append("\n──────── ").append(t).append(" ────────\n") }
+        fun l(t: String) { sb.append(t).append('\n') }
+        fun ok(area: String, item: String, det: String = "") { resumo += Linha(area, item, "✅", det); l("✅ $item${if (det.isNotBlank()) " — $det" else ""}") }
+        fun no(area: String, item: String, det: String = "") { resumo += Linha(area, item, "❌", det); l("❌ $item${if (det.isNotBlank()) " — $det" else ""}") }
+        fun av(area: String, item: String, det: String = "") { resumo += Linha(area, item, "⚠️", det); l("⚠️ $item${if (det.isNotBlank()) " — $det" else ""}") }
+        fun achou(area: String, item: String, det: String = "") { resumo += Linha(area, item, "🔎", det); l("🔎 ALTERNATIVA QUE FUNCIONA: $item${if (det.isNotBlank()) " — $det" else ""}") }
+    }
+
+    // ---------------------------------------------------------------- entrada
+
+    fun rodarEEnviar(ctx: Context, varredura: Boolean, atuar: Boolean, aoVivo: ((String) -> Unit)? = null, aoFim: ((String) -> Unit)? = null) {
+        val app = ctx.applicationContext
+        Thread {
+            val txt = try { montar(app, varredura, atuar, aoVivo) } catch (t: Throwable) { "Falhou: ${t.javaClass.simpleName} ${t.message}" }
+            enviarEmPartes(app, if (varredura) "VARREDURA COMPLETA" else "DIAGNÓSTICO GOOGLE", txt)
+            aoFim?.invoke(txt)
+        }.start()
+    }
+
+    private fun enviarEmPartes(app: Context, titulo: String, txt: String) {
+        val max = 8600
+        val partes = ArrayList<String>()
+        var i = 0
+        while (i < txt.length) {
+            var fim = minOf(txt.length, i + max)
+            if (fim < txt.length) { val nl = txt.lastIndexOf('\n', fim); if (nl > i + 2000) fim = nl }
+            partes += txt.substring(i, fim); i = fim
+        }
+        partes.forEachIndexed { k, p ->
+            try { CrashReport.send(app, "completo", "[$titulo — parte ${k + 1}/${partes.size}]\n$p") } catch (_: Throwable) {}
+            SystemClock.sleep(400)
+        }
+    }
+
+    fun montar(ctx: Context, varredura: Boolean, atuar: Boolean, prog: ((String) -> Unit)? = null): String {
+        val r = Rel(ctx.applicationContext)
+        val ts = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+        fun etapa(t: String, f: () -> Unit) {
+            prog?.invoke(t); r.sec(t)
+            try { f() } catch (e: Throwable) { r.l("ERRO na etapa: ${e.javaClass.simpleName} ${e.message}") }
+        }
+        val shellOk = BooleanArray(1)
+        etapa("SISTEMA") { sistema(r) }
+        etapa("SHELL (ADB LOCAL)") { shellOk[0] = shell(r) }
+        etapa("DEVICE OWNER") { deviceOwner(r, shellOk[0], varredura) }
+        val car = CarProps(r.app, shellOk[0])
+        etapa("SERVIÇO DE PROPRIEDADES DO CARRO") { car.descobrir(r, varredura) }
+        etapa("TRAVAS") { travas(r, car, atuar) }
+        etapa("VIDROS") { vidros(r, car, atuar) }
+        etapa("AR-CONDICIONADO") { ar(r, car, atuar) }
+        etapa("TELEMETRIA") { telemetria(r, car) }
+        etapa("CÂMERAS") { cameras(r, varredura, shellOk[0]) }
+        etapa("MICROFONE") { microfone(r) }
+        etapa("LOCALIZAÇÃO (serve p/ mapa ao vivo?)") { localizacao(r, varredura) }
+        etapa("CLUSTER / TELAS") { telas(r) }
+        etapa("PAPEL DE PAREDE") { papel(r, shellOk[0]) }
+        etapa("SEGUNDO PLANO / INÍCIO AUTOMÁTICO") { segundoPlano(r, shellOk[0]) }
+        if (varredura) {
+            etapa("DESCOBERTA: SERVIÇOS DO SISTEMA") { servicos(r, shellOk[0]) }
+            etapa("DESCOBERTA: PACOTES E PROVEDORES DA BYD") { pacotes(r) }
+            etapa("DESCOBERTA: CLASSES DA BYD / AUTOMOTIVE NO SISTEMA") { classes(r) }
+        }
+        try { car.fechar() } catch (_: Throwable) {}
+
+        val head = StringBuilder()
+        head.append("================ ").append(if (varredura) "VARREDURA COMPLETA DO VEÍCULO" else "DIAGNÓSTICO COMPLETO — VERSÃO GOOGLE").append(" ================\n")
+        head.append("Carro ").append(Store.carId(r.app)).append(" · ").append(ts).append(" · v").append(vc(r.app))
+            .append(if (atuar) " · com acionamento" else " · só leitura").append('\n')
+        head.append("\nRESUMO (✅ funciona · ❌ não funciona · ⚠️ parcial/sem confirmação · 🔎 alternativa achada)\n")
+        for (a in r.resumo.map { it.area }.distinct()) {
+            head.append("• ").append(a).append(": ")
+            head.append(r.resumo.filter { it.area == a }.joinToString("  ") { "${it.status} ${it.item}" }).append('\n')
+        }
+        return head.toString() + r.sb.toString() + "\n================ FIM ================\n"
+    }
+
+    // ---------------------------------------------------------------- utilitários
+
+    private fun sh(app: Context, cmd: String, ms: Int = 12000): String =
+        try { AdbShell.run(app, "$cmd 2>&1", ms).output.trim() } catch (t: Throwable) { "ERRO ${t.javaClass.simpleName}" }
+
+    private fun vc(ctx: Context): Long = try {
+        val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        if (android.os.Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+    } catch (_: Throwable) { 0 }
+
+    private fun temPerm(ctx: Context, p: String) = try { ctx.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
+
+    private fun err(t: Throwable): String { val c = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t.cause ?: t; return "${c.javaClass.simpleName}: ${c.message?.take(160)}" }
+
+    // ---------------------------------------------------------------- seções
+
+    private fun sistema(r: Rel) {
+        r.l(Platform.resumo(r.app))
+        r.l("Usuário Android do app: ${Platform.androidUserId()} · uid ${android.os.Process.myUid()}")
+        r.l("gbClientVersion: ${Platform.prop("persist.sys.gbClientVersion").ifBlank { "—" }}")
+        r.l("Fabricante/produto: ${android.os.Build.MANUFACTURER} / ${android.os.Build.PRODUCT} / ${android.os.Build.DEVICE}")
+        r.l("Android Automotive (FEATURE_AUTOMOTIVE): ${try { r.app.packageManager.hasSystemFeature("android.hardware.type.automotive") } catch (_: Throwable) { false }}")
+        try {
+            val um = r.app.getSystemService(Context.USER_SERVICE) as android.os.UserManager
+            r.l("Usuários (visíveis ao app): ${try { um.userProfiles.size } catch (_: Throwable) { "?" }} · sistema=${try { um.isSystemUser } catch (_: Throwable) { "?" }}")
+        } catch (_: Throwable) {}
+    }
+
+    private fun shell(r: Rel): Boolean {
+        val out = sh(r.app, "id; echo ADBPORT=\$(getprop service.adb.tcp.port)/\$(getprop persist.adb.tcp.port); settings get global adb_enabled", 15000)
+        r.l(out.take(400))
+        return if (out.contains("uid=2000") || out.contains("uid=0")) { r.ok("Shell", "shell ADB local", "comandos do sistema disponíveis"); true }
+        else { r.no("Shell", "shell ADB local", "sem shell: depuração desligada/porta 5555 fechada — tudo que depende de shell fica de fora"); false }
+    }
+
+    private fun deviceOwner(r: Rel, shellOk: Boolean, varredura: Boolean) {
+        val dpm = r.app.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
+        val admin = ComponentName(r.app, CatalogAdminReceiver::class.java)
+        val isDo = try { dpm.isDeviceOwnerApp(r.app.packageName) } catch (_: Throwable) { false }
+        val isPo = try { dpm.isProfileOwnerApp(r.app.packageName) } catch (_: Throwable) { false }
+        val adm = try { dpm.isAdminActive(admin) } catch (_: Throwable) { false }
+        r.l("Device Owner: $isDo · Profile Owner: $isPo · admin ativo: $adm")
+        if (isDo) r.ok("Device Owner", "Device Owner") else if (isPo) r.av("Device Owner", "Device Owner", "não, mas é Profile Owner (dá parte das funções)") else r.no("Device Owner", "Device Owner", "não está definido")
+        if (!shellOk) { r.l("Sem shell: não dá para avaliar o motivo pelo sistema."); return }
+        val users = sh(r.app, "pm list users", 8000)
+        r.l("pm list users:\n$users")
+        val contas = sh(r.app, "dumpsys account | grep -iE 'Account \\{|Accounts:' | head -12", 9000)
+        r.l("Contas no aparelho:\n${contas.ifBlank { "(nenhuma listada)" }}")
+        r.l("Provisionado: device_provisioned=${sh(r.app, "settings get global device_provisioned", 5000)} · user_setup_complete=${sh(r.app, "settings get secure user_setup_complete", 5000)}")
+        val dono = sh(r.app, "dumpsys device_policy | grep -iE 'Device Owner|Profile Owner|admin=|ComponentInfo|mUserId|user [0-9]' | head -20", 9000)
+        r.l("Device policy atual:\n${dono.ifBlank { "(nenhum dono)" }}")
+        if (!isDo) {
+            val nUsers = Regex("UserInfo\\{").findAll(users).count()
+            val nContas = Regex("Account \\{").findAll(contas).count()
+            val motivos = ArrayList<String>()
+            if (nUsers > 1) motivos += "$nUsers usuários no carro (Device Owner exige 1 só, ou só o usuário 0 sem contas)"
+            if (nContas > 0) motivos += "$nContas conta(s) cadastrada(s) (Google/BYD) — o Android recusa Device Owner com conta"
+            if (dono.contains("Device Owner", true)) motivos += "já existe OUTRO Device Owner no carro"
+            r.l("Por que não dá Device Owner aqui: " + (if (motivos.isEmpty()) "nenhum bloqueio óbvio — tentar o botão Setar Device Owner e ver o erro" else motivos.joinToString("; ")))
+            if (varredura) {
+                val meuUser = Platform.androidUserId()
+                r.l("Alternativas avaliadas (NÃO aplicadas):")
+                r.l("  • Profile Owner no usuário $meuUser: 'dpm set-profile-owner --user $meuUser ${admin.flattenToShortString()}' — dá ocultar apps (modo revisão) e conceder permissões DENTRO do usuário do motorista, sem precisar ser o único usuário. ${if (nContas > 0) "Pode ser recusado por haver contas." else "Sem contas: tende a aceitar."}")
+                r.l("  • Device Owner no usuário 0 após remover contas: possível só se o carro tiver 1 usuário.")
+                r.l("  • Sem dono: permissões por 'pm grant' (shell) e 'appops' — o que funcionar fica listado nas seções abaixo.")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- serviço de propriedades
+
+    /**
+     * Acesso às propriedades do carro por TODOS os caminhos conhecidos, com leitura e escrita:
+     *  A) API android.car no próprio app (CarPropertyManager)
+     *  B) Serviço da BYD (ICarPropertyService) pelo provider, via Stub/Proxy por reflexão
+     *  C) Shell: cmd car_service get-/set-property-value
+     */
+    private class CarProps(val app: Context, val shellOk: Boolean) {
+        var ids: Map<String, Int> = PROPS_PADRAO
+        var carObj: Any? = null
+        var cpm: Any? = null
+        var bydSvc: Any? = null
+        val caminhosLeitura = LinkedHashMap<String, Boolean>()
+        val log = StringBuilder()
+
+        fun descobrir(r: Rel, varredura: Boolean) {
+            // IDs reais, se a classe existir
+            try {
+                val c = Class.forName("android.car.VehiclePropertyIds")
+                val m = LinkedHashMap<String, Int>()
+                for (k in PROPS_PADRAO.keys) try { m[k] = c.getField(k).getInt(null) } catch (_: Throwable) { m[k] = PROPS_PADRAO[k]!! }
+                ids = m; r.l("android.car.VehiclePropertyIds: presente")
+            } catch (_: Throwable) { r.l("android.car.VehiclePropertyIds: ausente (uso os IDs padrão do Android Automotive)") }
+
+            // A) android.car
+            try {
+                val carCls = Class.forName("android.car.Car")
+                val create = carCls.getMethod("createCar", Context::class.java)
+                carObj = create.invoke(null, app)
+                cpm = carCls.getMethod("getCarManager", String::class.java).invoke(carObj, "property")
+                if (cpm != null) {
+                    r.ok("Propriedades", "API android.car no app", "CarPropertyManager aberto")
+                    try {
+                        val lista = cpm!!.javaClass.getMethod("getPropertyList").invoke(cpm) as? List<*>
+                        r.l("Propriedades que o app ENXERGA pela API android.car: ${lista?.size ?: 0}")
+                        if (varredura && lista != null) r.l("  " + lista.take(120).joinToString(" ") { p -> try { "0x" + Integer.toHexString(p!!.javaClass.getMethod("getPropertyId").invoke(p) as Int) } catch (_: Throwable) { "?" } })
+                    } catch (t: Throwable) { r.l("getPropertyList: ${err(t)}") }
+                } else r.no("Propriedades", "API android.car no app", "getCarManager(property) devolveu null")
+            } catch (t: Throwable) { r.no("Propriedades", "API android.car no app", err(t)) }
+
+            // B) serviço da BYD pelo provider
+            try {
+                val (ok, txt) = CarCtl5.sondar(app)
+                r.l("Serviço BYD (CarServiceProvider):\n" + txt.lines().joinToString("\n") { "  $it" })
+                val b = binderBYD()
+                if (b != null) {
+                    try {
+                        val stub = Class.forName(CarCtl5.IFACE + "\$Stub")
+                        bydSvc = stub.getMethod("asInterface", IBinder::class.java).invoke(null, b)
+                    } catch (_: Throwable) {}
+                    if (bydSvc != null) {
+                        r.ok("Propriedades", "serviço BYD ICarPropertyService", "interface montada (${bydSvc!!.javaClass.name})")
+                        if (varredura) r.l("  métodos: " + bydSvc!!.javaClass.methods.filter { it.declaringClass.name.contains("car", true) }
+                            .joinToString(" | ") { m -> m.name + "(" + m.parameterTypes.joinToString(",") { it.simpleName } + ")" }.take(2500))
+                    } else if (ok) r.av("Propriedades", "serviço BYD ICarPropertyService", "binder existe, mas a classe de interface não está no sistema (só transact cru)")
+                    else r.no("Propriedades", "serviço BYD ICarPropertyService")
+                } else r.no("Propriedades", "serviço BYD ICarPropertyService", "sem binder")
+            } catch (t: Throwable) { r.no("Propriedades", "serviço BYD ICarPropertyService", err(t)) }
+
+            // C) shell
+            if (shellOk) {
+                val help = sh(app, "cmd car_service help | grep -iE 'property' | head -8", 9000)
+                if (help.contains("property", true)) {
+                    r.ok("Propriedades", "shell: cmd car_service", "disponível")
+                    r.l(help)
+                    if (varredura) {
+                        val tudo = sh(app, "cmd car_service get-property-value | head -c 6000", 20000)
+                        r.l("Todas as propriedades (cmd car_service get-property-value, até 6 KB):\n$tudo")
+                    }
+                } else r.no("Propriedades", "shell: cmd car_service", help.take(160).ifBlank { "sem resposta" })
+            }
+        }
+
+        private fun binderBYD(): IBinder? {
+            try {
+                val cur = app.contentResolver.query(android.net.Uri.parse(CarCtl5.PROVIDER), null, null, null, null)
+                cur?.use { c ->
+                    val ex = c.extras ?: return@use
+                    try { ex.classLoader = GoogleScan::class.java.classLoader } catch (_: Throwable) {}
+                    @Suppress("DEPRECATION") val p = ex.getParcelable<android.os.Parcelable>("binder") ?: return@use
+                    for (f in p.javaClass.declaredFields) if (IBinder::class.java.isAssignableFrom(f.type)) { f.isAccessible = true; (f.get(p) as? IBinder)?.let { return it } }
+                }
+            } catch (_: Throwable) {}
+            return try {
+                val get = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java)
+                listOf("byd_car_property", "byd_car_service", "car_property").firstNotNullOfOrNull { n -> try { get.invoke(null, n) as? IBinder } catch (_: Throwable) { null } }
+            } catch (_: Throwable) { null }
+        }
+
+        fun fechar() { try { carObj?.javaClass?.getMethod("disconnect")?.invoke(carObj) } catch (_: Throwable) {} }
+
+        /** Lê uma propriedade por todos os caminhos. Devolve (caminho -> valor ou erro). */
+        fun ler(nome: String, area: Int = 0): LinkedHashMap<String, String> {
+            val id = ids[nome] ?: return linkedMapOf("?" to "id desconhecido")
+            val out = LinkedHashMap<String, String>()
+            cpm?.let { m ->
+                out["android.car"] = try {
+                    val v = m.javaClass.getMethod("getProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(m, id, area)
+                    val valor = v?.javaClass?.getMethod("getValue")?.invoke(v)
+                    "OK " + valorStr(valor)
+                } catch (t: Throwable) { "ERRO " + err(t) }
+            }
+            bydSvc?.let { s ->
+                val gm = s.javaClass.methods.firstOrNull { it.name.equals("getProperty", true) && it.parameterTypes.size == 2 && it.parameterTypes.all { p -> p == Int::class.javaPrimitiveType } }
+                if (gm != null) out["serviço BYD"] = try {
+                    val v = gm.invoke(s, id, area)
+                    "OK " + valorStr(try { v?.javaClass?.getMethod("getValue")?.invoke(v) } catch (_: Throwable) { v })
+                } catch (t: Throwable) { "ERRO " + err(t) }
+            }
+            if (shellOk) {
+                val o = sh(app, "cmd car_service get-property-value $id $area | head -c 600", 9000)
+                out["shell car_service"] = if (o.contains("value", true) && !o.contains("exception", true) && !o.contains("error", true)) "OK " + o.replace("\n", " ").take(220) else "ERRO " + o.replace("\n", " ").take(160)
+            }
+            for ((k, v) in out) caminhosLeitura[k] = (caminhosLeitura[k] ?: false) || v.startsWith("OK")
+            return out
+        }
+
+        /** Áreas declaradas da propriedade (pela saída do shell), para portas/vidros. */
+        fun areas(nome: String): List<Int> {
+            val id = ids[nome] ?: return listOf(0)
+            val set = LinkedHashSet<Int>()
+            if (shellOk) {
+                val o = sh(app, "cmd car_service get-property-value $id | head -c 3000", 9000)
+                Regex("(?i)area(?:Id)?\\s*[:=]\\s*(0x[0-9a-f]+|\\d+)").findAll(o).forEach { m ->
+                    val s = m.groupValues[1]; try { set += if (s.startsWith("0x", true)) Integer.parseInt(s.substring(2), 16) else s.toInt() } catch (_: Throwable) {}
+                }
+            }
+            cpm?.let { m ->
+                try {
+                    val cfgs = m.javaClass.getMethod("getPropertyList").invoke(m) as? List<*>
+                    cfgs?.firstOrNull { c -> try { c!!.javaClass.getMethod("getPropertyId").invoke(c) == id } catch (_: Throwable) { false } }?.let { c ->
+                        (c.javaClass.getMethod("getAreaIds").invoke(c) as? IntArray)?.forEach { set += it }
+                    }
+                } catch (_: Throwable) {}
+            }
+            if (set.isEmpty()) set += 0
+            return set.toList()
+        }
+
+        /** Escreve por um caminho específico. Devolve "OK ..." ou "ERRO ...". */
+        fun escrever(caminho: String, nome: String, area: Int, valor: Any): String {
+            val id = ids[nome] ?: return "ERRO id desconhecido"
+            return try {
+                when (caminho) {
+                    "android.car" -> {
+                        val m = cpm ?: return "ERRO API indisponível"
+                        when (valor) {
+                            is Boolean -> m.javaClass.getMethod("setBooleanProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).invoke(m, id, area, valor)
+                            is Float -> m.javaClass.getMethod("setFloatProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Float::class.javaPrimitiveType).invoke(m, id, area, valor)
+                            else -> m.javaClass.getMethod("setIntProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(m, id, area, (valor as Number).toInt())
+                        }
+                        "OK enviado"
+                    }
+                    "serviço BYD" -> {
+                        val s = bydSvc ?: return "ERRO serviço indisponível"
+                        val cpv = Class.forName("android.car.hardware.CarPropertyValue")
+                        val ctor = cpv.getConstructor(Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Any::class.java)
+                        val v = ctor.newInstance(id, area, valor)
+                        val sm = s.javaClass.methods.firstOrNull { it.name.equals("setProperty", true) && it.parameterTypes.isNotEmpty() && it.parameterTypes[0] == cpv }
+                            ?: return "ERRO sem setProperty(CarPropertyValue)"
+                        val args = arrayOfNulls<Any>(sm.parameterTypes.size); args[0] = v
+                        for (i in 1 until args.size) args[i] = if (sm.parameterTypes[i] == Int::class.javaPrimitiveType) 0 else null
+                        sm.invoke(s, *args); "OK enviado"
+                    }
+                    "shell car_service" -> {
+                        val dado = when (valor) { is Boolean -> if (valor) "true" else "false"; else -> valor.toString() }
+                        val o = sh(app, "cmd car_service set-property-value $id $area $dado", 9000)
+                        if (o.contains("exception", true) || o.contains("error", true) || o.contains("denied", true) || o.contains("unknown", true)) "ERRO " + o.take(160) else "OK " + o.take(80).ifBlank { "sem erro" }
+                    }
+                    else -> "ERRO caminho desconhecido"
+                }
+            } catch (t: Throwable) { "ERRO " + err(t) }
+        }
+
+        fun caminhosEscrita(): List<String> = buildList { if (cpm != null) add("android.car"); if (bydSvc != null) add("serviço BYD"); if (shellOk) add("shell car_service") }
+
+        private fun valorStr(v: Any?): String = when (v) {
+            null -> "null"
+            is Array<*> -> v.joinToString(",", "[", "]")
+            is IntArray -> v.joinToString(",", "[", "]")
+            is FloatArray -> v.joinToString(",", "[", "]")
+            else -> v.toString()
+        }
+    }
+
+    private fun leituraResumo(m: Map<String, String>): String = m.entries.joinToString(" · ") { "${it.key}: ${it.value.take(90)}" }
+    private fun primeiroValor(m: Map<String, String>): String? = m.values.firstOrNull { it.startsWith("OK") }
+
+    // ---------------------------------------------------------------- funções do carro
+
+    private fun caminhoAtual(r: Rel, cmd: String): String = try { AdbShell.carCtl(r.app, cmd).output.trim().take(200) } catch (t: Throwable) { "ERRO ${err(t)}" }
+
+    private fun travas(r: Rel, car: CarProps, atuar: Boolean) {
+        val leitura0 = car.ler("DOOR_LOCK", car.areas("DOOR_LOCK").first())
+        r.l("Leitura DOOR_LOCK: ${leituraResumo(leitura0)}")
+        if (primeiroValor(leitura0) != null) r.ok("Travas", "ler estado da trava") else r.no("Travas", "ler estado da trava", "nenhum caminho leu")
+        r.l("Caminho ATUAL do app (BYDAuto, DiLink3) — estado: ${caminhoAtual(r, "state")}")
+        if (!atuar) { r.l("(só leitura: não acionei as travas)"); return }
+        // 1) caminho atual
+        val a1 = caminhoAtual(r, "lock"); SystemClock.sleep(1500)
+        val l1 = car.ler("DOOR_LOCK", car.areas("DOOR_LOCK").first())
+        val a2 = caminhoAtual(r, "unlock"); SystemClock.sleep(1200)
+        r.l("Caminho atual: trancar → $a1 · leitura depois: ${leituraResumo(l1)} · destrancar → $a2")
+        val atualOk = a1.contains("=0") && !a1.contains("ERRO")
+        if (atualOk) r.av("Travas", "trancar/destrancar (caminho atual)", "comando aceito (=0); este carro não devolve confirmação — confira se trancou")
+        else r.no("Travas", "trancar/destrancar (caminho atual)", a1.take(120))
+        // 2) alternativas (propriedade DOOR_LOCK por cada caminho, em cada área)
+        val areas = car.areas("DOOR_LOCK")
+        r.l("Áreas de porta: ${areas.joinToString { "0x" + Integer.toHexString(it) }}")
+        for (cam in car.caminhosEscrita()) {
+            val res = areas.map { ar -> car.escrever(cam, "DOOR_LOCK", ar, true) }
+            SystemClock.sleep(1500)
+            val depois = car.ler("DOOR_LOCK", areas.first())
+            val volta = areas.map { ar -> car.escrever(cam, "DOOR_LOCK", ar, false) }
+            SystemClock.sleep(800)
+            val okEnvio = res.any { it.startsWith("OK") }
+            val confirmou = primeiroValor(depois)?.contains("true", true) == true
+            r.l("• DOOR_LOCK via $cam: trancar=${res.joinToString("/").take(160)} · leitura=${leituraResumo(depois).take(160)} · destrancar=${volta.joinToString("/").take(100)}")
+            when {
+                okEnvio && confirmou -> r.achou("Travas", "trancar via $cam", "confirmado pela leitura (DOOR_LOCK=true)")
+                okEnvio -> r.av("Travas", "trancar via $cam", "aceito, sem confirmação de leitura — confira no carro")
+                else -> r.no("Travas", "trancar via $cam", res.firstOrNull()?.take(120) ?: "")
+            }
+        }
+    }
+
+    private fun vidros(r: Rel, car: CarProps, atuar: Boolean) {
+        val areas = car.areas("WINDOW_POS")
+        val pos0 = car.ler("WINDOW_POS", areas.first())
+        r.l("Leitura WINDOW_POS: ${leituraResumo(pos0)} · áreas ${areas.joinToString { "0x" + Integer.toHexString(it) }}")
+        if (primeiroValor(pos0) != null) r.ok("Vidros", "ler posição dos vidros") else r.no("Vidros", "ler posição dos vidros")
+        if (!atuar) { r.l("(só leitura: não mexi nos vidros)"); return }
+        // caminho atual: abrir 1 s, parar, fechar 1,3 s, parar
+        val a = caminhoAtual(r, "win 1 0"); SystemClock.sleep(1000); caminhoAtual(r, "win 3 0")
+        caminhoAtual(r, "win 2 0"); SystemClock.sleep(1300); caminhoAtual(r, "win 3 0")
+        r.l("Caminho atual (setBodyWindowCtrlState): $a")
+        if (a.contains("=0") && !a.contains("ERRO")) r.av("Vidros", "vidros (caminho atual)", "aceito — confira se o vidro mexeu") else r.no("Vidros", "vidros (caminho atual)", a.take(120))
+        // alternativas: WINDOW_MOVE (+1 abre, -1 fecha, 0 para) na 1ª área (janela do motorista)
+        val ar = car.areas("WINDOW_MOVE").first()
+        for (cam in car.caminhosEscrita()) {
+            val ab = car.escrever(cam, "WINDOW_MOVE", ar, 1); SystemClock.sleep(900); car.escrever(cam, "WINDOW_MOVE", ar, 0)
+            val meio = car.ler("WINDOW_POS", ar)
+            car.escrever(cam, "WINDOW_MOVE", ar, -1); SystemClock.sleep(1200); car.escrever(cam, "WINDOW_MOVE", ar, 0)
+            r.l("• WINDOW_MOVE via $cam (área 0x${Integer.toHexString(ar)}): abrir=${ab.take(120)} · posição no meio=${leituraResumo(meio).take(140)}")
+            val mudou = primeiroValor(meio) != null && primeiroValor(meio) != primeiroValor(pos0)
+            when {
+                ab.startsWith("OK") && mudou -> r.achou("Vidros", "vidro via $cam", "posição mudou na leitura")
+                ab.startsWith("OK") -> r.av("Vidros", "vidro via $cam", "aceito, sem confirmação — confira se mexeu")
+                else -> r.no("Vidros", "vidro via $cam", ab.take(120))
+            }
+        }
+    }
+
+    private fun ar(r: Rel, car: CarProps, atuar: Boolean) {
+        r.l("Caminho ATUAL (BYDAuto) — estado do ar: ${try { CarCtl.acState(r.app)?.toString() ?: "sem leitura" } catch (t: Throwable) { err(t) }}")
+        val l0 = car.ler("HVAC_POWER_ON", car.areas("HVAC_POWER_ON").first())
+        r.l("Leitura HVAC_POWER_ON: ${leituraResumo(l0)}")
+        r.l("Leitura HVAC_TEMPERATURE_SET: ${leituraResumo(car.ler("HVAC_TEMPERATURE_SET", car.areas("HVAC_TEMPERATURE_SET").first()))}")
+        r.l("Leitura HVAC_FAN_SPEED: ${leituraResumo(car.ler("HVAC_FAN_SPEED", car.areas("HVAC_FAN_SPEED").first()))}")
+        if (primeiroValor(l0) != null) r.ok("Ar", "ler estado do ar") else if (CarCtl.acState(r.app) != null) r.ok("Ar", "ler estado do ar (caminho atual)") else r.no("Ar", "ler estado do ar")
+        if (!atuar) { r.l("(só leitura: não liguei o ar)"); return }
+        val a = caminhoAtual(r, "ac_on"); SystemClock.sleep(1500)
+        val depois = try { CarCtl.acState(r.app)?.toString() } catch (_: Throwable) { null }
+        caminhoAtual(r, "ac_off")
+        r.l("Caminho atual: ligar → $a · leitura: ${depois ?: "—"}")
+        if (a.contains("=0") && !a.contains("ERRO")) r.ok("Ar", "ligar ar (caminho atual)") else r.no("Ar", "ligar ar (caminho atual)", a.take(120))
+        val area = car.areas("HVAC_POWER_ON").first()
+        val antes = primeiroValor(l0)?.contains("true", true) == true
+        for (cam in car.caminhosEscrita()) {
+            val on = car.escrever(cam, "HVAC_POWER_ON", area, !antes); SystemClock.sleep(1500)
+            val lido = car.ler("HVAC_POWER_ON", area)
+            car.escrever(cam, "HVAC_POWER_ON", area, antes)   // volta ao que estava
+            r.l("• HVAC_POWER_ON via $cam: ${if (!antes) "ligar" else "desligar"}=${on.take(120)} · leitura=${leituraResumo(lido).take(140)}")
+            val conf = primeiroValor(lido)?.contains((!antes).toString(), true) == true
+            when {
+                on.startsWith("OK") && conf -> r.achou("Ar", "ar via $cam", "confirmado pela leitura")
+                on.startsWith("OK") -> r.av("Ar", "ar via $cam", "aceito, sem confirmação")
+                else -> r.no("Ar", "ar via $cam", on.take(120))
+            }
+        }
+    }
+
+    private fun telemetria(r: Rel, car: CarProps) {
+        val t = try { Telemetry.read(r.app) } catch (e: Throwable) { null }
+        r.l("Caminho ATUAL (Telemetry.read): ${t?.toString()?.take(500) ?: "sem leitura"}")
+        if (t != null && (t.has("soc") || t.has("odo"))) r.ok("Telemetria", "telemetria (caminho atual)", "soc=${t.opt("soc")} odo=${t.opt("odo")}") else r.no("Telemetria", "telemetria (caminho atual)")
+        for (p in listOf("EV_BATTERY_LEVEL", "PERF_ODOMETER", "RANGE_REMAINING", "PERF_VEHICLE_SPEED", "IGNITION_STATE", "GEAR_SELECTION", "INFO_EV_BATTERY_CAPACITY", "ENV_OUTSIDE_TEMPERATURE")) {
+            val l = car.ler(p)
+            r.l("• $p: ${leituraResumo(l)}")
+            if (primeiroValor(l) != null && (t == null || !(t.has("soc") && t.has("odo")))) {
+                val cam = l.entries.first { it.value.startsWith("OK") }.key
+                r.achou("Telemetria", "$p via $cam")
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- câmeras
+
+    private fun cameras(r: Rel, varredura: Boolean, shellOk: Boolean) {
+        r.l("AVMCamera da BYD (caminho atual): " + try { Class.forName("android.hardware.AVMCamera"); "classe presente" } catch (t: Throwable) { "ausente (${t.javaClass.simpleName})" })
+        val avm = try { LiveCam.listCams() } catch (_: Throwable) { emptyList<Any>() }
+        if (avm.isNotEmpty()) r.ok("Câmeras", "câmeras pelo caminho atual (AVMCamera)", "${avm.size}: ${avm.joinToString()}") else r.no("Câmeras", "câmeras pelo caminho atual (AVMCamera)")
+        if (!temPerm(r.app, android.Manifest.permission.CAMERA)) r.av("Câmeras", "permissão CAMERA", "não concedida")
+        val cm = r.app.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        val ids = try { cm.cameraIdList.toList() } catch (t: Throwable) { r.l("Camera2: ${err(t)}"); emptyList() }
+        r.l("Camera2 (padrão Android): ${ids.size} câmera(s): ${ids.joinToString()}")
+        for (id in ids) {
+            val ch = try { cm.getCameraCharacteristics(id) } catch (_: Throwable) { null }
+            val face = when (ch?.get(CameraCharacteristics.LENS_FACING)) { CameraCharacteristics.LENS_FACING_BACK -> "traseira"; CameraCharacteristics.LENS_FACING_FRONT -> "frontal"; CameraCharacteristics.LENS_FACING_EXTERNAL -> "externa"; else -> "?" }
+            val sz = try { ch?.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.YUV_420_888)?.take(4)?.joinToString() } catch (_: Throwable) { null }
+            r.l("  id $id ($face) tamanhos: ${sz ?: "?"}")
+            if (varredura || avm.isEmpty()) {
+                val res = testaCamera2(r.app, cm, id)
+                r.l("    teste de imagem: $res")
+                if (res.startsWith("OK")) r.achou("Câmeras", "Camera2 id $id ($face)", res.removePrefix("OK ").take(80))
+                else r.no("Câmeras", "Camera2 id $id", res.take(100))
+            }
+        }
+        if (varredura && shellOk) {
+            r.l("Serviços de câmera/EVS no sistema:\n" + sh(r.app, "service list | grep -iE 'camera|evs|avm|panoram|360' | head -20", 9000))
+            r.l("Provedores de câmera (HAL):\n" + sh(r.app, "dumpsys media.camera | grep -iE 'Device [0-9]|Camera ID|facing|Number of camera' | head -24", 12000))
+        }
+    }
+
+    /** Abre a câmera, pega 1 quadro e mede o brilho (quadro todo preto = câmera "abre" mas não entrega imagem). */
+    @SuppressLint("MissingPermission")
+    private fun testaCamera2(ctx: Context, cm: CameraManager, id: String): String {
+        val ht = HandlerThread("scan-cam-$id").apply { start() }
+        val h = Handler(ht.looper)
+        var dev: CameraDevice? = null; var sess: CameraCaptureSession? = null; var reader: ImageReader? = null
+        val fim = CountDownLatch(1)
+        var res = "ERRO tempo esgotado (8 s) sem quadro"
+        try {
+            val ch = cm.getCameraCharacteristics(id)
+            val tam = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.getOutputSizes(ImageFormat.YUV_420_888)?.minByOrNull { Math.abs(it.width - 640) }
+                ?: return "ERRO sem tamanho YUV"
+            reader = ImageReader.newInstance(tam.width, tam.height, ImageFormat.YUV_420_888, 2)
+            reader.setOnImageAvailableListener({ rd ->
+                try {
+                    val img = rd.acquireLatestImage()
+                    if (img != null) try {
+                        val y = img.planes[0].buffer; var soma = 0L; var n = 0; var i = 0
+                        while (i < y.remaining()) { soma += (y.get(i).toInt() and 0xff); n++; i += 97 }
+                        val brilho = if (n > 0) soma / n else 0
+                        res = if (brilho < 6) "ERRO quadro chegou, mas PRETO (brilho $brilho) — câmera ocupada/bloqueada" else "OK imagem ${img.width}x${img.height}, brilho $brilho"
+                        fim.countDown()
+                    } finally { img.close() }
+                } catch (_: Throwable) {}
+            }, h)
+            cm.openCamera(id, object : CameraDevice.StateCallback() {
+                override fun onOpened(d: CameraDevice) {
+                    dev = d
+                    try {
+                        @Suppress("DEPRECATION")
+                        d.createCaptureSession(listOf(reader!!.surface), object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(s: CameraCaptureSession) {
+                                sess = s
+                                try { val rq = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW); rq.addTarget(reader!!.surface); s.setRepeatingRequest(rq.build(), null, h) }
+                                catch (t: Throwable) { res = "ERRO requisição: ${err(t)}"; fim.countDown() }
+                            }
+                            override fun onConfigureFailed(s: CameraCaptureSession) { res = "ERRO sessão não configurou"; fim.countDown() }
+                        }, h)
+                    } catch (t: Throwable) { res = "ERRO sessão: ${err(t)}"; fim.countDown() }
+                }
+                override fun onDisconnected(d: CameraDevice) { res = "ERRO desconectada (outro app usando?)"; fim.countDown() }
+                override fun onError(d: CameraDevice, e: Int) { res = "ERRO ao abrir (código $e${if (e == 1) " em uso" else if (e == 2) " máximo de câmeras" else if (e == 3) " desativada por política" else ""})"; fim.countDown() }
+            }, h)
+            fim.await(8, TimeUnit.SECONDS)
+        } catch (t: Throwable) { res = "ERRO ${err(t)}" }
+        finally {
+            try { sess?.close() } catch (_: Throwable) {}
+            try { dev?.close() } catch (_: Throwable) {}
+            try { reader?.close() } catch (_: Throwable) {}
+            try { ht.quitSafely() } catch (_: Throwable) {}
+        }
+        return res
+    }
+
+    private fun microfone(r: Rel) {
+        r.l("Permissão RECORD_AUDIO: ${temPerm(r.app, android.Manifest.permission.RECORD_AUDIO)}")
+        val tap = MicHub.open(r.app, "varredura")
+        if (tap == null) { r.no("Microfone", "microfone (caminho atual)", MicHub.lastInfo.take(140)); return }
+        var amostras = 0; var pico = 0
+        val ate = SystemClock.elapsedRealtime() + 1800
+        try {
+            while (SystemClock.elapsedRealtime() < ate) {
+                val b = tap.read(200) ?: continue
+                amostras += b.size; for (s in b) { val a = Math.abs(s.toInt()); if (a > pico) pico = a }
+            }
+        } finally { tap.close() }
+        r.l("${MicHub.status()} · amostras=$amostras pico=$pico")
+        when {
+            amostras == 0 -> r.no("Microfone", "microfone (caminho atual)", "abriu, mas não chegou áudio")
+            pico == 0 -> r.no("Microfone", "microfone (caminho atual)", "só zeros: o sistema está silenciando o app")
+            pico < 300 -> r.av("Microfone", "microfone (caminho atual)", "áudio muito baixo (pico $pico) — fale perto no teste")
+            else -> r.ok("Microfone", "microfone (caminho atual)", "pico $pico")
+        }
+    }
+
+    // ---------------------------------------------------------------- localização
+
+    @SuppressLint("MissingPermission")
+    private fun localizacao(r: Rel, varredura: Boolean) {
+        val fine = temPerm(r.app, android.Manifest.permission.ACCESS_FINE_LOCATION)
+        r.l("Permissão de localização precisa: $fine · segundo plano: ${temPerm(r.app, "android.permission.ACCESS_BACKGROUND_LOCATION")}")
+        if (!fine) { r.no("Localização", "permissão de localização", "não concedida — sem ela nenhum provedor entrega posição"); return }
+        val lm = r.app.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        r.l("Localização do sistema ligada: ${try { if (android.os.Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else true } catch (_: Throwable) { "?" }}")
+        val provs = try { lm.allProviders } catch (_: Throwable) { emptyList<String>() }
+        r.l("Provedores: ${provs.joinToString()}")
+        // escuta TODOS ao mesmo tempo por 20 s e conta as posições — é isso que diz se serve p/ mapa ao vivo
+        val ht = HandlerThread("scan-loc").apply { start() }
+        val cont = HashMap<String, MutableList<Location>>()
+        val ls = HashMap<String, LocationListener>()
+        for (p in provs) {
+            if (p == "passive") continue
+            val lst = object : LocationListener {
+                override fun onLocationChanged(l: Location) { synchronized(cont) { cont.getOrPut(p) { ArrayList() } += l } }
+                @Deprecated("") override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+                override fun onProviderEnabled(provider: String) {}
+                override fun onProviderDisabled(provider: String) {}
+            }
+            try { lm.requestLocationUpdates(p, 1000L, 0f, lst, ht.looper); ls[p] = lst } catch (t: Throwable) { r.l("  $p: não aceitou pedido de posição (${err(t)})") }
+        }
+        SystemClock.sleep(if (varredura) 25000 else 15000)
+        for ((_, l) in ls) try { lm.removeUpdates(l) } catch (_: Throwable) {}
+        try { ht.quitSafely() } catch (_: Throwable) {}
+        var algumUtil = false
+        for (p in provs) {
+            if (p == "passive") continue
+            val lista = synchronized(cont) { cont[p]?.toList() } ?: emptyList()
+            val ult = try { lm.getLastKnownLocation(p) } catch (_: Throwable) { null }
+            val idade = ult?.let { (System.currentTimeMillis() - it.time) / 1000 }
+            val prec = lista.lastOrNull()?.accuracy
+            val intervalo = if (lista.size >= 2) (lista.last().time - lista.first().time) / 1000.0 / (lista.size - 1) else null
+            val util = lista.size >= 3 && (prec == null || prec <= 60f)
+            r.l("  $p: ${lista.size} posição(ões) em ${if (varredura) 25 else 15}s" + (intervalo?.let { " · a cada ${"%.1f".format(it)}s" } ?: "") +
+                (prec?.let { " · precisão ±${it.toInt()} m" } ?: "") + (lista.lastOrNull()?.let { " · ${"%.5f".format(it.latitude)},${"%.5f".format(it.longitude)}" } ?: "") +
+                " · última conhecida: ${idade?.let { "há ${it}s" } ?: "nenhuma"}")
+            if (util) { algumUtil = true; r.ok("Localização", "provedor '$p' (serve p/ mapa ao vivo)", "${lista.size} posições, ±${prec?.toInt() ?: "?"} m") }
+            else if (lista.isNotEmpty()) r.av("Localização", "provedor '$p'", "deu posição, mas pouca/imprecisa p/ mapa ao vivo")
+            else r.no("Localização", "provedor '$p'", "nenhuma posição")
+        }
+        if (!algumUtil) r.l("Nenhum provedor deu posição contínua (pode ser carro parado em local coberto). Repita com céu aberto antes de concluir.")
+        // satélites
+        if (android.os.Build.VERSION.SDK_INT >= 24) {
+            val sats = intArrayOf(-1, -1)
+            val ht2 = HandlerThread("scan-gnss").apply { start() }
+            val cb = object : android.location.GnssStatus.Callback() {
+                override fun onSatelliteStatusChanged(s: android.location.GnssStatus) { var u = 0; for (i in 0 until s.satelliteCount) if (s.usedInFix(i)) u++; sats[0] = s.satelliteCount; sats[1] = u }
+            }
+            try { lm.registerGnssStatusCallback(cb, Handler(ht2.looper)); SystemClock.sleep(4000); lm.unregisterGnssStatusCallback(cb) } catch (t: Throwable) { r.l("GNSS: ${err(t)}") }
+            try { ht2.quitSafely() } catch (_: Throwable) {}
+            r.l("Satélites: ${if (sats[0] < 0) "sem dados de GNSS" else "${sats[0]} à vista, ${sats[1]} usados no fix"}")
+        }
+    }
+
+    // ---------------------------------------------------------------- telas / papel / fundo
+
+    private fun telas(r: Rel) {
+        try {
+            val dm = r.app.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+            for (d in dm.displays) {
+                val p = android.graphics.Point(); try { @Suppress("DEPRECATION") d.getRealSize(p) } catch (_: Throwable) {}
+                r.l("  tela #${d.displayId} '${d.name}' ${p.x}x${p.y}")
+            }
+            if (dm.displays.size > 1) r.ok("Cluster", "segunda tela visível ao app", "${dm.displays.size} telas") else r.av("Cluster", "segunda tela", "só a tela principal agora (o cluster pode aparecer só ao projetar)")
+        } catch (t: Throwable) { r.l("Telas: ${err(t)}") }
+    }
+
+    private fun papel(r: Rel, shellOk: Boolean) {
+        val wm = WallpaperManager.getInstance(r.app)
+        val sup = try { wm.isWallpaperSupported } catch (_: Throwable) { false }
+        val perm = try { wm.isSetWallpaperAllowed } catch (_: Throwable) { false }
+        r.l("WallpaperManager: suportado=$sup · permitido=$perm · permissão SET_WALLPAPER=${temPerm(r.app, android.Manifest.permission.SET_WALLPAPER)}")
+        if (sup && perm) r.ok("Papel de parede", "papel de parede padrão do Android", "disponível (falta confirmar se o launcher exibe)") else r.no("Papel de parede", "papel de parede padrão do Android")
+        val pm = r.app.packageManager
+        val cand = try { pm.getInstalledPackages(PackageManager.GET_PROVIDERS).filter { pi -> Regex("(?i)wallpaper|theme|launcher|home").containsMatchIn(pi.packageName) } } catch (_: Throwable) { emptyList() }
+        for (pi in cand.take(15)) r.l("  ${pi.packageName}: provedores=${pi.providers?.joinToString { it.authority ?: "?" } ?: "—"}")
+        if (shellOk) r.l("Launcher padrão: " + sh(r.app, "cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME | grep -iE 'packageName|name=' | head -3", 8000))
+    }
+
+    private fun segundoPlano(r: Rel, shellOk: Boolean) {
+        val pmw = r.app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+        val isento = try { pmw.isIgnoringBatteryOptimizations(r.app.packageName) } catch (_: Throwable) { false }
+        r.l("Isento de economia de bateria: $isento")
+        r.l("Acessibilidade (guardião) ligada: ${try { AutostartService.isEnabled(r.app) } catch (_: Throwable) { false }}")
+        if (isento) r.ok("Segundo plano", "isento de economia de bateria") else r.av("Segundo plano", "economia de bateria", "o sistema pode matar o app em segundo plano")
+        if (shellOk) r.l("appops: " + sh(r.app, "cmd appops get ${r.app.packageName} | grep -iE 'RUN_|BOOT|START|BACKGROUND|CAMERA|RECORD|LOCATION' | head -12", 8000))
+    }
+
+    // ---------------------------------------------------------------- descoberta
+
+    private fun servicos(r: Rel, shellOk: Boolean) {
+        if (shellOk) {
+            r.l(sh(r.app, "service list | grep -iE 'byd|car|auto|vehicle|hvac|door|window|body|evs|avm|camera|location|gnss|wallpaper|theme|cluster|display|power|acc' | head -80", 15000))
+        } else {
+            try {
+                val sm = Class.forName("android.os.ServiceManager")
+                @Suppress("UNCHECKED_CAST") val lista = (sm.getMethod("listServices").invoke(null) as? Array<String>)?.toList() ?: emptyList()
+                r.l(lista.filter { Regex("(?i)byd|car|auto|vehicle|hvac|evs|avm|camera|location|wallpaper|cluster").containsMatchIn(it) }.joinToString("\n"))
+            } catch (t: Throwable) { r.l("Sem shell e sem acesso à lista de serviços (${err(t)})") }
+        }
+    }
+
+    private fun pacotes(r: Rel) {
+        val pm = r.app.packageManager
+        val pk = try { pm.getInstalledPackages(PackageManager.GET_PROVIDERS or PackageManager.GET_SERVICES or PackageManager.GET_PERMISSIONS) } catch (_: Throwable) { emptyList() }
+        val alvo = pk.filter { Regex("(?i)byd|car|auto|avm|camera|vehicle|hvac|cluster|xdja|desay|wallpaper").containsMatchIn(it.packageName) }
+        r.l("${alvo.size} pacote(s) de interesse:")
+        for (p in alvo.take(60)) {
+            val prov = p.providers?.filter { it.exported }?.joinToString { it.authority ?: "?" }
+            val svc = p.services?.filter { it.exported }?.take(6)?.joinToString { it.name.substringAfterLast('.') }
+            r.l("• ${p.packageName}" + (if (!prov.isNullOrBlank()) " · provedores: $prov" else "") + (if (!svc.isNullOrBlank()) " · serviços: $svc" else ""))
+        }
+        // permissões próprias da BYD declaradas no sistema (o que dá para pedir)
+        try {
+            val perms = pm.getAllPermissionGroups(0).flatMap { g -> try { pm.queryPermissionsByGroup(g.name, 0) } catch (_: Throwable) { emptyList() } } +
+                (try { pm.queryPermissionsByGroup(null, 0) } catch (_: Throwable) { emptyList() })
+            val byd = perms.filter { Regex("(?i)byd|car\\.permission").containsMatchIn(it.name) }.distinctBy { it.name }
+            r.l("\nPermissões BYD/Automotive declaradas: ${byd.size}")
+            for (p in byd.take(80)) {
+                val nivel = when (p.protectionLevel and 0xf) { 0 -> "normal"; 1 -> "perigosa"; 2 -> "assinatura"; 3 -> "assin./sistema"; else -> "?" }
+                r.l("  ${p.name} [$nivel]${if (temPerm(r.app, p.name)) " ✓ temos" else ""}")
+            }
+        } catch (t: Throwable) { r.l("permissões: ${err(t)}") }
+    }
+
+    /** Vasculha os .jar do sistema atrás de classes da BYD/Automotive e lista os métodos úteis. */
+    private fun classes(r: Rel) {
+        val pastas = listOf("/system/framework", "/system_ext/framework", "/vendor/framework", "/product/framework")
+        val jars = pastas.flatMap { d -> (java.io.File(d).listFiles()?.filter { it.name.endsWith(".jar") || it.name.endsWith(".apk") } ?: emptyList()) }
+        val rx = Regex("(?i)(bydauto|\\.byd\\.|avm|carproperty|vehicleprop|hvac|doorlock|bodywork|window|wallpaper|carservice|icar)")
+        val achadas = ArrayList<String>()
+        for (j in jars) {
+            try {
+                @Suppress("DEPRECATION") val df = dalvik.system.DexFile(j.absolutePath)
+                val e = df.entries()
+                while (e.hasMoreElements()) { val n = e.nextElement(); if (rx.containsMatchIn(n) && !n.contains('$') ) achadas += "$n  [${j.name}]" }
+                df.close()
+            } catch (_: Throwable) {}
+            if (achadas.size > 400) break
+        }
+        r.l("${jars.size} arquivos do framework vasculhados · ${achadas.size} classe(s) de interesse:")
+        achadas.take(160).forEach { r.l("  $it") }
+        // métodos das classes-chave (o que dá para chamar)
+        val chave = achadas.map { it.substringBefore("  [") }.filter { Regex("(?i)(Device|Manager|Service)$").containsMatchIn(it) }.take(25)
+        for (cn in chave) {
+            try {
+                val c = Class.forName(cn)
+                val ms = c.methods.filter { it.declaringClass == c && Regex("(?i)^(set|get|open|start|stop|lock|unlock|ctrl|control)").containsMatchIn(it.name) }
+                    .map { it.name + "(" + it.parameterTypes.joinToString(",") { p -> p.simpleName } + ")" }.distinct().sorted()
+                if (ms.isNotEmpty()) r.l("\n[$cn] " + ms.joinToString(" ").take(1200))
+            } catch (_: Throwable) {}
+        }
+    }
+}

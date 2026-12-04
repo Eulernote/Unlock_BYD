@@ -428,6 +428,40 @@ class MainActivity : Activity() {
                     .setNegativeButton("Cancelar", null).show()
                 Unit
             },
+            "🚗 DIAGNÓSTICO COMPLETO — VERSÃO GOOGLE" to {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Diagnóstico completo — versão Google")
+                    .setMessage("Testa cada função pelo caminho que o app usa hoje (Device Owner, shell, travas, vidros, ar, telemetria, câmeras, microfone, localização, cluster, papel de parede, segundo plano) e manda tudo para a aba Diagnóstico do painel.\n\n\"Testar tudo\" ACIONA o carro: tranca e destranca, mexe um pouco no vidro do motorista (abre ~1 s e fecha) e liga/desliga o ar. Fique dentro do carro. Leva ~1 min.")
+                    .setPositiveButton("Testar tudo") { _, _ ->
+                        toast("Rodando diagnóstico Google…")
+                        GoogleScan.rodarEEnviar(applicationContext, varredura = false, atuar = true,
+                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) } })
+                    }
+                    .setNeutralButton("Só ler (não aciona)") { _, _ ->
+                        toast("Rodando diagnóstico Google (leitura)…")
+                        GoogleScan.rodarEEnviar(applicationContext, varredura = false, atuar = false,
+                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) } })
+                    }
+                    .setNegativeButton("Cancelar", null).show()
+                Unit
+            },
+            "🔎 VARREDURA COMPLETA DO VEÍCULO (acha o que funciona)" to {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Varredura completa do veículo")
+                    .setMessage("Para cada função (travas, vidros, ar, telemetria, câmeras, microfone, localização, Device Owner, papel de parede…) testa o caminho atual E procura no sistema do carro outros caminhos, testando um a um até achar o que o carro aceita. Também lista serviços, pacotes, permissões e classes da BYD. O relatório vai em partes para a aba Diagnóstico.\n\n\"Varrer e testar\" ACIONA o carro várias vezes (trava, vidro do motorista um pouco, ar) e sempre volta ao estado anterior. Fique dentro do carro, de preferência em céu aberto (teste de GPS). Leva 2–4 min.")
+                    .setPositiveButton("Varrer e testar") { _, _ ->
+                        toast("Varredura iniciada — aguarde 2–4 min…")
+                        GoogleScan.rodarEEnviar(applicationContext, varredura = true, atuar = true,
+                            aoFim = { t -> runOnUiThread { toast("Varredura enviada ao painel ✓"); showDiagnostic(t) } })
+                    }
+                    .setNeutralButton("Só varrer (não aciona)") { _, _ ->
+                        toast("Varredura (leitura) iniciada…")
+                        GoogleScan.rodarEEnviar(applicationContext, varredura = true, atuar = false,
+                            aoFim = { t -> runOnUiThread { toast("Varredura enviada ao painel ✓"); showDiagnostic(t) } })
+                    }
+                    .setNegativeButton("Cancelar", null).show()
+                Unit
+            },
             "🖼 Testar papel de parede (prova + manda ao painel)" to {
                 toast("Testando papel de parede…")
                 Thread {
