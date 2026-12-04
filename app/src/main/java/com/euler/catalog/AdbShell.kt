@@ -23,7 +23,7 @@ object AdbShell {
     const val HOST = "127.0.0.1"
     const val PORT = 5555
 
-    data class Result(val ok: Boolean, val output: String, val reason: String = "")
+    data class Result(val ok: Boolean, val output: String, val reason: String = "", val info: String = "")
 
     private fun admin(ctx: Context) = ComponentName(ctx, CatalogAdminReceiver::class.java)
 
@@ -84,7 +84,96 @@ object AdbShell {
         if (isDeviceOwner(ctx)) return Result(true, r.output.ifBlank { "Success" })
         // Não virou: se nem o shell respondeu, o motivo é o do ADB; senão, interpreta a saída do dpm.
         val reason = if (r.output.isBlank() && r.reason.isNotBlank()) r.reason else parseDpmError(r.output)
-        return Result(false, r.output, reason)
+        // v172: diz QUAIS contas e QUAIS administradores impedem o Device Owner (vai pro painel e pro Diagnóstico)
+        val inv = try { if (r.output.isBlank() && r.reason.isNotBlank()) null else inventarioDono(ctx) } catch (_: Throwable) { null }
+        val curto = inv?.let { i ->
+            buildList {
+                if (i.contas.isNotEmpty()) add("contas: " + i.contas.joinToString(", ") { it.curto })
+                if (i.admins.isNotEmpty()) add("admins: " + i.admins.joinToString(", "))
+                if (i.donos.isNotEmpty()) add(i.donos.joinToString(", "))
+                if (i.usuarios > 1) add("${i.usuarios} usuários")
+            }.joinToString(" · ")
+        } ?: ""
+        val info = inv?.let { i ->
+            buildString {
+                append("Erro do Android: ").append(r.output.trim().lines().firstOrNull { it.contains("Exception", true) || it.contains("Error", true) } ?: r.output.trim().take(300)).append('\n')
+                append("Motivo: ").append(reason).append('\n')
+                append("\nCONTAS CADASTRADAS (${i.contas.size}):\n")
+                if (i.contas.isEmpty()) append("  nenhuma\n") else i.contas.forEach { append("  • ").append(it.longo).append('\n') }
+                append("\nADMINISTRADORES DO DISPOSITIVO ATIVOS (${i.admins.size}):\n")
+                if (i.admins.isEmpty()) append("  nenhum\n") else i.admins.forEach { append("  • ").append(it).append('\n') }
+                if (i.donos.isNotEmpty()) { append("\nDONOS JÁ DEFINIDOS:\n"); i.donos.forEach { append("  • ").append(it).append('\n') } }
+                append("\nUSUÁRIOS NO CARRO (${i.usuarios}):\n").append(i.usuariosTxt.prependIndent("  ")).append('\n')
+                append("\nO que fazer: remova as contas listadas (Configurações > Contas, em cada usuário) e desative os administradores listados (Configurações > Segurança > Apps de administração), depois tente de novo.")
+            }
+        } ?: ""
+        return Result(false, r.output, if (curto.isNotBlank()) "$reason — $curto" else reason, info)
+    }
+
+    data class Conta(val curto: String, val longo: String)
+    data class Inventario(val contas: List<Conta>, val admins: List<String>, val donos: List<String>, val usuarios: Int, val usuariosTxt: String)
+
+    /** Contas (de todos os usuários), administradores ativos e donos atuais — pelo shell. */
+    fun inventarioDono(ctx: Context): Inventario {
+        val pm = ctx.packageManager
+        // tipo de conta -> app (pelos autenticadores registrados)
+        val donoDoTipo = HashMap<String, String>()
+        try {
+            for (a in android.accounts.AccountManager.get(ctx).authenticatorTypes) {
+                val lbl = try { pm.getApplicationLabel(pm.getApplicationInfo(a.packageName, 0)).toString() } catch (_: Throwable) { a.packageName }
+                donoDoTipo[a.type] = lbl
+            }
+        } catch (_: Throwable) {}
+        fun nomeTipo(t: String): String = donoDoTipo[t] ?: when {
+            t == "com.google" -> "Google (YouTube, Play, Gmail)"
+            t.contains("spotify") -> "Spotify"
+            t.contains("whatsapp") -> "WhatsApp"
+            t.contains("byd", true) -> "BYD"
+            t.contains("amazon") -> "Amazon"
+            t.contains("microsoft") || t.contains("outlook") -> "Microsoft"
+            t.contains("facebook") -> "Facebook"
+            t.contains("telegram") -> "Telegram"
+            else -> t
+        }
+        val dAcc = run(ctx, "dumpsys account 2>/dev/null", 15000).output
+        val contas = ArrayList<Conta>()
+        var userAtual = ""
+        for (ln in dAcc.lines()) {
+            Regex("User UserInfo\\{(\\d+):([^:}]*)").find(ln)?.let { userAtual = "usuário ${it.groupValues[1]}" + (if (it.groupValues[2].isNotBlank()) " (${it.groupValues[2]})" else "") }
+            Regex("Account \\{name=([^,]*), type=([^}]*)\\}").find(ln)?.let { m ->
+                val nome = m.groupValues[1].trim(); val tipo = m.groupValues[2].trim()
+                val c = Conta("${nomeTipo(tipo)}: $nome", "${nomeTipo(tipo)} — $nome  [tipo $tipo${if (userAtual.isNotBlank()) ", $userAtual" else ""}]")
+                if (contas.none { it.longo == c.longo }) contas += c
+            }
+        }
+        val dPol = run(ctx, "dumpsys device_policy 2>/dev/null", 15000).output
+        val admins = LinkedHashSet<String>(); val donos = LinkedHashSet<String>()
+        var emAdmins = false; var userAdm = ""
+        for (raw in dPol.lines()) {
+            val ln = raw.trim()
+            Regex("(?i)Enabled Device Admins \\(User (\\d+)").find(ln)?.let { emAdmins = true; userAdm = it.groupValues[1]; return@let }
+            if (ln.startsWith("Device Owner", true) || ln.startsWith("Profile Owner", true)) {
+                emAdmins = false
+                val comp = Regex("ComponentInfo\\{([^}]+)\\}").find(raw)?.groupValues?.get(1)
+                    ?: dPol.lines().dropWhile { it.trim() != ln }.drop(1).take(4).firstNotNullOfOrNull { Regex("(?:admin=)?ComponentInfo\\{([^}]+)\\}").find(it)?.groupValues?.get(1) }
+                if (comp != null) donos += "${ln.substringBefore(':').trim()}: ${rotulo(pm, comp)}"
+                continue
+            }
+            if (emAdmins) {
+                val m = Regex("^([a-zA-Z0-9_.]+)/([a-zA-Z0-9_.\$]+):?$").find(ln)
+                if (m != null) admins += rotulo(pm, ln.trimEnd(':')) + (if (userAdm.isNotBlank()) " (usuário $userAdm)" else "")
+                else if (ln.isNotEmpty() && !ln.contains('=') && !ln.contains('/') && !ln.startsWith("policies", true) && ln.endsWith(":")) emAdmins = false
+            }
+        }
+        val users = run(ctx, "pm list users 2>/dev/null", 8000).output
+        val nUsers = Regex("UserInfo\\{").findAll(users).count()
+        return Inventario(contas, admins.toList(), donos.toList(), nUsers, users.trim())
+    }
+
+    private fun rotulo(pm: android.content.pm.PackageManager, comp: String): String {
+        val pkg = comp.substringBefore('/')
+        val lbl = try { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() } catch (_: Throwable) { null }
+        return if (lbl != null && lbl != pkg) "$lbl ($comp)" else comp
     }
 
     /**

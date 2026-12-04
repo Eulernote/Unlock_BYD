@@ -192,7 +192,12 @@ object GoogleScan {
         val users = sh(r.app, "pm list users", 8000)
         r.l("pm list users:\n$users")
         val contas = sh(r.app, "dumpsys account | grep -iE 'Account \\{|Accounts:' | head -12", 9000)
-        r.l("Contas no aparelho:\n${contas.ifBlank { "(nenhuma listada)" }}")
+        try {
+            val inv = AdbShell.inventarioDono(r.app)
+            r.l("Contas no carro (${inv.contas.size}):" + (if (inv.contas.isEmpty()) " nenhuma" else "\n" + inv.contas.joinToString("\n") { "  • " + it.longo }))
+            r.l("Administradores ativos (${inv.admins.size}):" + (if (inv.admins.isEmpty()) " nenhum" else "\n" + inv.admins.joinToString("\n") { "  • $it" }))
+            if (inv.donos.isNotEmpty()) r.l("Donos já definidos:\n" + inv.donos.joinToString("\n") { "  • $it" })
+        } catch (_: Throwable) { r.l("Contas no aparelho:\n${contas.ifBlank { "(nenhuma listada)" }}") }
         r.l("Provisionado: device_provisioned=${sh(r.app, "settings get global device_provisioned", 5000)} · user_setup_complete=${sh(r.app, "settings get secure user_setup_complete", 5000)}")
         val dono = sh(r.app, "dumpsys device_policy | grep -iE 'Device Owner|Profile Owner|admin=|ComponentInfo|mUserId|user [0-9]' | head -20", 9000)
         r.l("Device policy atual:\n${dono.ifBlank { "(nenhum dono)" }}")

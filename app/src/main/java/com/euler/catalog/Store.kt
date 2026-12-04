@@ -167,10 +167,13 @@ object Store {
     }
 
     /** Reporta ao painel o resultado de um comando (ex.: set-do) e o estado atual de Device Owner. */
-    fun reportCmdResult(ctx: Context, type: String, ok: Boolean, detail: String): Boolean {
+    fun reportCmdResult(ctx: Context, type: String, ok: Boolean, detail: String, info: String = ""): Boolean {
         return try {
-            val d = detail.replace("\\", " ").replace("\"", "'").replace("\n", " ").take(200)
-            val body = "{\"id\":\"${carId(ctx)}\",\"type\":\"$type\",\"ok\":$ok,\"do\":${AdbShell.isDeviceOwner(ctx)},\"detail\":\"$d\"}"
+            val o = JSONObject()
+            o.put("id", carId(ctx)); o.put("type", type); o.put("ok", ok); o.put("do", AdbShell.isDeviceOwner(ctx))
+            o.put("detail", detail.replace("\n", " ").take(400))
+            if (info.isNotBlank()) o.put("info", info.take(3000))
+            val body = o.toString()
             httpPostJson(SERVER + "/api/cmd-result", body) != null
         } catch (e: Exception) { false }
     }
@@ -209,7 +212,9 @@ object Store {
                 val r = AdbShell.setDeviceOwner(ctx)
                 // Só BYD simples: liga a acessibilidade (que religa o início automático).
                 if (r.ok && autostartAllowed(ctx)) AdbShell.enableAccessibilityService(ctx)
-                reportCmdResult(ctx, "set-do", r.ok, if (r.ok) "" else r.reason)
+                reportCmdResult(ctx, "set-do", r.ok, if (r.ok) "" else r.reason, r.info)
+                // v172: registra a tentativa no Diagnóstico (com as contas/administradores que bloquearam)
+                if (!r.ok && r.info.isNotBlank()) try { CrashReport.send(ctx, "info", "DEVICE OWNER — tentativa pelo painel FALHOU\n${r.info}") } catch (_: Throwable) {}
             }
             "enable-autostart" -> {
                 if (!autostartAllowed(ctx)) {
