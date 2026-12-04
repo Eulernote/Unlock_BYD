@@ -419,12 +419,18 @@ export async function handleClient(request, env, p, H){
     const id = String(b.car || ''), which = b.trip === 'b' ? 'b' : 'a';
     const m = await getMon(env, id);
     if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0) return H.json({error:'unauth'}, 401);
-    let odo = null;
-    if(env.CAR_HUB){ try{ const r = await env.CAR_HUB.get(env.CAR_HUB.idFromName(id)).fetch('https://hub/status'); const j = await r.json(); odo = j.bat ? j.bat.odo : null; }catch(e){} }
+    let bat = null;
+    if(env.CAR_HUB){ try{ const r = await env.CAR_HUB.get(env.CAR_HUB.idFromName(id)).fetch('https://hub/status'); const j = await r.json(); bat = j.bat || null; }catch(e){} }
+    const odo = bat ? bat.odo : null;
     // Sem leitura do odômetro ainda? Não grava base (senão o trip ficaria errado/zerado). Pede pra tentar já já.
     if(odo == null) return H.json({error:'Sem leitura do odômetro ainda — tente de novo em instantes.'}, 503);
     const trips = (await env.KV.get('trip:'+id, {type:'json'})) || {};
-    trips[which] = odo;
+    const n = (x) => (typeof x === 'number' && isFinite(x)) ? x : null;
+    trips[which] = odo;                              // base de km (odômetro)
+    trips[which+'Kwh'] = n(bat.kwh);                 // base de kWh (consumo de vida)
+    trips[which+'Soc'] = n(bat.socUsedLife);         // base de bateria-usada (vida)
+    trips[which+'Ms']  = n(bat.driveMsLife);         // base de tempo-dirigindo (vida)
+    trips[which+'Ts']  = Date.now();                 // quando zerou
     await env.KV.put('trip:'+id, JSON.stringify(trips));
     return H.json({ok:true, trips:trips});
   }
@@ -717,8 +723,8 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
     '<div class="mrow"><div class="mcard"><div class="l">Autonomia</div><div class="v" id="rng-'+i+'">—</div></div><div class="mcard"><div class="l">Temp bat.</div><div class="v" id="bt-'+i+'">—</div></div><div class="mcard"><div class="l">12V</div><div class="v" id="v12-'+i+'">—</div></div></div>'+
     '<div id="map-'+i+'" style="margin-top:12px;width:100%;aspect-ratio:1/1;background:var(--s1);border:1px solid var(--bd);border-radius:14px;overflow:hidden;position:relative"><div id="mapph-'+i+'" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mu);font-size:12.5px;text-align:center;padding:16px">Localização em tempo real aparece aqui quando o carro estiver com GPS.</div></div>'+
     '<div class="card" style="padding:3px 14px;margin:12px 0 0"><div class="trow2"><span class="mu" style="color:var(--mu)">Odômetro</span><b id="odo-'+i+'">—</b></div>'+
-      '<div class="trow2"><span style="color:var(--mu)">Trip A</span><span style="display:flex;align-items:center"><b id="ta-'+i+'">—</b><button class="zer" onclick="tripReset('+i+',\\'a\\')">zerar</button></span></div>'+
-      '<div class="trow2"><span style="color:var(--mu)">Trip B</span><span style="display:flex;align-items:center"><b id="tb2-'+i+'">—</b><button class="zer" onclick="tripReset('+i+',\\'b\\')">zerar</button></span></div></div>'+
+      '<div class="trow2"><span style="color:var(--mu)">Trip A</span><span style="display:flex;align-items:center"><b id="ta-'+i+'">—</b><button class="zer" onclick="tripDetails('+i+',\\'a\\')">detalhes</button><button class="zer" onclick="tripReset('+i+',\\'a\\')">zerar</button></span></div>'+
+      '<div class="trow2"><span style="color:var(--mu)">Trip B</span><span style="display:flex;align-items:center"><b id="tb2-'+i+'">—</b><button class="zer" onclick="tripDetails('+i+',\\'b\\')">detalhes</button><button class="zer" onclick="tripReset('+i+',\\'b\\')">zerar</button></span></div></div>'+
     '<div class="sect">Consumo e histórico</div><div id="bat-'+i+'" style="margin-top:4px"></div>';
 
    var ctl = (cc?ctlPanel(i):'<div style="color:var(--mu);font-size:13px;padding:8px 0">Os controles não estão liberados para este carro.</div>')+
@@ -745,7 +751,7 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
     '<div class="pane" id="pn-'+i+'-pa">'+painel+'</div>'+
     '<div class="pane hide" id="pn-'+i+'-cam">'+camBlock+'</div>'+
     '<div class="pane hide" id="pn-'+i+'-ct">'+ctl+'</div>'+
-    '<div class="pane hide" id="pn-'+i+'-pc"><div id="trips-'+i+'" style="margin-top:6px"></div><div id="tmap-'+i+'" class="tmap" style="height:0;margin-top:10px;border-radius:12px;overflow:hidden;transition:height .25s"></div></div>'+
+    '<div class="pane hide" id="pn-'+i+'-pc"><div id="trips-'+i+'" style="margin-top:6px"></div><div id="tmap-'+i+'" class="tmap" style="height:0;margin-top:10px;border-radius:12px;overflow:hidden;transition:height .25s"></div><div id="tslider-'+i+'" style="margin-top:8px"></div></div>'+
     '<div class="pane hide" id="pn-'+i+'-rv">'+rev+'</div>'+
     '<button class="link" style="color:var(--fa);font-size:12.5px" onclick="unlink('+i+')">Desvincular este carro</button></div>';
   }).join('');
@@ -896,8 +902,9 @@ function fillMapa(i,b){var mp=$('map-'+i);if(!mp||b.lat==null||b.lng==null)retur
  });
 }
 /* Histórico de deslocamentos: lista de percursos + trajeto no mapa escuro */
-var TRIPS={},TMAP={};
+var TRIPS={},TMAP={},TFILT={},TSCRUB={};
 function tz2(n){return (n<10?'0':'')+n;}
+function tHms(ms){var d=new Date(ms);return tz2(d.getHours())+':'+tz2(d.getMinutes())+':'+tz2(d.getSeconds());}
 function tripData(ms){var d=new Date(ms);var dd=['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'][d.getDay()];return dd+' '+tz2(d.getDate())+'/'+tz2(d.getMonth()+1);}
 function tripHora(ms){var d=new Date(ms);return tz2(d.getHours())+':'+tz2(d.getMinutes());}
 function tripDur(ms){var m=Math.round(ms/60000);if(m<1)return '<1 min';if(m<60)return m+' min';return Math.floor(m/60)+'h'+tz2(m%60);}
@@ -909,9 +916,31 @@ function tripModeBar(i){var md=(CARS[i]&&CARS[i].tripMode==='acc')?'acc':'move';
  return '<div style="display:flex;gap:6px;margin:2px 0 6px">'+mk('move','Por viagem')+mk('acc','Por ignição')+'</div>'+
   '<div class="mut" style="font-size:11px;margin-bottom:12px;line-height:1.4">'+(md==='acc'?'Um percurso a cada vez que o carro liga até desligar.':'Um percurso a cada vez que o carro anda e para (paradas curtas não cortam).')+'</div>';}
 function setTripMode(i,md){var c=CARS[i];if(!c)return;c.tripMode=md;renderTrips(i);api('/c/api/trip-mode',{car:c.id,mode:md}).catch(function(x){alert(x.message||'Não consegui salvar o modo agora.');});}
-function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];var bar=tripModeBar(i);
+function tripFilterBar(i){var f=TFILT[i]||{mode:'all'};
+ var mk=function(mode,lbl){var on=(f.mode||'all')===mode;return '<button onclick="setTripFilterMode('+i+',\\''+mode+'\\')" style="flex:1;padding:7px;border:1px solid '+(on?'var(--ac)':'var(--bd)')+';border-radius:9px;background:'+(on?'var(--ac)':'var(--s2)')+';color:'+(on?'#04201D':'var(--tx)')+';font-weight:'+(on?700:500)+';font-size:12px;cursor:pointer">'+lbl+'</button>';};
+ var h='<div style="display:flex;gap:6px;margin:0 0 8px">'+mk('all','Todos')+mk('day','Por dia')+'</div>';
+ if((f.mode||'all')==='day'){var inp='padding:7px;border:1px solid var(--bd);border-radius:9px;background:var(--s2);color:var(--tx);font-size:12px';
+  h+='<div style="display:flex;gap:6px;margin:0 0 10px;flex-wrap:wrap;align-items:center">'+
+   '<input type="date" value="'+(f.day||'')+'" onchange="tripSetFilter('+i+',{day:this.value})" style="flex:1;min-width:130px;'+inp+'">'+
+   '<input type="time" value="'+(f.from||'00:00')+'" onchange="tripSetFilter('+i+',{from:this.value})" style="'+inp+'">'+
+   '<span style="color:var(--mu);font-size:12px">até</span>'+
+   '<input type="time" value="'+(f.to||'23:59')+'" onchange="tripSetFilter('+i+',{to:this.value})" style="'+inp+'">'+
+   '</div>';}
+ return h;}
+function setTripFilterMode(i,mode){var f=TFILT[i]||{};f.mode=mode;f.expanded=false;
+ if(mode==='day'&&!f.day){var ts=TRIPS[i]||[];var d=new Date(ts.length?ts[0].start:Date.now());f.day=d.getFullYear()+'-'+tz2(d.getMonth()+1)+'-'+tz2(d.getDate());f.from=f.from||'00:00';f.to=f.to||'23:59';}
+ TFILT[i]=f;renderTrips(i);}
+function tripSetFilter(i,patch){var f=TFILT[i]||{mode:'day'};for(var k in patch)f[k]=patch[k];f.expanded=false;TFILT[i]=f;renderTrips(i);}
+function tripExpand(i,v){var f=TFILT[i]||{};f.expanded=v;TFILT[i]=f;renderTrips(i);}
+function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];var bar=tripModeBar(i)+tripFilterBar(i);
  if(!ts.length){el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso registrado ainda.<br>Os trajetos aparecem aqui depois que o carro andar.</div>';return;}
- var h=bar;for(var k=0;k<ts.length;k++){var t=ts[k];
+ var f=TFILT[i]||{};var ws=null,we=null;
+ if(f.mode==='day'&&f.day){var dp=f.day.split('-'),fp=(f.from||'00:00').split(':'),tp=(f.to||'23:59').split(':');
+  ws=new Date(+dp[0],+dp[1]-1,+dp[2],+fp[0],+fp[1],0,0).getTime();we=new Date(+dp[0],+dp[1]-1,+dp[2],+tp[0],+tp[1],59,999).getTime();}
+ var idx=[];for(var k=0;k<ts.length;k++){var t=ts[k];if(ws!=null){if(!(t.start<we&&t.end>ws))continue;}idx.push(k);}
+ if(!idx.length){el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso nesse período.</div>';return;}
+ var expanded=!!f.expanded;var showN=expanded?idx.length:Math.min(5,idx.length);var h=bar;
+ for(var z=0;z<showN;z++){var k=idx[z];var t=ts[k];
   var km=(t.km!=null?t.km:(t.distKm!=null?t.distKm:null));
   var cons=(km!=null&&t.kwh!=null&&km>0.5)?(t.kwh/km*100):null;
   h+='<div class="trow" onclick="showTrip('+i+','+k+')" style="padding:11px 12px;border:1px solid var(--bd);border-radius:12px;margin-bottom:8px;cursor:pointer;background:var(--s2)">'+
@@ -923,12 +952,14 @@ function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];v
     (t.socUsed!=null&&t.socUsed>0?'<span>🔋 '+nb(t.socUsed,0)+'%</span>':'')+
     (t.kwh!=null?'<span>⚡ '+nb(t.kwh,1)+' kWh</span>':'')+
     (cons!=null?'<span>📊 '+nb(cons,1)+' kWh/100km</span>':'')+'</div></div>';}
+ if(idx.length>5)h+=(expanded?'<button class="btn btn-g" onclick="tripExpand('+i+',false)">ver menos</button>':'<button class="btn btn-g" onclick="tripExpand('+i+',true)">ver mais ('+(idx.length-5)+')</button>');
  el.innerHTML=h;}
 function showTrip(i,k){var ts=TRIPS[i]||[];var t=ts[k];var mp=$('tmap-'+i);if(!mp)return;
  var rows=$('trips-'+i)?$('trips-'+i).getElementsByClassName('trow'):[];
  for(var z=0;z<rows.length;z++)rows[z].style.borderColor='var(--bd)';
  if(rows[k])rows[k].style.borderColor='var(--ac)';
- if(!t||!t.pts||t.pts.length<2){mp.style.height='0';mp.innerHTML='<div class="mut" style="padding:10px;font-size:12px">Esse percurso não tem trajeto de GPS registrado.</div>';mp.style.height='44px';return;}
+ var sl=$('tslider-'+i);
+ if(!t||!t.pts||t.pts.length<2){mp.style.height='0';mp.innerHTML='<div class="mut" style="padding:10px;font-size:12px">Esse percurso não tem trajeto de GPS registrado.</div>';mp.style.height='44px';if(sl)sl.innerHTML='';return;}
  loadLeaflet(function(){
   mp.style.height='260px';
   var M=TMAP[i];
@@ -939,18 +970,52 @@ function showTrip(i,k){var ts=TRIPS[i]||[];var t=ts[k];var mp=$('tmap-'+i);if(!m
    M=TMAP[i]={map:map,layer:null};
    setTimeout(function(){try{map.invalidateSize();}catch(e){}},150);}
   if(M.layer){try{M.map.removeLayer(M.layer);}catch(e){}}
+  if(M.scrub){try{M.map.removeLayer(M.scrub);}catch(e){}M.scrub=null;}
   var pts=t.pts.map(function(p){return [p[0],p[1]];});
+  var n=t.pts.length;
+  var times=t.pts.map(function(p,z){return (typeof p[2]==='number')?p[2]:(t.start+(t.end-t.start)*z/Math.max(1,n-1));});
   var ac=(getComputedStyle(document.documentElement).getPropertyValue('--ac')||'#19e3c3').trim()||'#19e3c3';
   var grp=L.featureGroup();
   L.polyline(pts,{color:ac,weight:5,opacity:.9}).addTo(grp);
   L.circleMarker(pts[0],{radius:6,color:'#fff',fillColor:ac,fillOpacity:1,weight:2}).addTo(grp);
   L.marker(pts[pts.length-1],{icon:carMarkerIcon()}).addTo(grp);
   grp.addTo(M.map);M.layer=grp;
+  // marcador que desliza pela rota conforme a barra de tempo
+  M.scrub=L.circleMarker(pts[0],{radius:8,color:'#04201D',fillColor:'#f2c25b',fillOpacity:1,weight:3}).addTo(M.map);
+  TSCRUB[i]={pts:pts,times:times,marker:M.scrub};
   var fit=function(){try{M.map.invalidateSize();M.map.fitBounds(grp.getBounds().pad(0.15));}catch(e){}};
   fit();setTimeout(fit,180);
+  if(sl)sl.innerHTML='<div style="padding:2px 2px 0"><input type="range" min="0" max="1000" value="0" oninput="tripScrub('+i+',this.value)" style="width:100%"><div style="display:flex;justify-content:space-between;font-size:11px;color:var(--mu);margin-top:2px"><span>'+tHms(times[0])+'</span><b id="tslbl-'+i+'" style="color:var(--ac)">'+tHms(times[0])+'</b><span>'+tHms(times[n-1])+'</span></div></div>';
   try{mp.scrollIntoView({behavior:'smooth',block:'nearest'});}catch(e){}
  });}
-function tripReset(i,which){var c=CARS[i];if(!c)return;api('/c/api/trip-reset',{car:c.id,trip:which}).then(function(r){c.trips=r.trips;fillPainel(i);}).catch(function(x){alert(x.message||'Não consegui zerar agora.');});}
+function tripScrub(i,val){var S=TSCRUB[i];if(!S||!S.pts.length)return;var tm=S.times,pts=S.pts,n=pts.length;
+ var t0=tm[0],t1=tm[n-1],tt=t0+(t1-t0)*(Number(val)/1000);
+ var j=0;while(j<n-1&&tm[j+1]<tt)j++;
+ var p;if(j>=n-1){p=pts[n-1];}else{var f=(tt-tm[j])/Math.max(1,(tm[j+1]-tm[j]));p=[pts[j][0]+(pts[j+1][0]-pts[j][0])*f,pts[j][1]+(pts[j+1][1]-pts[j][1])*f];}
+ try{S.marker.setLatLng(p);}catch(e){}
+ var lbl=$('tslbl-'+i);if(lbl)lbl.textContent=tHms(tt);}
+function tripReset(i,which){var c=CARS[i];if(!c)return;if(!confirm('Zerar o Trip '+which.toUpperCase()+'? Isso reinicia km, kWh, bateria e tempo desse trip.'))return;api('/c/api/trip-reset',{car:c.id,trip:which}).then(function(r){c.trips=r.trips;fillPainel(i);}).catch(function(x){alert(x.message||'Não consegui zerar agora.');});}
+function tripDetails(i,which){var c=CARS[i];if(!c)return;var b=c.bat||{},tr=c.trips||{};
+ var base=tr[which],bKwh=tr[which+'Kwh'],bSoc=tr[which+'Soc'],bMs=tr[which+'Ms'],since=tr[which+'Ts'];
+ var km=(b.odo!=null&&base!=null)?Math.max(0,b.odo-base):null;
+ var kwh=(b.kwh!=null&&bKwh!=null)?Math.max(0,b.kwh-bKwh):null;
+ var batt=(b.socUsedLife!=null&&bSoc!=null)?Math.max(0,b.socUsedLife-bSoc):null;
+ var ms=(b.driveMsLife!=null&&bMs!=null)?Math.max(0,b.driveMsLife-bMs):null;
+ var avg=(km!=null&&km>0.5&&kwh!=null)?(kwh/km*100):null;
+ var faltaBase=(base==null)||(bKwh==null&&bSoc==null&&bMs==null);
+ var row=function(lbl,val){return '<div style="display:flex;justify-content:space-between;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--bd)"><span style="color:var(--mu);font-size:13px">'+lbl+'</span><b style="font-size:16px">'+val+'</b></div>';};
+ var body=row('Distância',km!=null?nb(km,1)+' km':'—')+
+  row('Bateria usada',batt!=null?nb(batt,0)+'%':'—')+
+  row('Energia',kwh!=null?nb(kwh,1)+' kWh':'—')+
+  row('Tempo dirigindo',ms!=null?tripDur(ms):'—')+
+  row('Média',avg!=null?nb(avg,1)+' kWh/100km':'—');
+ var nota=faltaBase?'<div class="mut" style="font-size:12px;margin-top:12px;line-height:1.5">Zere o Trip '+which.toUpperCase()+' uma vez para começar a medir bateria, energia e tempo. A partir daí os números se acumulam até você zerar de novo.</div>'
+  :'<div class="mut" style="font-size:12px;margin-top:12px;line-height:1.5">Desde que você zerou'+(since?(' em '+tripData(since)+' '+tripHora(since)):'')+'. A bateria conta só as quedas (carregar não desconta), então pode passar de 100% em trips longos.</div>';
+ var ov=document.createElement('div');ov.id='tripdet';ov.style.cssText='position:fixed;inset:0;z-index:85;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:20px';
+ ov.onclick=function(e){if(e.target===ov)closeTripDet();};
+ ov.innerHTML='<div style="background:var(--s1);border:1px solid var(--bd);border-radius:16px;max-width:360px;width:100%;padding:18px 18px 16px"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px"><b style="font-size:17px">Trip '+which.toUpperCase()+'</b><button onclick="closeTripDet()" style="border:none;background:var(--s2);color:var(--tx);width:30px;height:30px;border-radius:50%;font-size:16px;cursor:pointer">×</button></div>'+body+nota+'<button class="btn btn-g" style="margin-top:14px" onclick="closeTripDet();tripReset('+i+',\\''+which+'\\')">Zerar Trip '+which.toUpperCase()+'</button></div>';
+ document.body.appendChild(ov);}
+function closeTripDet(){var o=$('tripdet');if(o)o.remove();}
 /* envia um comando ao carro pelo canal ao vivo (mesma via dos controles) e mostra o resultado */
 function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(elId):null;if(st){st.innerHTML='<div style="color:var(--mu);font-size:13px;margin-bottom:10px">⏳ Enviando ao carro…</div>';}
  var done=false,ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));

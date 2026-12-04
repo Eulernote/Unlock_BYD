@@ -361,7 +361,12 @@ async function handle(request, env){
         const i = arr.findIndex(x => x.tid === tid);        // reenvio do buffer: não duplica
         if(i >= 0) arr[i] = trip; else arr.unshift(trip);
         arr.sort((a,b)=> (b.start||0) - (a.start||0));
-        const corte = arr.slice(0, 50);                     // guarda os 50 mais recentes
+        // Retenção POR CARRO (chave trips:<id>): últimos 7 dias de calendário (UTC-3, horário do Brasil)
+        // E no máximo 100 percursos — o que bater primeiro. Ao virar o 8º dia, o dia mais antigo sai inteiro.
+        const dayKey = (ms) => Math.floor((ms - 3*3600000) / 86400000);
+        const hoje = dayKey(Date.now());
+        let corte = arr.filter(t => (hoje - dayKey(t.start || 0)) <= 6);   // hoje + 6 dias anteriores
+        if(corte.length > 100) corte = corte.slice(0, 100);                // teto de segurança
         await env.KV.put('trips:'+id, JSON.stringify(corte), {expirationTtl: 15552000}); // 180 dias
       } catch(e){ return json({ok:false}); }
       return json({ok:true});
