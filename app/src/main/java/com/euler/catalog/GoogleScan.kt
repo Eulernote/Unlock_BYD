@@ -102,7 +102,8 @@ object GoogleScan {
         val shellOk = BooleanArray(1)
         etapa("SISTEMA") { sistema(r) }
         etapa("SHELL (ADB LOCAL)") { shellOk[0] = shell(r) }
-        etapa("DEVICE OWNER") { deviceOwner(r, shellOk[0], varredura) }
+        etapa("DEVICE OWNER") { deviceOwner(r, shellOk[0], varredura, atuar) }
+        etapa("FUNÇÕES QUE NO BYD SIMPLES USAM DEVICE OWNER — PELO SHELL") { semDono(r, shellOk[0], atuar) }
         val car = CarProps(r.app, shellOk[0])
         etapa("SERVIÇO DE PROPRIEDADES DO CARRO") { car.descobrir(r, varredura) }
         etapa("TRAVAS") { travas(r, car, atuar) }
@@ -169,7 +170,7 @@ object GoogleScan {
         else { r.no("Shell", "shell ADB local", "sem shell: depuração desligada/porta 5555 fechada — tudo que depende de shell fica de fora"); false }
     }
 
-    private fun deviceOwner(r: Rel, shellOk: Boolean, varredura: Boolean) {
+    private fun deviceOwner(r: Rel, shellOk: Boolean, varredura: Boolean, atuar: Boolean) {
         val dpm = r.app.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         val admin = ComponentName(r.app, CatalogAdminReceiver::class.java)
         val isDo = try { dpm.isDeviceOwnerApp(r.app.packageName) } catch (_: Throwable) { false }
@@ -192,7 +193,38 @@ object GoogleScan {
             if (nUsers > 1) motivos += "$nUsers usuários no carro (Device Owner exige 1 só, ou só o usuário 0 sem contas)"
             if (nContas > 0) motivos += "$nContas conta(s) cadastrada(s) (Google/BYD) — o Android recusa Device Owner com conta"
             if (dono.contains("Device Owner", true)) motivos += "já existe OUTRO Device Owner no carro"
-            r.l("Por que não dá Device Owner aqui: " + (if (motivos.isEmpty()) "nenhum bloqueio óbvio — tentar o botão Setar Device Owner e ver o erro" else motivos.joinToString("; ")))
+            val meu = Platform.androidUserId()
+            val headless = sh(r.app, "getprop ro.fw.mu.headless_system_user", 5000)
+            val noUser0 = sh(r.app, "pm list packages --user 0 ${r.app.packageName}", 6000)
+            r.l("Usuário do sistema 'sem tela' (headless, típico do Android Automotive): ${headless.ifBlank { "não informado" }}")
+            r.l("App instalado no usuário 0: ${if (noUser0.contains(r.app.packageName)) "sim" else "NÃO (o Device Owner fica no usuário 0; sem o app lá o dpm recusa)"} · app roda no usuário $meu")
+            if (headless.contains("true")) motivos += "Android Automotive com usuário 0 'sem tela': o Device Owner precisa ficar no usuário 0 e o app roda no $meu"
+            r.l("Por que não dá Device Owner aqui: " + (if (motivos.isEmpty()) "nenhum bloqueio óbvio — veja o erro real abaixo" else motivos.joinToString("; ")))
+            if (atuar) {
+                // TENTATIVA REAL (é o que queremos que funcione). Guarda o erro exato do Android.
+                val comp = admin.flattenToShortString()
+                val t1 = sh(r.app, "dpm set-device-owner $comp", 20000)
+                r.l("Tentativa 1 — dpm set-device-owner $comp:\n  ${t1.take(400)}")
+                var virou = try { dpm.isDeviceOwnerApp(r.app.packageName) } catch (_: Throwable) { false }
+                if (!virou && meu != 0) {
+                    val t2 = sh(r.app, "dpm set-device-owner --user $meu $comp", 20000)
+                    r.l("Tentativa 2 — no usuário do motorista ($meu):\n  ${t2.take(400)}")
+                    virou = try { dpm.isDeviceOwnerApp(r.app.packageName) } catch (_: Throwable) { false }
+                }
+                if (virou) r.achou("Device Owner", "Device Owner definido agora pela varredura")
+                else {
+                    r.no("Device Owner", "tentativa real de Device Owner", t1.lines().firstOrNull { it.contains("Exception", true) || it.contains("Error", true) || it.contains("not", true) }?.take(160) ?: t1.take(160))
+                    // Profile Owner: testa se o carro ACEITARIA e desfaz na hora (só para saber se é alternativa).
+                    val t3 = sh(r.app, "dpm set-profile-owner --user $meu $comp", 20000)
+                    val po = try { dpm.isProfileOwnerApp(r.app.packageName) } catch (_: Throwable) { false }
+                    r.l("Teste Profile Owner (usuário $meu):\n  ${t3.take(300)}")
+                    if (po) {
+                        @Suppress("DEPRECATION") try { dpm.clearProfileOwner(admin) } catch (_: Throwable) {}
+                        val ainda = try { dpm.isProfileOwnerApp(r.app.packageName) } catch (_: Throwable) { false }
+                        r.achou("Device Owner", "Profile Owner é ACEITO neste carro", if (ainda) "ficou definido (não consegui desfazer)" else "testado e desfeito — dá ocultar apps e conceder permissões no usuário do motorista")
+                    } else r.no("Device Owner", "Profile Owner", t3.take(140))
+                }
+            } else r.l("(só leitura: não tentei definir o Device Owner — use \"Testar tudo\" para ver o erro real do Android)")
             if (varredura) {
                 val meuUser = Platform.androidUserId()
                 r.l("Alternativas avaliadas (NÃO aplicadas):")
@@ -201,6 +233,78 @@ object GoogleScan {
                 r.l("  • Sem dono: permissões por 'pm grant' (shell) e 'appops' — o que funcionar fica listado nas seções abaixo.")
             }
         }
+    }
+
+    /**
+     * O que no BYD simples depende de Device Owner, testado aqui pelo SHELL (ADB), que é o que o carro
+     * Google tem. Também confere o detalhe do Android multiusuário: comando de shell sem "--user N"
+     * vale para o usuário 0, e o app no carro Google roda no usuário 10.
+     */
+    private fun semDono(r: Rel, shellOk: Boolean, atuar: Boolean) {
+        if (!shellOk) { r.no("Sem Device Owner", "testes pelo shell", "sem shell"); return }
+        val pkg = r.app.packageName
+        val u = Platform.androidUserId()
+        val us = if (u != 0) " --user $u" else ""
+        r.l("App no usuário $u — os comandos abaixo usam$us${if (us.isBlank()) " (usuário 0)" else ""}")
+
+        // 1) Conceder permissões (no BYD simples: setPermissionGrantState do Device Owner)
+        val perms = listOf("android.permission.ACCESS_FINE_LOCATION", "android.permission.RECORD_AUDIO", "android.permission.CAMERA") +
+            CarCtl.PERMS.map { "android.permission.$it" }.filter { it.contains("BYDAUTO") }
+        val antes = perms.count { temPerm(r.app, it) }
+        val semUser = sh(r.app, perms.joinToString("; ") { "pm grant $pkg $it" }, 20000)
+        val depois1 = perms.count { temPerm(r.app, it) }
+        val comUser = if (us.isNotBlank()) sh(r.app, perms.joinToString("; ") { "pm grant$us $pkg $it" }, 20000) else ""
+        val depois2 = perms.count { temPerm(r.app, it) }
+        r.l("Permissões concedidas ao app: antes $antes/${perms.size} · após pm grant sem --user $depois1 · com --user $depois2")
+        val negadas = perms.filter { !temPerm(r.app, it) }
+        if (negadas.isNotEmpty()) r.l("Ainda negadas: ${negadas.joinToString { it.substringAfterLast('.') }}\nErros do pm: ${(semUser + "\n" + comUser).lines().filter { it.isNotBlank() }.distinct().take(6).joinToString(" | ").take(500)}")
+        if (depois2 > depois1 && us.isNotBlank()) r.achou("Sem Device Owner", "conceder permissões pelo shell COM --user $u", "sem o --user o comando caía no usuário 0 (o app atual não usa o --user)")
+        else if (depois2 > antes || negadas.isEmpty()) r.ok("Sem Device Owner", "conceder permissões pelo shell")
+        else r.no("Sem Device Owner", "conceder permissões pelo shell", "nenhuma nova concedida")
+
+        // 2) AppOps / segundo plano / início automático
+        val ops = sh(r.app, "cmd appops set$us $pkg RUN_ANY_IN_BACKGROUND allow; cmd appops set$us $pkg RUN_IN_BACKGROUND allow; dumpsys deviceidle whitelist +$pkg; cmd appops get$us $pkg RUN_ANY_IN_BACKGROUND", 12000)
+        r.l("appops/segundo plano: ${ops.replace("\n", " | ").take(300)}")
+        if (ops.contains("allow", true)) r.ok("Sem Device Owner", "liberar segundo plano (appops/deviceidle)") else r.av("Sem Device Owner", "liberar segundo plano", ops.take(100))
+
+        // 3) Instalar/atualizar apps em silêncio (no BYD simples: PackageInstaller do Device Owner)
+        val cria = sh(r.app, "pm install-create$us -r", 10000)
+        val sid = Regex("\\[(\\d+)\\]").find(cria)?.groupValues?.get(1)
+        if (sid != null) { sh(r.app, "pm install-abandon $sid", 8000); r.ok("Sem Device Owner", "instalar/atualizar apps em silêncio pelo shell", "sessão de instalação criada e descartada (pm install)") }
+        else r.no("Sem Device Owner", "instalar apps pelo shell", cria.take(120))
+
+        // 4) Modo revisão (no BYD simples: setApplicationHidden do Device Owner) — alternativa: pm disable-user
+        val alvo = try { Store.catalogPackages().firstOrNull { it != pkg && r.app.packageManager.getLaunchIntentForPackage(it) != null && !it.contains("gms") && !it.contains("equalizer") } } catch (_: Throwable) { null }
+        if (alvo == null) r.av("Sem Device Owner", "esconder apps (modo revisão)", "nenhum app da loja instalado para testar")
+        else if (!atuar) r.l("Esconder apps: teste em '$alvo' só no modo \"Testar tudo\"")
+        else {
+            val d = sh(r.app, "pm disable-user$us $alvo", 10000)
+            SystemClock.sleep(600)
+            val oculto = try { !r.app.packageManager.getApplicationInfo(alvo, 0).enabled } catch (_: Throwable) { false }
+            val e = sh(r.app, "pm enable$us $alvo", 10000)
+            val voltou = try { r.app.packageManager.getApplicationInfo(alvo, 0).enabled } catch (_: Throwable) { false }
+            r.l("pm disable-user $alvo → ${d.take(120)} · sumiu=$oculto · pm enable → ${e.take(80)} · voltou=$voltou")
+            if (oculto && voltou) r.achou("Sem Device Owner", "esconder/reexibir apps pelo shell (pm disable-user/enable)", "serve para o modo revisão sem Device Owner")
+            else if (!voltou) r.no("Sem Device Owner", "esconder apps", "ATENÇÃO: '$alvo' pode ter ficado desativado — reexiba pelo menu oculto")
+            else r.no("Sem Device Owner", "esconder apps pelo shell", d.take(120))
+        }
+
+        // 5) Acessibilidade (guardião: mantém o carro online com o app fechado)
+        val a0 = try { AutostartService.isEnabled(r.app) } catch (_: Throwable) { false }
+        if (!a0 && atuar) {
+            val comp = ComponentName(r.app, AutostartService::class.java).flattenToString()
+            sh(r.app, "CUR=\$(settings$us get secure enabled_accessibility_services); [ \"\$CUR\" = null ] && CUR=; case \":\$CUR:\" in *:$comp:*) ;; *) settings$us put secure enabled_accessibility_services \"\${CUR:+\$CUR:}$comp\" ;; esac; settings$us put secure accessibility_enabled 1", 10000)
+            SystemClock.sleep(1500)
+        }
+        val a1 = try { AutostartService.isEnabled(r.app) } catch (_: Throwable) { false }
+        if (a1) r.ok("Sem Device Owner", "acessibilidade (guardião online)", if (a0) "já estava ligada" else "ligada agora pelo shell") else r.no("Sem Device Owner", "acessibilidade (guardião online)", if (atuar) "o shell não conseguiu ligar" else "desligada (teste em \"Testar tudo\")")
+
+        // 6) Localização do sistema ligada (no BYD simples a autocura usa o shell também)
+        val loc = sh(r.app, "settings$us get secure location_mode; cmd location is-location-enabled$us", 8000)
+        r.l("Localização do sistema: ${loc.replace("\n", " | ")}")
+
+        // 7) Ligar/desligar a tela/central, câmeras e cluster pelo shell (o que dá para chamar)
+        r.l("input/am/wm disponíveis: " + sh(r.app, "which input am wm cmd settings dpm pm appops 2>/dev/null | tr '\\n' ' '", 6000))
     }
 
     // ---------------------------------------------------------------- serviço de propriedades
