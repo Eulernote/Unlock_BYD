@@ -81,13 +81,15 @@ async function touchVer(env, id, vc, sdk, au){
 }
 // Estado de Device Owner de cada carro (reportado pelo carro a cada ping). {owner:bool, at, detail}
 async function getDo(env, id){ return await env.KV.get('do:'+id, {type:'json'}); }
-async function putDo(env, id, owner, detail){
-  await env.KV.put('do:'+id, JSON.stringify({owner: !!owner, at: Date.now(), detail: detail || ''}));
+async function putDo(env, id, owner, detail, info){
+  const o = {owner: !!owner, at: Date.now(), detail: detail || ''};
+  if(info) o.info = info;                       // v172: contas/administradores que bloquearam o Device Owner
+  await env.KV.put('do:'+id, JSON.stringify(o));
 }
 // Grava o estado de Device Owner SÓ quando muda (o carro manda isso em todo check-in; sem isso seria 1 escrita/ping).
 async function touchDo(env, id, owner){
   const cur = await env.KV.get('do:'+id, {type:'json'});
-  if(!cur || cur.owner !== !!owner) await putDo(env, id, owner, cur ? cur.detail : '');
+  if(!cur || cur.owner !== !!owner) await putDo(env, id, owner, cur ? cur.detail : '', (cur && !owner) ? cur.info : '');
 }
 // Comando pendente do painel para o carro (ex.: {type:'set-do', by, at}). Entregue no ping e consumido pelo carro.
 async function getCmd(env, id){
@@ -381,8 +383,9 @@ async function handle(request, env){
       if(!c) return json({ok:false});
       const type = String(b.type||'');
       const ok = b.ok === true;
-      const detail = String(b.detail||'').slice(0, 200);
-      if(typeof b.do === 'boolean') await putDo(env, id, b.do, detail);
+      const detail = String(b.detail||'').slice(0, 400);
+      const info = String(b.info||'').slice(0, 3000);
+      if(typeof b.do === 'boolean') await putDo(env, id, b.do, detail, b.do ? '' : info);
       await delCmd(env, id);
       if(type === 'set-do'){
         c.log.push({acao: ok ? 'Device Owner definido' : ('Falha ao setar Device Owner' + (detail?(': '+detail):'')),
@@ -435,7 +438,7 @@ async function handle(request, env){
           reg: fmt(c.reg), seen: fmt(sv || c.seen || c.reg), log: c.log||[], allowRemove: !!c.allowRemove,
           vc: ver ? ver.vc : 0, sdk: ver ? ver.sdk : 0,
           au: ver && Array.isArray(ver.au) ? ver.au.map(x => ({p:x.p, when: fmt(x.t)})) : null,
-          deviceOwner: doSt ? !!doSt.owner : null, doWhen: doSt ? fmt(doSt.at) : null, doDetail: doSt ? (doSt.detail||'') : '',
+          deviceOwner: doSt ? !!doSt.owner : null, doWhen: doSt ? fmt(doSt.at) : null, doDetail: doSt ? (doSt.detail||'') : '', doInfo: doSt ? (doSt.info||'') : '',
           cmdPending: cmd ? cmd.type : null, test: testOn
         };
       }))).filter(Boolean);
@@ -862,6 +865,7 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  else h+='<button class="btn" style="width:100%;margin-top:10px;background:var(--surface2);color:var(--muted);border:1px solid var(--border)" onclick="allowRemoval(\\''+c.id+'\\')">Autorizar remoção de Device Owner</button>';
  h+='<div class="sec-title" style="margin:16px 0 6px">Device Owner <span style="color:var(--faint);font-weight:400">· via ADB</span></div>';
  h+='<div style="font-size:12.5px;margin-bottom:8px">'+(c.deviceOwner===true?('<span style="color:#27c08a;font-weight:650">● Ativo</span>'+(c.doWhen?' <span style="color:var(--faint)">· '+c.doWhen+'</span>':'')):(c.deviceOwner===false?'<span style="color:#f2c25b">○ Sem Device Owner</span>':'<span style="color:var(--faint)">estado ainda não reportado pelo carro</span>'))+(c.doDetail?'<div style="color:var(--faint);font-size:11.5px;margin-top:3px">'+esc(c.doDetail)+'</div>':'')+'</div>';
+ if(c.deviceOwner!==true&&c.doInfo) h+='<div style="font-size:11.5px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:9px 11px;margin-bottom:10px;white-space:pre-wrap;line-height:1.45;max-height:260px;overflow:auto"><b style="color:#f2c25b">Por que não setou (última tentativa)</b>\\n'+esc(c.doInfo)+'</div>';
  if(c.cmdPending==='set-do') h+='<div style="color:#f2c25b;font-size:12.5px;background:var(--amber-bg);border:1px solid #5a470f;border-radius:10px;padding:10px 12px">Comando enviado — aguardando o carro aplicar. Abra o Upgrade Lab no carro; se pedir, toque em "Sempre permitir".</div>';
  else if(c.deviceOwner!==true) h+='<button class="btn btn-approve" style="width:100%" onclick="setDo(\\''+c.id+'\\')">Setar Device Owner</button>';
  h+='<div class="sec-title" style="margin:20px 0 6px">Início automático <span style="color:var(--faint);font-weight:400">· via acessibilidade</span></div>';
