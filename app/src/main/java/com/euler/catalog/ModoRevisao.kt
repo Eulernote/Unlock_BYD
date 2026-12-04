@@ -75,7 +75,9 @@ object ModoRevisao {
                     PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP)
             } catch (_: Throwable) {}
         }
-        try { WallpaperManager.getInstance(app).clear() } catch (_: Throwable) {}
+        // NÃO usar WallpaperManager.clear() aqui: repetir isso empurrou o launcher da BYD pro estado em
+        // que todo papel de terceiro (type=11) renderiza preto. A revisão não mexe mais no papel por ora;
+        // quando o caminho BYD nativo (setBYDWallpaper) estiver confirmado, volto a pôr o de fábrica por ele.
         jaEscondidos.addAll(escondidos)   // mescla com o que já estava escondido — re-entrada nunca apaga a lista
         prefs(app).edit().putBoolean("on", true).putString("hidden", jaEscondidos.joinToString(",")).apply()
         return "modo revisão ligado — ${jaEscondidos.size} app(s) escondido(s), papel de parede de fábrica"

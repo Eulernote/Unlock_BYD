@@ -63,10 +63,13 @@ object Wallpaper {
             val o = BitmapFactory.Options(); o.inJustDecodeBounds = true
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o); "${o.outWidth}x${o.outHeight}"
         } catch (_: Throwable) { "?" }
-        // Caminho padrão (igual ao Wallcraft): WallpaperManager do Android — 100% automático, aparece
-        // na BYD como THIRD_PARTY. Só precisa de SET_WALLPAPER (que temos).
+        // 1º: caminho NATIVO da BYD (android.app.BydWallpaperManager) — o mesmo que a galeria usa, que
+        // renderiza de verdade (type=2). O WallpaperManager padrão (type=11) está saindo preto neste launcher.
+        val rb = aplicarBYD(app, bytes)
+        if (rb.startsWith("papel BYD aplicado")) return "$rb · origem $origem, ${bytes.size}B"
+        // 2º: WallpaperManager padrão (reserva).
         val r = aplicarPadrao(app, bytes)
-        if (r.startsWith("papel de parede aplicado")) return "$r · origem $origem, ${bytes.size}B"
+        if (r.startsWith("papel de parede aplicado")) return "$r · origem $origem, ${bytes.size}B · (BYD: ${rb.take(80)})"
         // Reserva: salva no álbum e abre a galeria da BYD (1 toque) caso o padrão falhe.
         val uri = salvarNoAlbumUri(app, bytes) ?: return r
         return "$r | reserva: " + abrirGaleria(app, uri)
@@ -91,6 +94,38 @@ object Wallpaper {
             try { wm.forgetLoadedWallpaper() } catch (_: Throwable) {}
             "papel de parede aplicado (${bmp.width}x${bmp.height})"
         } catch (t: Throwable) { "erro ao aplicar padrão: ${t.javaClass.simpleName} ${t.message}" }
+    }
+
+    /** Caminho NATIVO da BYD: android.app.BydWallpaperManager (via reflexão; temos APIs escondidas).
+     *  Reflete a assinatura real de setBYDWallpaper e chama preenchendo os argumentos por tipo. */
+    fun aplicarBYD(ctx: Context, bytes: ByteArray): String {
+        val log = StringBuilder("\n-- BydWallpaperManager --\n")
+        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return "imagem inválida"
+        val f = File(ctx.filesDir, "byd_wall.jpg")
+        try { FileOutputStream(f).use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) } } catch (_: Throwable) {}
+        return try {
+            val cls = Class.forName("android.app.BydWallpaperManager")
+            val mgr = cls.getMethod("getInstance").invoke(null)
+            try { cls.getMethod("setContext", Context::class.java).invoke(mgr, ctx.applicationContext) } catch (_: Throwable) {}
+            for (m in cls.methods) { val n = m.name; if (n.contains("allpaper", true)) log.append("· ").append(n).append("(").append(m.parameterTypes.joinToString { it.simpleName }).append("):").append(m.returnType.simpleName).append("\n") }
+            val setM = cls.methods.firstOrNull { it.name == "setBYDWallpaper" } ?: cls.methods.firstOrNull { it.name.equals("setBydWallpaper", true) }
+            if (setM == null) return "classe existe, sem setBYDWallpaper$log"
+            val pt = setM.parameterTypes
+            val args = arrayOfNulls<Any?>(pt.size)
+            for (i in pt.indices) {
+                val p = pt[i]
+                args[i] = when {
+                    p == Bitmap::class.java -> bmp
+                    p == String::class.java -> f.absolutePath
+                    p == Context::class.java -> ctx.applicationContext
+                    p == Int::class.javaPrimitiveType || p == Integer::class.java -> 2 // SINGLE_PICTURE
+                    p == Boolean::class.javaPrimitiveType || p == java.lang.Boolean::class.java -> true
+                    else -> null
+                }
+            }
+            val r = setM.invoke(mgr, *args)
+            "papel BYD aplicado: setBYDWallpaper(${pt.joinToString { it.simpleName }}) → $r$log"
+        } catch (t: Throwable) { ("falhou BYD: ${t.javaClass.simpleName} ${t.message}$log").take(1500) }
     }
 
     /** Recorta a imagem no centro pra preencher tw×th preservando a proporção (sem esticar). */
@@ -171,8 +206,12 @@ object Wallpaper {
             val bos = ByteArrayOutputStream(); bmp.compress(Bitmap.CompressFormat.JPEG, 92, bos); bos.toByteArray()
         } catch (t: Throwable) { null } ?: run { sb.append("não gerei a imagem teste\n"); return sb.toString().take(2000) }
 
-        // E) WallpaperManager PADRÃO (igual ao Wallcraft) — este é o caminho que deve FUNCIONAR.
+        // E) WallpaperManager PADRÃO (igual ao Wallcraft).
         sb.append("\n[E] WallpaperManager padrão: ").append(aplicarPadrao(ctx, bytes)).append("\n")
+
+        // F) BYD NATIVO (android.app.BydWallpaperManager) — caminho da galeria. Aplicado por ÚLTIMO
+        // de propósito: é o resultado que deve ficar visível na tela pra você conferir se renderiza.
+        sb.append("\n[F] BYD nativo: ").append(aplicarBYD(ctx, bytes)).append("\n")
 
         // A) caminho privado do app (via set_wallpaper_path)
         val path = salvar(ctx, bytes)
