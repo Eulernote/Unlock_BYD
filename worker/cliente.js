@@ -1206,14 +1206,19 @@ function closeFull(){if(FS==null)return;var el=$('live-'+FS);FS=null;if(el)el.cl
 document.addEventListener('fullscreenchange',function(){if(!document.fullscreenElement&&FS!=null)closeFull();});
 function dropPc(L){audioStop(L);if(L.pc){try{L.pc.close();}catch(e){}L.pc=null;}L.dc=null;L.ms=null;L.mic=false;micUi(L.i,false);var v=$('vid-'+L.i);if(v){v.srcObject=null;v.muted=true;}}
 /* áudio do carro (PCM 16 kHz mono pelo canal de dados) tocado via Web Audio */
-function audioStop(L){if(L&&L.ac){try{L.ac.close();}catch(e){}L.ac=null;L.nextT=0;}}
+function audioStop(L){if(L&&L.ac){try{L.ac.close();}catch(e){}L.ac=null;L.nextT=0;L.out=null;}}
+// v169: reforço de volume no celular — ganho 1,8x + compressor (sobe a fala baixa sem estourar a alta)
+function audioOut(L){var ac=L.ac;if(L.out&&L.outAc===ac)return L.out;
+ try{var g=ac.createGain();g.gain.value=1.8;var cp=ac.createDynamicsCompressor();
+  cp.threshold.value=-24;cp.knee.value=12;cp.ratio.value=6;cp.attack.value=0.005;cp.release.value=0.2;
+  g.connect(cp);cp.connect(ac.destination);L.out=g;L.outAc=ac;return g;}catch(e){return ac.destination;}}
 function playPcm(L,buf){try{
  if(!L.mic)return;
  if(!L.ac){var AC=window.AudioContext||window.webkitAudioContext;if(!AC)return;L.ac=new AC();L.nextT=0;}
  var ac=L.ac;if(ac.state==='suspended')ac.resume();
  var pcm=new Int16Array(buf);if(!pcm.length)return;var f=new Float32Array(pcm.length);for(var i=0;i<pcm.length;i++)f[i]=pcm[i]/32768;
  var ab=ac.createBuffer(1,f.length,16000);ab.copyToChannel(f,0);
- var src=ac.createBufferSource();src.buffer=ab;src.connect(ac.destination);
+ var src=ac.createBufferSource();src.buffer=ab;src.connect(audioOut(L));
  var now=ac.currentTime;if(!L.nextT||L.nextT<now+0.02)L.nextT=now+0.12;  // buffer de ~120 ms contra engasgos
  src.start(L.nextT);L.nextT+=ab.duration;
 }catch(e){}}
