@@ -1,6 +1,7 @@
 package com.euler.catalog
 
 import android.content.Context
+import com.euler.catalog.assistant.CrashLog
 
 /**
  * v175 — SAÚDE DA BATERIA (SOH).
