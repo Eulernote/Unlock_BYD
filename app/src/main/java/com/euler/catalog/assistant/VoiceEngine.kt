@@ -532,7 +532,7 @@ class VoiceEngine(
                     paraMono16k(buf, n, pick.channels, pick.sampleRate).let { if (it.isNotEmpty()) gravado += it }
                     val agora = System.currentTimeMillis()
                     if (rms > limiar) { falou = true; ultimaFala = agora }
-                    else if (falou && agora - ultimaFala >= 1200) break
+                    else if (falou && agora - ultimaFala >= 1500) break
                     else if (!falou && agora - inicio > 6000) break
                 }
             } catch (e: Throwable) {
@@ -583,7 +583,8 @@ class VoiceEngine(
                 Whisper.transcrever(ctx, all) } else null
         } catch (_: Throwable) { null }
         if (wTxt != null) {
-            sb.append("WHISPER OUVIU: \"").append(wTxt).append("\"  (").append("%.1f".format(Whisper.ultimoTempoMs / 1000.0)).append(" s)\n")
+            sb.append("WHISPER OUVIU: \"").append(wTxt).append("\"  (").append("%.1f".format(Whisper.ultimoTempoMs / 1000.0)).append(" s · ").append(Whisper.escolhido(ctx).id).append(")\n")
+            if (Whisper.ultimasEtapas.isNotBlank()) sb.append("  tempos: ").append(Whisper.ultimasEtapas).append("\n")
             if (wTxt.isNotBlank()) { val aw = CommandParser.interpretar(wTxt); sb.append("  → o assistente faria: ").append(aw.type).append(" · ").append(aw.speak).append("\n") }
             sb.append("\n(abaixo: o que o Vosk, reserva, entendeu)\n")
         } else sb.append("Whisper: ").append(Whisper.status(ctx)).append("\n\n")

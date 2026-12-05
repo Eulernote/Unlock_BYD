@@ -42,6 +42,7 @@ object Whisper {
     @Volatile var progresso = 0; private set
     @Volatile var ultimoTempoMs = 0L; private set
     @Volatile var ultimoErro = ""; private set
+    @Volatile var ultimasEtapas = ""; private set
 
     val libOk: Boolean by lazy { try { System.loadLibrary("ubydwhisper"); true } catch (t: Throwable) { ultimoErro = "biblioteca: ${t.message}"; false } }
 
@@ -61,7 +62,7 @@ object Whisper {
             append(" · modelo ").append(m.nome).append(": ")
             append(when { baixando.isNotEmpty() -> "baixando $progresso%"; baixado(ctx, m) -> "baixado (${arquivo(ctx, m).length() / 1_000_000} MB)"; else -> "não baixado" })
             if (carregado.isNotEmpty()) append(" · carregado na memória")
-            if (ultimoTempoMs > 0) append(" · último comando em ${"%.1f".format(ultimoTempoMs / 1000.0)} s")
+            if (ultimoTempoMs > 0) append(" · último comando em ${"%.1f".format(ultimoTempoMs / 1000.0)} s ($ultimasEtapas)")
             if (ultimoErro.isNotEmpty() && libOk) append(" · erro: ").append(ultimoErro)
         }
     }
@@ -152,11 +153,13 @@ object Whisper {
         val f = FloatArray(pcm16.size) { pcm16[it] / 32768f }
         val seg = pcm16.size / 16000.0
         // janela do codificador proporcional ao áudio (bem mais rápido que os 30 s fixos); mín. ~8 s
-        val actx = minOf(1500, maxOf(400, ((seg + 1.5) * 50).toInt()))
+        val actx = minOf(1500, maxOf(300, ((seg + 1.0) * 50).toInt()))
         val threads = threadsRapidos()
         val t0 = SystemClock.elapsedRealtime()
-        val txt = try { synchronized(this) { WhisperLib.transcribe(h, f, threads, prompt(), actx) } } catch (t: Throwable) { ultimoErro = "transcrever: ${t.message}"; "" }
+        var txt = try { synchronized(this) { WhisperLib.transcribe(h, f, threads, prompt(), actx) } } catch (t: Throwable) { ultimoErro = "transcrever: ${t.message}"; "" }
         ultimoTempoMs = SystemClock.elapsedRealtime() - t0
+        // v174: o nativo manda os tempos por etapa entre \u0001...\u0001
+        Regex("\u0001([^\u0001]*)\u0001").find(txt)?.let { m -> ultimasEtapas = "${m.groupValues[1]} · $threads núcleos · janela $actx"; txt = txt.replace(m.value, "") }
         CrashLog.stage(ctx, "whisper: \"${txt.trim()}\" em ${ultimoTempoMs} ms (áudio ${"%.1f".format(seg)} s, $threads threads)")
         return limpar(txt)
     }

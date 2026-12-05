@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <string>
 #include <vector>
+#include <cstdio>
 #include <android/log.h>
 #include "whisper.h"
 
@@ -12,6 +13,7 @@ Java_com_euler_catalog_assistant_WhisperLib_init(JNIEnv* env, jclass, jstring jp
     const char* path = env->GetStringUTFChars(jpath, nullptr);
     whisper_context_params cp = whisper_context_default_params();
     cp.use_gpu = false;
+    cp.flash_attn = true;   // v174: atenção "flash" — codificador bem mais rápido na CPU
     whisper_context* ctx = whisper_init_from_file_with_params(path, cp);
     env->ReleaseStringUTFChars(jpath, path);
     if (!ctx) __android_log_print(ANDROID_LOG_ERROR, TAG, "falha ao carregar o modelo");
@@ -54,6 +56,14 @@ Java_com_euler_catalog_assistant_WhisperLib_transcribe(JNIEnv* env, jclass, jlon
 
     if (whisper_full(ctx, wp, pcm.data(), (int) pcm.size()) != 0) return env->NewStringUTF("");
     std::string out;
+    // v174: tempos por etapa (carregar áudio / codificar / decodificar), p/ achar o gargalo no carro
+    whisper_timings* tm = whisper_get_timings(ctx);
+    if (tm) {
+        char b[160];
+        snprintf(b, sizeof b, "\x01enc=%.0fms dec=%.0fms batch=%.0fms prompt=%.0fms mel=%.0fms\x01",
+                 tm->encode_ms, tm->decode_ms, tm->batchd_ms, tm->prompt_ms, tm->sample_ms);
+        out += b;
+    }
     const int ns = whisper_full_n_segments(ctx);
     for (int i = 0; i < ns; i++) { const char* t = whisper_full_get_segment_text(ctx, i); if (t) out += t; }
     return env->NewStringUTF(out.c_str());
