@@ -428,6 +428,29 @@ class MainActivity : Activity() {
                     .setNegativeButton("Cancelar", null).show()
                 Unit
             },
+            "🎙 Whisper — reconhecimento de voz (modelo / baixar)" to {
+                val ms = com.euler.catalog.assistant.Whisper.MODELOS
+                val atual = com.euler.catalog.assistant.Whisper.escolhido(this)
+                val nomes = ms.map { m -> "${m.nome} — ${m.mb} MB · ${m.nota}" + (if (com.euler.catalog.assistant.Whisper.baixado(this, m)) " ✓ baixado" else "") }.toTypedArray()
+                var sel = ms.indexOfFirst { it.id == atual.id }.coerceAtLeast(0)
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Whisper — ${com.euler.catalog.assistant.Whisper.status(this)}")
+                    .setSingleChoiceItems(nomes, sel) { _, w -> sel = w }
+                    .setPositiveButton("Usar e baixar") { _, _ ->
+                        com.euler.catalog.assistant.Whisper.liberar()
+                        com.euler.catalog.assistant.Whisper.escolher(this, ms[sel].id)
+                        toast("Baixando ${ms[sel].nome} (${ms[sel].mb} MB)…")
+                        com.euler.catalog.assistant.Whisper.baixar(this) { err -> runOnUiThread {
+                            if (err == null) { toast("Whisper pronto ✓"); com.euler.catalog.assistant.Whisper.preCarregar(this) } else toast("Falhou: $err") } }
+                    }
+                    .setNeutralButton("Status / CPU") { _, _ ->
+                        showDiagnostic(com.euler.catalog.assistant.Whisper.status(this) + "\n\nVoz de resposta: " +
+                            (if (try { assets.list("voz")?.isNotEmpty() == true } catch (_: Throwable) { false }) "Razo embutida ✓" else "Razo ausente (usa a voz do sistema)") +
+                            "\n\nCPU (whisper.cpp):\n" + com.euler.catalog.assistant.Whisper.infoSistema())
+                    }
+                    .setNegativeButton("Fechar", null).show()
+                Unit
+            },
             "🚗 DIAGNÓSTICO COMPLETO — VERSÃO GOOGLE" to {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Diagnóstico completo — versão Google")

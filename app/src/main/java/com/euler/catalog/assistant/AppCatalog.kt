@@ -49,9 +49,11 @@ object AppCatalog {
             val j = httpGet(Store.CATALOG_URL) ?: return
             val arr = JSONObject(j).optJSONArray("apps") ?: return
             val m = LinkedHashMap<String, String>()
+            val orig = ArrayList<String>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val nome = o.optString("name").trim()
+                if (nome.isNotEmpty() && o.optString("lock_url").trim().isEmpty()) orig += nome
                 val pkg = o.optString("package").trim()
                 // ignora o instalador do Android (entrada com lock_url)
                 if (nome.isNotEmpty() && pkg.isNotEmpty() && o.optString("lock_url").trim().isEmpty()) {
@@ -60,6 +62,7 @@ object AppCatalog {
             }
             nativos.forEach { (n, p) -> m[n] = p }
             if (m.isNotEmpty()) live = m
+            if (orig.isNotEmpty()) nomesOriginais = orig
         } catch (e: Exception) { /* fica com a reserva */ }
     }
 
@@ -72,6 +75,10 @@ object AppCatalog {
         live?.let { m.putAll(it) }
         return m
     }
+
+    @Volatile private var nomesOriginais: List<String> = emptyList()
+    /** v172: nomes como aparecem na loja (com maiúsculas/acentos) — contexto para o Whisper. */
+    fun nomesParaPrompt(): List<String> = nomesOriginais.ifEmpty { listOf("Waze", "YouTube", "YouTube Music", "Spotify", "WhatsApp", "Netflix") }
 
     /** Todos os nomes de apps conhecidos (para alimentar a gramática do reconhecimento de voz). */
     fun nomes(): Set<String> = try { mapa().keys } catch (_: Throwable) { emptySet() }

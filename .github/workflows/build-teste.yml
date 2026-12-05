@@ -44,6 +44,18 @@ jobs:
           mv /tmp/vosk-x/vosk-model-small-pt-0.3 app/src/main/assets/model-pt
           echo "modelo embutido em assets/model-pt:"; ls -la app/src/main/assets/model-pt
 
+      - name: Gerar falas da voz Razo (Piper, offline) e embutir em assets
+        continue-on-error: true
+        run: |
+          set -e
+          python3 -m pip install --quiet piper-tts
+          mkdir -p /tmp/razo
+          curl -fsSL -o /tmp/razo/razo.onnx "https://huggingface.co/Lucasllfs/Razo-piper-voice/resolve/main/pt-BR-razo-medium.onnx"
+          curl -fsSL -o /tmp/razo/config.json "https://huggingface.co/Lucasllfs/Razo-piper-voice/resolve/main/config.json"
+          rm -rf app/src/main/assets/voz
+          python3 voz/gerar.py /tmp/razo/razo.onnx /tmp/razo/config.json app/src/main/assets/voz "$WORKER_BASE/catalog.json"
+          du -sh app/src/main/assets/voz
+
       - name: Build debug APK
         run: |
           ./gradlew assembleDebug --no-daemon --stacktrace

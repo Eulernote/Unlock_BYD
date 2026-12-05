@@ -32,7 +32,27 @@ android {
         }
         // WebRTC (câmeras ao vivo) traz bibliotecas nativas: só ARM (as multimídias são ARM), APK menor.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+
+        // v172: Whisper (whisper.cpp) compilado só para arm64 (as multimídias são arm64). Em ABI sem
+        // a biblioteca o assistente segue no Vosk.
+        externalNativeBuild {
+            cmake {
+                abiFilters("arm64-v8a")
+                arguments("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_static")
+                cppFlags("-std=c++17")
+            }
+        }
     }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    // v172: falas prontas da voz Razo (WAV) e modelo: não comprimir dentro do APK
+    androidResources { noCompress += listOf("wav") }
 
     buildTypes {
         getByName("debug") {

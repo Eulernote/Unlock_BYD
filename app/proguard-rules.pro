@@ -75,3 +75,6 @@
 -dontwarn java.beans.**
 -dontwarn javax.swing.**
 -keepclassmembers class * { native <methods>; }
+
+# v172: ponte JNI do Whisper (nomes usados pelo código nativo)
+-keep class com.euler.catalog.assistant.WhisperLib { *; }

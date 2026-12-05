@@ -35,6 +35,8 @@ object HeyUp {
 
     fun setHabilitado(ctx: Context, v: Boolean) {
         prefs(ctx).edit().putBoolean(K_SEMPRE, v).apply()
+        // v172: ao ligar o Hey Up, baixa o modelo do Whisper (uma vez) se ainda não tiver
+        if (v) try { if (Whisper.libOk && !Whisper.baixado(ctx)) Whisper.baixar(ctx) } catch (_: Throwable) {}
         if (v) ligar(ctx) else desligar()
     }
 
@@ -61,6 +63,7 @@ object HeyUp {
             engine = e
             e.start()
             ligado = true
+            try { Whisper.preCarregar(app) } catch (_: Throwable) {}
             CrashReport.teste(app, "Hey Up sempre ligado", true, "modo ambiente iniciado — diga \"Hey Up\" para acionar.")
         } catch (t: Throwable) {
             ligado = false
@@ -71,6 +74,7 @@ object HeyUp {
     @Synchronized
     fun desligar() {
         try { engine?.stop() } catch (_: Throwable) {}
+        try { Whisper.liberar() } catch (_: Throwable) {}
         engine = null
         ligado = false
     }

@@ -224,6 +224,7 @@ class VoiceEngine(
                 //    e entre comandos (frase longa / vários comandos de uma vez)
                 var falou = false
                 var pico = 0.0
+                val gravado = ArrayList<ShortArray>()
                 val inicio = System.currentTimeMillis()
                 var ultimaFala = inicio
                 while (System.currentTimeMillis() - inicio < 15000) {
@@ -232,7 +233,7 @@ class VoiceEngine(
                     val rms = rmsDe(buf, n, pick.channels)
                     if (rms > pico) pico = rms
                     val a16 = paraMono16k(buf, n, pick.channels, pick.sampleRate)
-                    if (a16.isNotEmpty()) rec.acceptWaveForm(a16, a16.size)
+                    if (a16.isNotEmpty()) { rec.acceptWaveForm(a16, a16.size); gravado += a16 }
                     val agora = System.currentTimeMillis()
                     if (rms > limiar) { falou = true; ultimaFala = agora }
                     else if (falou && agora - ultimaFala >= 1500) break
@@ -240,8 +241,16 @@ class VoiceEngine(
                 }
                 val nivel = "%.4f".format(pico)
                 CrashLog.stage(ctx, "voz: captura fim (nivelMax=$nivel falou=$falou ${pick.desc()})")
-                val texto = textoDe(rec.finalResult)
-                CrashLog.stage(ctx, "voz: reconhecido = \"$texto\"")
+                val textoVosk = textoDe(rec.finalResult)
+                // v172: Whisper sobre a mesma gravação (bem mais preciso); Vosk fica de reserva
+                var texto = textoVosk
+                if (falou && Whisper.pronto(ctx)) {
+                    val tot = gravado.sumOf { it.size }; val all = ShortArray(tot); var q = 0
+                    for (x in gravado) { System.arraycopy(x, 0, all, q, x.size); q += x.size }
+                    val w = try { Whisper.transcrever(ctx, all) } catch (_: Throwable) { "" }
+                    if (w.isNotBlank()) { texto = w; ultimoMotor = "whisper" } else ultimoMotor = "vosk"
+                } else ultimoMotor = "vosk"
+                CrashLog.stage(ctx, "voz: reconhecido ($ultimoMotor) = \"$texto\" · vosk ouviu \"$textoVosk\"")
                 when {
                     texto.isNotBlank() -> onText(texto)
                     pico < 0.004 -> onError("Mic abriu (${pick.desc()}) mas veio quase mudo (nivel $nivel).")
@@ -395,23 +404,64 @@ class VoiceEngine(
     }
 
     /** Depois do "Hey Up": troca para reconhecimento livre e grava o comando (até ~6 s ou o fim da fala). */
+    /** v172: espera o assistente terminar de falar ("Oi, pode falar") e descarta esse áudio. */
+    private fun esperaFalaDoAssistente(pick: MicPick, buf: ShortArray) {
+        val limite = System.currentTimeMillis() + 4000
+        while (running && System.currentTimeMillis() < minOf(limite, Speaker.falandoAte)) pick.read(buf, 0, buf.size)
+    }
+
+    /**
+     * v172: grava a frase do comando (fim por silêncio) e entende com o WHISPER; se o Whisper não
+     * estiver pronto (modelo não baixado) ou falhar, usa o Vosk como antes sobre o mesmo áudio.
+     */
     private fun capturarComando(pick: MicPick, buf: ShortArray): String {
-        val rec = try { novoRecognizer() } catch (_: Throwable) { return "" }
-        val ate = System.currentTimeMillis() + 6000
-        var ultimo = ""
-        try {
-            while (running && System.currentTimeMillis() < ate) {
-                val n = pick.read(buf, 0, buf.size)
-                if (n <= 0) continue
-                val a16 = buf.copyOf(n)
-                if (rec.acceptWaveForm(a16, a16.size)) {
-                    ultimo = textoDe(rec.result)
-                    if (ultimo.isNotBlank()) break
-                }
-            }
-            if (ultimo.isBlank()) ultimo = textoDe(rec.finalResult)
-        } catch (_: Throwable) {} finally { try { rec.close() } catch (_: Throwable) {} }
-        return ultimo.trim()
+        esperaFalaDoAssistente(pick, buf)
+        val audio = gravarFrase(pick, buf, esperaMs = 5000, silencioMs = 900, maxMs = 9000) ?: return ""
+        return entender(audio)
+    }
+
+    /** Grava do início da fala até [silencioMs] de silêncio. null = ninguém falou. */
+    private fun gravarFrase(pick: MicPick, buf: ShortArray, esperaMs: Long, silencioMs: Long, maxMs: Long): ShortArray? {
+        val partes = ArrayList<ShortArray>()
+        var falou = false
+        val inicio = System.currentTimeMillis()
+        var ultimaFala = inicio
+        var chao = -1.0
+        var preRolo = ArrayList<ShortArray>()   // ~300 ms antes da fala (não corta a 1ª sílaba)
+        while (running && System.currentTimeMillis() - inicio < maxMs) {
+            val n = pick.read(buf, 0, buf.size)
+            if (n <= 0) continue
+            val a = buf.copyOf(n)
+            var soma = 0.0; for (v in a) { val f = v / 32768.0; soma += f * f }
+            val rms = sqrt(soma / n)
+            if (chao < 0) chao = rms else if (!falou) chao = chao * 0.9 + rms * 0.1
+            val limiar = maxOf(chao * 2.8, 0.012)
+            val agora = System.currentTimeMillis()
+            if (rms > limiar) { if (!falou) { partes.addAll(preRolo); falou = true }; ultimaFala = agora }
+            if (falou) partes += a else { preRolo += a; if (preRolo.size > 3) preRolo.removeAt(0) }
+            if (falou && agora - ultimaFala >= silencioMs) break
+            if (!falou && agora - inicio > esperaMs) break
+        }
+        if (!falou) return null
+        val tot = partes.sumOf { it.size }
+        val out = ShortArray(tot); var p = 0
+        for (x in partes) { System.arraycopy(x, 0, out, p, x.size); p += x.size }
+        return out
+    }
+
+    @Volatile var ultimoMotor = ""; private set
+
+    /** Áudio 16 kHz mono -> texto. Whisper primeiro; Vosk de reserva. */
+    fun entender(audio: ShortArray): String {
+        if (Whisper.pronto(ctx)) {
+            val w = try { Whisper.transcrever(ctx, audio) } catch (_: Throwable) { "" }
+            if (w.isNotBlank()) { ultimoMotor = "whisper"; return w }
+        }
+        ultimoMotor = "vosk"
+        return try {
+            val r = novoRecognizer()
+            try { r.acceptWaveForm(audio, audio.size); textoDe(r.finalResult).trim() } finally { r.close() }
+        } catch (_: Throwable) { "" }
     }
 
     // ---------------- Teste de pronúncia (v131) ----------------
@@ -496,6 +546,17 @@ class VoiceEngine(
         } catch (_: Throwable) {}
 
         val sb = StringBuilder()
+        // v172: o que o Whisper entendeu da mesma gravação (é ele que o assistente usa quando pronto)
+        val wTxt = try {
+            if (Whisper.pronto(ctx)) { val tot = gravado.sumOf { it.size }; val all = ShortArray(tot); var q = 0
+                for (x in gravado) { System.arraycopy(x, 0, all, q, x.size); q += x.size }
+                Whisper.transcrever(ctx, all) } else null
+        } catch (_: Throwable) { null }
+        if (wTxt != null) {
+            sb.append("WHISPER OUVIU: \"").append(wTxt).append("\"  (").append("%.1f".format(Whisper.ultimoTempoMs / 1000.0)).append(" s)\n")
+            if (wTxt.isNotBlank()) { val aw = CommandParser.interpretar(wTxt); sb.append("  → o assistente faria: ").append(aw.type).append(" · ").append(aw.speak).append("\n") }
+            sb.append("\n(abaixo: o que o Vosk, reserva, entendeu)\n")
+        } else sb.append("Whisper: ").append(Whisper.status(ctx)).append("\n\n")
         if (alts.isEmpty()) {
             sb.append("NÃO OUVI NENHUMA PALAVRA.\n")
             sb.append(if (!falou) "Não detectei fala (nível máx ${"%.4f".format(pico)}). Fale mais perto/mais alto logo depois de tocar.\n"

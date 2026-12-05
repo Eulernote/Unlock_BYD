@@ -1,0 +1,32 @@
+# v172 — falas da voz Razo geradas na compilação (uma por linha). A chave no app é o texto
+# normalizado (minúsculas, sem acento, sem pontuação). Pedaços ("abrindo o", números) são
+# juntados no carro para montar frases como "Abrindo o Waze" e "Temperatura em 22 graus".
+Oi, pode falar.
+Pode falar.
+Não entendi. Pode repetir?
+Desculpa, não entendi o que você solicitou.
+Não encontrei esse app no carro.
+Não consegui fazer isso agora.
+Pronto.
+Ligando o carro.
+Desligando o carro.
+Destravando.
+Travando.
+Abrindo o porta-malas.
+Fechando os vidros.
+Ventilando os vidros.
+Abrindo os vidros.
+Abrindo o vidro do motorista.
+Desligando o ar.
+Ar ligado.
+Abrindo as câmeras.
+Abrindo o rádio.
+Abrindo as configurações.
+Abrindo o YouTube.
+Tocando no Spotify.
+Traçando a rota no Waze.
+Quer que eu abra o Waze?
+Abrindo o
+Temperatura em
+graus.
+Ventilação no
