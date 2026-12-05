@@ -88,6 +88,8 @@ object Telemetry {
         (num(stat, "getBatterySohValue", "getSohValue", "getBatteryHealthValue", "getBatteryHealthyValue", "getStatisticBatteryHealthyIndex")
             ?: featDouble(stat, 1014, "STATISTIC_BATTERY_HEALTHY_INDEX"))
             ?.let { if (it in 1.0..100.0) o.put("soh", it.toInt()) }
+        // v175: sem permissão no app → usa a leitura feita pelo SHELL (igual ao SentryEV), guardada em cache
+        if (!o.has("soh")) try { Soh.cache(ctx)?.let { o.put("soh", it) } } catch (_: Throwable) {}
         num(body, "getBatteryVoltage", "getBatteryPowerVoltage")?.let { raw ->
             // Alguns firmwares devolvem em décimos ou centésimos de volt.
             val v = when { raw > 100 -> raw / 100.0; raw > 20 -> raw / 10.0; else -> raw }

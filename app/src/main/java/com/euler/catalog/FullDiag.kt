@@ -306,8 +306,9 @@ object FullDiag {
     }
 
     private fun telemetria(ctx: Context): String = try {
+        val sohShell = try { Soh.ler(ctx) } catch (t: Throwable) { "ERRO ${t.message}" }
         val o = Telemetry.read(ctx)
-        "Leitura: $o\n12V (OTA): " + (try { Telemetry.v12Ota(ctx)?.let { "${it.first} V (${it.second})" } ?: "sem leitura" } catch (_: Throwable) { "—" }) +
+        "SAÚDE DA BATERIA (shell, igual ao SentryEV): $sohShell\nLeitura: $o\n12V (OTA): " + (try { Telemetry.v12Ota(ctx)?.let { "${it.first} V (${it.second})" } ?: "sem leitura" } catch (_: Throwable) { "—" }) +
         "\n\n" + (try { Telemetry.dumpStat(ctx) } catch (_: Throwable) { "dump do StatisticDevice falhou" })
     } catch (t: Throwable) { "telemetria falhou: ${t.javaClass.simpleName} ${t.message}" }
 

@@ -20,7 +20,7 @@ object CarCtl {
         "BYDAUTO_AC_GET", "BYDAUTO_AC_SET", "BYDAUTO_AC_COMMON", "BYDAUTO_BODYWORK_SET", "BYDAUTO_BODYWORK_COMMON",
         "BYDAUTO_DOORLOCK_GET", "BYDAUTO_DOOR_LOCK_GET", "BYDAUTO_LIGHT_GET", "BYDAUTO_LIGHT_SET", "RECORD_AUDIO", "CAMERA")
     /** Comandos que precisam do shell (quadro bruto no BYDAutoManager). O resto roda no app. */
-    val SHELL_CMDS = setOf("lock", "unlock", "flash", "find", "buf")
+    val SHELL_CMDS = setOf("lock", "unlock", "flash", "find", "buf", "soh", "feat")
 
     /** Executa no próprio processo do app (ar, temperatura, ventilação, janelas, estado, métodos). */
     fun local(ctx: Context, args: String): String {
@@ -147,6 +147,20 @@ object CarCtl {
         if (fan != null && fan >= 0 && fan <= 10) o.put("fan", fan.toInt())
         return o
     }
+    private fun featId(nome: String): Int? = try { Class.forName("android.hardware.bydauto.BYDAutoFeatureIds").getField(nome).getInt(null) } catch (_: Throwable) { null }
+
+    /** get(int tipo, int fid) declarado na classe ou numa superclasse (AbsBYDAutoDevice) — igual ao Sentry. */
+    private fun metodo(obj: Any, nome: String): java.lang.reflect.Method? {
+        var c: Class<*>? = obj.javaClass
+        while (c != null) {
+            try { return c.getDeclaredMethod(nome, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).also { it.isAccessible = true } } catch (_: Throwable) {}
+            c = c.superclass
+        }
+        return null
+    }
+    private fun featGet(obj: Any, tipo: Int, fid: Int): Int? = try { (metodo(obj, "get")?.invoke(obj, tipo, fid) as? Number)?.toInt() } catch (_: Throwable) { null }
+    private fun featGetD(obj: Any, tipo: Int, fid: Int): Double? = try { (metodo(obj, "getDouble")?.invoke(obj, tipo, fid) as? Number)?.toDouble() } catch (_: Throwable) { null }
+
     private fun numCall(obj: Any?, name: String, vararg a: Int): Double? {
         obj ?: return null
         val m = obj.javaClass.methods.firstOrNull { it.name == name && it.parameterTypes.size == a.size && it.parameterTypes.all { p -> p == Int::class.javaPrimitiveType } } ?: return null
@@ -193,6 +207,26 @@ object CarCtl {
             "wake" -> { val pw = dev(ctx, "power"); call(pw, "wakeUpMcu") + " · " + call(pw, "getBatteryRemainPowerEV").substringAfter("=") + " restante" }
             "call" -> call(dev(ctx, a.getOrNull(0) ?: ""), a.getOrNull(1) ?: "", *a.drop(2).mapNotNull { it.toIntOrNull() }.toIntArray())
             "buf" -> buf(ctx, ints.firstOrNull() ?: 22)
+            // v175: SAÚDE DA BATERIA (SOH) — mesmo caminho do SentryEV: StatisticDevice.get(1014, fid)
+            // pelo shell (o app sozinho não tem a BYDAUTO_STATISTIC_GET). Também lê pelo getDouble.
+            "soh" -> {
+                val st = dev(ctx, "stat") ?: return "ERRO aparelho stat: $lastDevErr"
+                val fid = featId("STATISTIC_BATTERY_HEALTHY_INDEX") ?: return "ERRO fid STATISTIC_BATTERY_HEALTHY_INDEX ausente"
+                val vi = featGet(st, 1014, fid)
+                val vd = featGetD(st, 1014, fid)
+                "soh=" + (vi?.toString() ?: "?") + " dbl=" + (vd?.toString() ?: "?") + " fid=" + fid +
+                    " metodo=" + (numCall(st, "getStatisticBatteryHealthyIndex")?.toString() ?: "?")
+            }
+            // feat <tipo> <NOME_DO_FID|número>...  — lê qualquer valor da BYD pelo shell (descoberta)
+            "feat" -> {
+                val tipo = a.getOrNull(0)?.toIntOrNull() ?: 1014
+                val alvo = when (tipo) { 1014 -> "stat"; else -> null }
+                val o = (alvo?.let { dev(ctx, it) }) ?: dev(ctx, "stat") ?: return "ERRO aparelho"
+                a.drop(1).joinToString(" ") { n ->
+                    val f = n.toIntOrNull() ?: featId(n)
+                    if (f == null) "$n=?fid" else "$n=" + (featGet(o, tipo, f) ?: "?") + "/" + (featGetD(o, tipo, f) ?: "?")
+                }
+            }
             else -> "comandos: lock unlock flash find ac_on ac_off temp N fan N win C [área] state methods <ac|body|window|lock|power> call <aparelho> <método> ints... buf N"
         }
     }
