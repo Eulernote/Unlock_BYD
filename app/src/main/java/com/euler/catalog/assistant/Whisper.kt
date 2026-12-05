@@ -164,8 +164,9 @@ object Whisper {
         var txt = try { synchronized(this) { WhisperLib.transcribe(h, f, threads, prompt(), actx) } } catch (t: Throwable) { ultimoErro = "transcrever: ${t.message}"; "" }
         ultimoTempoMs = SystemClock.elapsedRealtime() - t0
         // v174: o nativo manda os tempos por etapa entre \u0001...\u0001
-        Regex("\u0001([^\u0001]*)\u0001").find(txt)?.let { m -> ultimasEtapas = "${m.groupValues[1]} · $threads núcleos · janela $actx"; txt = txt.replace(m.value, "") }
+        Regex("[\u0001\u001e]([^\u0001\u001e]*)\u0001").find(txt)?.let { m -> ultimasEtapas = "${m.groupValues[1]} · $threads núcleos · janela $actx"; txt = txt.replace(m.value, "") }
         CrashLog.stage(ctx, "whisper: \"${txt.trim()}\" em ${ultimoTempoMs} ms (áudio ${"%.1f".format(seg)} s, $threads threads)")
+        txt = txt.replace(Regex("[\u0000-\u001f]"), " ").replace(Regex("\\b(e?nc|dec|batch|prompt|mel)=\\d+ms\\s*"), " ")
         return limpar(txt)
     }
 

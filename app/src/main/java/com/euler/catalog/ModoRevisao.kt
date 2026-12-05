@@ -90,8 +90,20 @@ object ModoRevisao {
         // Recuperação: se a lista salva está vazia (ex.: perdida por um review_on duplo antigo) mas há
         // apps ocultos no sistema, reexibe TODOS os ocultos — ninguém precisa reinstalar nada.
         if (escondidos.isEmpty()) escondidos = ocultosNoSistema(app)
+        // v178: reexibir tudo de uma vez fazia a tela inicial da BYD perder parte dos avisos e só mostrar
+        // alguns apps (precisava apertar "sair" 2x). Agora: reexibe um a um com folga, confere e repete
+        // os que ficaram ocultos, e no fim recarrega a tela inicial (o 2º aperto fazia isso sem querer).
         var devolvidos = 0
-        for (pkg in escondidos) try { if (d.setApplicationHidden(ad, pkg, false)) devolvidos++ } catch (_: Throwable) {}
+        for (pkg in escondidos) {
+            try { if (d.setApplicationHidden(ad, pkg, false)) devolvidos++ } catch (_: Throwable) {}
+            try { Thread.sleep(120) } catch (_: Throwable) {}
+        }
+        try { Thread.sleep(1500) } catch (_: Throwable) {}
+        for (pkg in escondidos) {
+            try { if (d.isApplicationHidden(ad, pkg)) { d.setApplicationHidden(ad, pkg, false); Thread.sleep(150) } } catch (_: Throwable) {}
+        }
+        // segunda varredura: qualquer app ainda oculto no sistema (fora o nosso) volta também
+        for (pkg in ocultosNoSistema(app)) try { if (d.setApplicationHidden(ad, pkg, false)) devolvidos++ } catch (_: Throwable) {}
         // Devolve as permissões que a BYD zerou ao reexibir (localização, câmera, mic etc.).
         try {
             val snap = org.json.JSONObject(prefs(app).getString("perms", "{}") ?: "{}")
@@ -119,6 +131,7 @@ object ModoRevisao {
         }
         restaurarWallpaper(app)
         prefs(app).edit().putBoolean("on", false).remove("hidden").apply()
+        recarregarTelaInicial(app)
         // A BYD zera o início automático ao reexibir e os appops nem sempre colam (microG/Equalizer).
         // Então, além do caminho programático acima, espera 3 s e abre a tela de início automático da
         // BYD pra conferir/ligar os 3 apps (Upgrade Lab + microG + Equalizer) pela UI — o jeito que cola.
@@ -126,10 +139,21 @@ object ModoRevisao {
             if (Store.autostartAllowed(app) && AutostartService.isEnabled(app)) {
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     try { AutostartService.requestEnable(app) } catch (_: Throwable) {}
-                }, 3000)
+                }, 6000)
             }
         } catch (_: Throwable) {}
         return "modo revisão desligado — $devolvidos app(s) de volta, papel de parede restaurado"
+    }
+
+    /** v178: reinicia a tela inicial (launcher) para ela recarregar a lista completa de ícones. */
+    private fun recarregarTelaInicial(app: Context) {
+        try {
+            val home = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_HOME)
+            val pkg = app.packageManager.resolveActivity(home, 0)?.activityInfo?.packageName ?: return
+            if (pkg == app.packageName || pkg == "android" || pkg.contains("carsettings")) return
+            try { Thread.sleep(800) } catch (_: Throwable) {}
+            AdbShell.run(app, "am force-stop $pkg; sleep 1; am start -a android.intent.action.MAIN -c android.intent.category.HOME; echo ok", 15000)
+        } catch (_: Throwable) {}
     }
 
     /** Lista os pacotes que estão OCULTOS (hidden) pelo Device Owner — exceto o nosso. */

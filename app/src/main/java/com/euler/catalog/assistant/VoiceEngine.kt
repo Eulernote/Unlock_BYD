@@ -252,7 +252,7 @@ class VoiceEngine(
                     val tot = gravado.sumOf { it.size }; val all = ShortArray(tot); var q = 0
                     for (x in gravado) { System.arraycopy(x, 0, all, q, x.size); q += x.size }
                     val w = try { Whisper.transcrever(ctx, all) } catch (_: Throwable) { "" }
-                    if (w.isNotBlank()) { texto = w; ultimoMotor = "whisper" } else ultimoMotor = "vosk"
+                    texto = fundir(w, voskJson)
                 } else ultimoMotor = "vosk"
                 CrashLog.stage(ctx, "voz: reconhecido ($ultimoMotor) = \"$texto\" · vosk ouviu \"$textoVosk\"")
                 when {
@@ -488,10 +488,93 @@ class VoiceEngine(
         atalhoVosk(voskJson)?.let { ultimoMotor = "vosk (atalho rápido)"; CrashLog.stage(ctx, "voz: atalho rápido (vosk) = \"$it\""); return it }
         if (Whisper.pronto(ctx)) {
             val w = try { Whisper.transcrever(ctx, audio) } catch (_: Throwable) { "" }
-            if (w.isNotBlank()) { ultimoMotor = "whisper"; return w }
+            return fundir(w, voskJson)
         }
         ultimoMotor = "vosk"
         return textoDe(voskJson).trim()
+    }
+
+    /**
+     * v178: JUNTA o que os dois ouviram num comando só.
+     *  1) corrige as palavras do Whisper com a grafia do Vosk quando o Vosk ouviu uma palavra parecida
+     *     com confiança alta (ex.: Whisper "Agas" + Vosk "águas" 94% → "águas");
+     *  2) testa, nesta ordem: Whisper corrigido, Whisper puro, Vosk, e "colagens" (o comando de um com
+     *     o destino do outro) — fica com a primeira frase que o assistente ENTENDE;
+     *  3) se nenhuma for entendida, devolve o Whisper corrigido (melhor texto para pedir repetição).
+     */
+    fun fundir(whisper: String, voskJson: String): String {
+        val vosk = textoDe(voskJson).trim()
+        val palavrasVosk = palavrasConfiaveis(voskJson)
+        val w = whisper.trim()
+        if (w.isBlank()) { ultimoMotor = "vosk"; return vosk }
+        val corrigido = corrigirComVosk(w, palavrasVosk)
+        val candidatos = LinkedHashMap<String, String>()   // texto -> motor
+        candidatos[corrigido] = if (corrigido != w) "whisper+vosk" else "whisper"
+        candidatos.putIfAbsent(w, "whisper")
+        if (vosk.isNotBlank()) candidatos.putIfAbsent(vosk, "vosk")
+        // colagem: verbo/app de um + o resto do outro (quando um entendeu o app e o outro o destino)
+        val aW = try { CommandParser.interpretar(corrigido) } catch (_: Throwable) { null }
+        val aV = try { CommandParser.interpretar(vosk) } catch (_: Throwable) { null }
+        if (aW != null && aV != null) {
+            if (aW.type == ActionType.UNKNOWN && aV.type == ActionType.WAZE) {
+                val dest = Regex("\\b(para|pra|pro|ate|até)\\b\\s+(.*)$", RegexOption.IGNORE_CASE).find(corrigido)?.groupValues?.get(2)
+                if (!dest.isNullOrBlank()) candidatos.putIfAbsent("abra o waze e coloque para $dest", "whisper+vosk")
+            }
+        }
+        for ((txt, motor) in candidatos) {
+            val a = try { CommandParser.interpretar(txt) } catch (_: Throwable) { continue }
+            if (a.type != ActionType.UNKNOWN) {
+                ultimoMotor = motor
+                CrashLog.stage(ctx, "voz: fusão escolheu ($motor) \"$txt\" · whisper \"$w\" · vosk \"$vosk\"")
+                return txt
+            }
+        }
+        ultimoMotor = if (corrigido != w) "whisper+vosk" else "whisper"
+        return corrigido
+    }
+
+    /** Palavras do Vosk com confiança ≥ 0,80 (minúsculas, sem acento para comparar; guarda a grafia). */
+    private fun palavrasConfiaveis(json: String): List<String> = try {
+        val res = JSONObject(json).optJSONArray("result")
+        val out = ArrayList<String>()
+        if (res != null) for (i in 0 until res.length()) {
+            val o = res.optJSONObject(i) ?: continue
+            val wd = o.optString("word"); if (wd.isBlank() || wd == "[unk]") continue
+            if (o.optDouble("conf", 0.0) >= 0.80 && wd.length >= 3) out.add(wd)
+        }
+        out
+    } catch (_: Throwable) { emptyList() }
+
+    private fun semAcento(t: String) = java.text.Normalizer.normalize(t.lowercase(), java.text.Normalizer.Form.NFD).replace(Regex("\\p{M}"), "")
+
+    /** Troca cada palavra do Whisper pela do Vosk quando são parecidas (mas não iguais). */
+    private fun corrigirComVosk(w: String, vosk: List<String>): String {
+        if (vosk.isEmpty()) return w
+        val vs = vosk.map { it to semAcento(it) }
+        return w.split(Regex("\\s+")).joinToString(" ") { tok ->
+            val limpo = tok.trim(',', '.', '!', '?', ';', ':')
+            val n = semAcento(limpo)
+            if (n.length < 3) return@joinToString tok
+            if (vs.any { it.second == n }) return@joinToString tok
+            var melhor: String? = null; var melhorD = Int.MAX_VALUE
+            for ((orig, nv) in vs) {
+                val d = levenshtein(n, nv)
+                val lim = if (maxOf(n.length, nv.length) <= 5) 1 else 2
+                if (d <= lim && d < melhorD) { melhorD = d; melhor = orig }
+            }
+            melhor ?: tok
+        }
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1); cur[0] = i
+            for (j in 1..b.length) cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+            prev = cur
+        }
+        return prev[b.length]
     }
 
     // ---------------- Teste de pronúncia (v131) ----------------
@@ -549,6 +632,7 @@ class VoiceEngine(
         // Passada 1: várias possibilidades (alternativas). Passada 2: palavra a palavra com confiança.
         val alts = ArrayList<Pair<String, Double>>()
         var palavras = ""
+        var voskJsonPalavras = ""
         try {
             val r1 = Recognizer(model, OUT_RATE.toFloat())
             try {
@@ -567,7 +651,8 @@ class VoiceEngine(
             try {
                 r2.setWords(true)
                 for (a in gravado) r2.acceptWaveForm(a, a.size)
-                val j = JSONObject(r2.finalResult)
+                voskJsonPalavras = r2.finalResult
+                val j = JSONObject(voskJsonPalavras)
                 val res = j.optJSONArray("result")
                 if (res != null) palavras = (0 until res.length()).mapNotNull { res.optJSONObject(it) }
                     .joinToString(" · ") { "${it.optString("word")} ${"%.0f".format(it.optDouble("conf", 0.0) * 100)}%" }
@@ -586,7 +671,16 @@ class VoiceEngine(
             sb.append("WHISPER OUVIU: \"").append(wTxt).append("\"  (").append("%.1f".format(Whisper.ultimoTempoMs / 1000.0)).append(" s · ").append(Whisper.escolhido(ctx).id).append(")\n")
             if (Whisper.ultimasEtapas.isNotBlank()) sb.append("  tempos: ").append(Whisper.ultimasEtapas).append("\n")
             if (wTxt.isNotBlank()) { val aw = CommandParser.interpretar(wTxt); sb.append("  → o assistente faria: ").append(aw.type).append(" · ").append(aw.speak).append("\n") }
-            sb.append("\n(abaixo: o que o Vosk, reserva, entendeu)\n")
+            if (wTxt.isNotBlank()) {
+                val comb = try { fundir(wTxt, voskJsonPalavras) } catch (_: Throwable) { wTxt }
+                val ac = CommandParser.interpretar(comb)
+                sb.append("\nCOMBINADO (Whisper + Vosk) — é o que o Hey Up usa: \"").append(comb).append("\"  [").append(ultimoMotor).append("]\n")
+                sb.append("  → o assistente faria: ").append(ac.type).append(" · ").append(ac.speak)
+                ac.pkg?.let { sb.append(" · ").append(it) }
+                ac.destination?.let { sb.append(" · destino: ").append(it) }
+                sb.append("\n")
+            }
+            sb.append("\n(abaixo: o que o Vosk, sozinho, entendeu)\n")
         } else sb.append("Whisper: ").append(Whisper.status(ctx)).append("\n\n")
         if (alts.isEmpty()) {
             sb.append("NÃO OUVI NENHUMA PALAVRA.\n")

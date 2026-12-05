@@ -95,7 +95,7 @@ object CommandParser {
     private val WAZE_FALAS = setOf(
         "waze", "wase", "waz", "wayz", "ways", "weis", "weiz", "weys", "weize", "wais",
         "uais", "uaiz", "uaze", "uase", "uays", "ueis", "ueiz", "ueise", "ueize", "ueys", "uezi", "ueizi", "ueiss",
-        "oais", "oeis", "oeiz", "guais", "gueis", "vaze", "veis", "veiz"
+        "oais", "oeis", "oeiz", "guais", "gueis", "vaze", "veis", "veiz", "weise", "wayse", "waise", "weisi", "uaise", "ueisi"
     )
     private fun canonWaze(t0: String): String {
         var t = t0
@@ -113,6 +113,8 @@ object CommandParser {
         var t = t0
         // "abril" (mês) no lugar do verbo "abrir"
         t = t.replace(Regex("\\babril\\b"), "abrir")
+        // v178: "abro" (Whisper) no lugar de "abre"
+        t = t.replace(Regex("\\babro\\b"), "abre")
         // YouTube: "outubro", "o tubo", "o tubu", "yo tube"
         t = t.replace(Regex("\\boutubro\\b"), "youtube")
         t = t.replace(Regex("\\b(o|no|yo|y)\\s+(tubo|tubu|tube|tiube)\\b"), "youtube")

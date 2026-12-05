@@ -116,7 +116,8 @@ class AutostartService : AccessibilityService() {
             // Tela "Desativar inicialização automática": switch LIGADO = autostart DESLIGADO.
             if (sw.isChecked) {
                 val target = if (sw.isClickable) sw else clickableAncestor(sw) ?: sw
-                val ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                var ok = target.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                if (!ok) ok = tocar(Rect().also { sw.getBoundsInScreen(it) })
                 lastResult = "ligando início automático de \"$label\" (clique ${if (ok) "ok" else "falhou"})"
                 if (ok) { AutostartService.done.add(pkg); clicked = true; break }
             } else {
@@ -146,12 +147,40 @@ class AutostartService : AccessibilityService() {
         }
     }
 
+    // v178: não depende só dos eventos da BYD (às vezes a tela abre e não manda mais nenhum, e ficava
+    // parada). Enquanto armado, re-varre a tela a cada 1,5 s; depois de ~30 s desiste e volta.
+    private var polls = 0
+    private val vigia = object : Runnable {
+        override fun run() {
+            if (!armed) return
+            polls++
+            try {
+                val pkg = rootInActiveWindow?.packageName?.toString() ?: ""
+                if (AUTOSTART_PKGS.any { pkg.startsWith(it) }) tryToggle()
+            } catch (e: Exception) { lastResult = "erro ao ler a tela: ${e.javaClass.simpleName} ${e.message}" }
+            if (!armed) return
+            if (polls >= 20) { lastResult = "tempo esgotado na tela de início automático (${AutostartService.done.size}/${AutostartService.targets.size} resolvidos)"; finish(AutostartService.done.size >= AutostartService.targets.size); return }
+            ui.postDelayed(this, 1500)
+        }
+    }
+    fun iniciarVigia() { ui.post { polls = 0; ui.removeCallbacks(vigia); ui.postDelayed(vigia, 1500) } }
+
     private fun finish(success: Boolean) {
         attempts = 0
         armed = false
+        try { ui.removeCallbacks(vigia) } catch (_: Throwable) {}
         if (success) markAutoDone(applicationContext)
         ui.postDelayed({ try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Exception) {} }, 700)
     }
+
+    /** v178: toque "de dedo" no centro do botão (quando o clique de acessibilidade é recusado). */
+    private fun tocar(r: Rect): Boolean = try {
+        if (r.width() <= 0 || android.os.Build.VERSION.SDK_INT < 24) false else {
+            val p = android.graphics.Path().apply { moveTo(r.exactCenterX(), r.exactCenterY()) }
+            dispatchGesture(android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null)
+        }
+    } catch (_: Throwable) { false }
 
     // ---- busca na árvore ----
 
@@ -162,7 +191,7 @@ class AutostartService : AccessibilityService() {
         bfs(root) { n ->
             val t = ((n.text?.toString() ?: "") + " " + (n.contentDescription?.toString() ?: "")).trim()
             if (t.isNotBlank() && dump.length < 6000) dump.append(t).append(" | ")
-            if (best == null && (t.contains(label, true) || t.contains(pkg, true))) {
+            if (best == null && (t.contains(label, true) || t.contains(pkg, true) || (APELIDOS[pkg]?.any { t.contains(it, true) } == true))) {
                 val r = Rect().also { n.getBoundsInScreen(it) }
                 if (r.width() > 0 && r.height() > 0 && Rect.intersects(r, screen)) best = n
             }
@@ -253,6 +282,11 @@ class AutostartService : AccessibilityService() {
             return out
         }
 
+        // v178: a BYD às vezes mostra outro nome (ex.: "microG" em vez de "microG Services").
+        private val APELIDOS = mapOf(
+            "app.revanced.android.gms" to listOf("microG", "GmsCore", "MicroG Services"),
+            "com.jazibkhan.equalizer" to listOf("Equalizer", "Equalizador")
+        )
         private const val MAX_SCROLLS = 12
         private const val MAX_AUTO_TRIES = 8
         val AUTOSTART_PKGS = listOf("com.byd.appstartmanagement", "com.byd.setting")
@@ -286,12 +320,14 @@ class AutostartService : AccessibilityService() {
                     try { Thread.sleep(2500) } catch (_: Exception) {}
                     armed = true; instance?.attempts = 0
                     if (!openAutostartUi(ctx)) AdbShell.openAutostartPage(ctx)
+                    instance?.iniciarVigia()
                 }.start()
                 return
             }
             armed = true
             instance?.attempts = 0
             if (!openAutostartUi(ctx)) Thread { AdbShell.openAutostartPage(ctx) }.start()
+            instance?.iniciarVigia()
         }
 
         private fun openAutostartUi(ctx: Context): Boolean {

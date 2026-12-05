@@ -60,7 +60,7 @@ Java_com_euler_catalog_assistant_WhisperLib_transcribe(JNIEnv* env, jclass, jlon
     whisper_timings* tm = whisper_get_timings(ctx);
     if (tm) {
         char b[160];
-        snprintf(b, sizeof b, "\x01enc=%.0fms dec=%.0fms batch=%.0fms prompt=%.0fms mel=%.0fms\x01",
+        snprintf(b, sizeof b, "\x01" "enc=%.0fms dec=%.0fms batch=%.0fms prompt=%.0fms mel=%.0fms\x01",
                  tm->encode_ms, tm->decode_ms, tm->batchd_ms, tm->prompt_ms, tm->sample_ms);
         out += b;
     }
