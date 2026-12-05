@@ -350,6 +350,11 @@ class MonitorService : Service() {
                     "answer" -> if (v.isNotEmpty()) LiveCam.answer(v, m.optString("sdp"))
                     "stop" -> if (v.isNotEmpty()) LiveCam.stop(v)
                     "mic" -> if (v.isNotEmpty()) LiveCam.mic(v, m.optBoolean("on", false))
+                    // v176: acesso remoto (painel de administrador, com o código do cliente)
+                    "rreq" -> if (v.isNotEmpty()) RemoteScreen.request(applicationContext, v, m.optString("admin"), m.optJSONArray("ice"), send)
+                    "ranswer" -> if (v.isNotEmpty()) RemoteScreen.answer(v, m.optString("sdp"))
+                    "rin" -> if (v.isNotEmpty()) RemoteScreen.input(applicationContext, v, m)
+                    "rstop" -> if (v.isNotEmpty()) RemoteScreen.stop(v)
                     "ctl" -> if (v.isNotEmpty()) runCtl(m.optString("cmd"), m.optInt("n", 0)) { ok, msg -> send(JSONObject().put("t", "ctlres").put("v", v).put("ok", ok).put("msg", msg)) }
                 }
             }

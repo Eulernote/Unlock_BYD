@@ -100,6 +100,13 @@
         <uses-library android:name="android.car" android:required="false" />
 
 
+        <!-- v176: pede a gravação de tela do acesso remoto (invisível) -->
+        <activity
+            android:name=".RemoteCaptureActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
             android:name=".MainActivity"
             android:exported="true">
