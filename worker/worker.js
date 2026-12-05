@@ -251,6 +251,7 @@ async function handle(request, env){
       if(!c){
         // Só cria cadastro quando é o registro inicial (vindo do onboarding).
         if(b.register === true){
+          try { await env.KV.delete('rej:'+id); } catch(e){}
           const grupo = GROUPS.indexOf(String(b.grupo)) >= 0 ? String(b.grupo) : 'byd_simples';
           c = {id:id, nome: (b.nome ? String(b.nome) : ('Veículo '+id)), status:'pending',
                owner:null, plan:'basico', grupo:grupo, ask: b.ask===true, wipe:false, reg:now, seen:now, log:[], allowRemove:false, allowRemoveBy:null};
@@ -260,7 +261,8 @@ async function handle(request, env){
           let sec0 = ''; if(vc >= 151){ sec0 = newSecret(); try { await env.KV.put('secret:'+id, sec0); } catch(e){} }
           return json({status:'pending', plan:'basico', grupo:grupo, wipe:false, secret: sec0});
         }
-        // Cadastro ausente durante o polling = veículo foi excluído do painel.
+        // Cadastro ausente durante o polling = veículo foi excluído (ou RECUSADO) no painel.
+        if(vc >= 178){ try { if(await env.KV.get('rej:'+id)) return json({status:'rejected'}); } catch(e){} }
         return json({status:'deleted'});
       }
       // Carro já cadastrado. As atualizações abaixo são BEST-EFFORT: se o KV estiver sem cota de
@@ -500,6 +502,18 @@ async function handle(request, env){
       const id = String(b.id||'');
       const c = await getCar(env, id);
       if(!c) return json({error:'not found'}, 404);
+      await env.KV.delete('car:'+id);
+      return json({ok:true});
+    }
+
+    // v178: RECUSAR um carro pendente — some da lista e o carro mostra "acesso recusado"
+    if(p === '/api/reject' && request.method === 'POST'){
+      if(!user) return json({error:'unauth'}, 401);
+      const b = await request.json().catch(()=>({}));
+      const id = String(b.id||'');
+      const c = await getCar(env, id);
+      if(!c) return json({error:'not found'}, 404);
+      await env.KV.put('rej:'+id, JSON.stringify({by: cap(user), at: Date.now(), nome: c.nome||''}), {expirationTtl: 7*86400});
       await env.KV.delete('car:'+id);
       return json({ok:true});
     }
@@ -875,6 +889,8 @@ function render(){var q=(document.getElementById('q').value||"").toLowerCase();
  document.getElementById('s-old-l').textContent=latest?('Abaixo da v'+latest):'Desatualizados';
  document.getElementById('s-old-box').className='stat old'+(latest&&!old?' ok':'');}
 function loadCars(){api('/api/cars').then(function(res){cars=res.cars||[];latest=res.latest||0;testLatest=res.testLatest||0;canFiles=!!res.files;document.getElementById('files-btn').style.display=canFiles?'':'none';document.getElementById('cat-btn').style.display=canFiles?'':'none';if(res.me){currentUser=res.me;setWho();}render();}).catch(function(){});}
+function rejectCar(id){if(!confirm('Recusar o acesso deste veículo? Ele sai da lista e a central mostra que o acesso foi recusado pela Upgrade Lab.'))return;
+ api('/api/reject',{method:'POST',body:{id:id}}).then(function(){toast('Acesso recusado');closeDetail();loadCars();}).catch(function(){toast('Não consegui recusar agora');});}
 function approve(id){api('/api/approve',{method:'POST',body:{id:id}}).then(function(){toast("✓ Ativado");loadCars();}).catch(function(){});}
 function openRevoke(id){revokeTarget=id;var c=cars.filter(function(x){return x.id===id;})[0];
  document.getElementById('modal-sub').textContent='Veículo: '+c.nome+'  ('+c.id+')';
@@ -931,7 +947,8 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  if(c.ask) h+=groupPicker(chosenGrupo);
  else h+='<div class="sec-title" style="margin:2px 0 12px">Pacote: <span style="color:var(--text)">'+grupoName(c.grupo||'byd_simples')+'</span> <span style="color:var(--faint);font-weight:400">· definido pelo modelo</span></div>';
  h+='<div id="plan-prev" style="margin:-4px 0 14px"></div>';
- if(c.status==='pending') h+='<button class="btn btn-approve" style="width:100%" onclick="activate(\\''+c.id+'\\')">Ativar com este plano</button>';
+ if(c.status==='pending'){ h+='<button class="btn btn-approve" style="width:100%" onclick="activate(\\''+c.id+'\\')">Ativar com este plano</button>';
+   h+='<button class="btn" style="width:100%;margin-top:8px;background:transparent;border:1px solid var(--red);color:var(--red)" onclick="rejectCar(\\''+c.id+'\\')">Recusar acesso</button>'; }
  else if(c.status==='active'){ h+='<button class="btn btn-reapprove" style="width:100%;margin-bottom:8px" onclick="activate(\\''+c.id+'\\')">Salvar plano</button>';
    h+='<button class="btn btn-revoke" style="width:100%" onclick="openRevoke(\\''+c.id+'\\')">Revogar acesso</button>'; }
  else h+='<button class="btn btn-reapprove" style="width:100%" onclick="activate(\\''+c.id+'\\')">Reativar com este plano</button>';
