@@ -139,7 +139,7 @@ object Whisper {
     /** Contexto que ajuda o Whisper a acertar nomes de apps e comandos do carro. */
     private fun prompt(): String {
         val apps = try { AppCatalog.nomesParaPrompt().take(40).joinToString(", ") } catch (_: Throwable) { "" }
-        return "Comandos de voz no carro em português do Brasil: abrir o Waze, ir para, tocar no YouTube, tocar no Spotify, " +
+        return "Comandos de voz no carro em português do Brasil: abrir o Waze, ir para o shopping, me leva para, coloque o destino, tocar no YouTube, tocar no Spotify, " +
             "ligar o ar, desligar o ar, temperatura, abrir os vidros, fechar os vidros, travar, destravar, abrir as câmeras." +
             if (apps.isNotBlank()) " Apps: $apps." else ""
     }
@@ -153,7 +153,7 @@ object Whisper {
         val seg = pcm16.size / 16000.0
         // janela do codificador proporcional ao áudio (bem mais rápido que os 30 s fixos); mín. ~8 s
         val actx = minOf(1500, maxOf(400, ((seg + 1.5) * 50).toInt()))
-        val threads = minOf(6, maxOf(2, Runtime.getRuntime().availableProcessors() - 1))
+        val threads = threadsRapidos()
         val t0 = SystemClock.elapsedRealtime()
         val txt = try { synchronized(this) { WhisperLib.transcribe(h, f, threads, prompt(), actx) } } catch (t: Throwable) { ultimoErro = "transcrever: ${t.message}"; "" }
         ultimoTempoMs = SystemClock.elapsedRealtime() - t0
@@ -168,6 +168,17 @@ object Whisper {
         if (lixo.any { s.lowercase().contains(it) }) s = ""
         return s.trim(' ', '.', ',', '!', '?')
     }
+
+    /**
+     * v173: só os núcleos RÁPIDOS. A multimídia (ex.: SM6125 = 4 rápidos + 4 lentos) ficava mais lenta
+     * com 7 threads: os núcleos lentos seguram os rápidos a cada etapa. Conta os núcleos de maior
+     * frequência máxima (2 a 4).
+     */
+    fun threadsRapidos(): Int = try {
+        val freqs = (0 until Runtime.getRuntime().availableProcessors()).mapNotNull { i ->
+            try { java.io.File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq").readText().trim().toLong() } catch (_: Throwable) { null } }
+        if (freqs.isEmpty()) 4 else { val mx = freqs.max(); freqs.count { it >= mx * 0.85 }.coerceIn(2, 4) }
+    } catch (_: Throwable) { 4 }
 
     fun infoSistema(): String = try { if (libOk) WhisperLib.systemInfo() else "biblioteca ausente" } catch (t: Throwable) { "?" }
 }

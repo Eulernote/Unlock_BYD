@@ -63,14 +63,14 @@ class Speaker(ctx: Context) {
         fun k(s: String) = idx[norm(s)]
         Regex("^abrindo o (.+)$").find(t)?.let { m ->
             val nome = m.groupValues[1]
-            if (nome.startsWith("youtube com")) return k("Abrindo o YouTube")?.let { listOf(it) }
+            if (nome.startsWith("youtube com")) return (k("Beleza, procurando no YouTube.") ?: k("Abrindo o YouTube"))?.let { listOf(it) }
             val n = idx[nome] ?: return null
             return listOfNotNull(k("Abrindo o"), n).takeIf { it.size == 2 }
         }
         Regex("^temperatura em (\\d+) graus$").find(t)?.let { m -> return listOfNotNull(k("Temperatura em"), idx[m.groupValues[1]], k("graus.")).takeIf { it.size == 3 } }
         Regex("^ventilacao no (\\d+)$").find(t)?.let { m -> return listOfNotNull(k("Ventilação no"), idx[m.groupValues[1]]).takeIf { it.size == 2 } }
-        if (t.startsWith("tracando rota")) return k("Traçando a rota no Waze")?.let { listOf(it) }
-        if (t.startsWith("tocando ") && t.endsWith(" no spotify")) return k("Tocando no Spotify")?.let { listOf(it) }
+        if (t.startsWith("tracando rota") || t.startsWith("beleza tracando")) return (k("Beleza, traçando a rota no Waze.") ?: k("Traçando a rota no Waze"))?.let { listOf(it) }
+        if (t.startsWith("tocando ") && t.endsWith(" no spotify")) return (k("Beleza, tocando no Spotify.") ?: k("Tocando no Spotify"))?.let { listOf(it) }
         if (t.startsWith("costuma ter transito")) return k("Quer que eu abra o Waze?")?.let { listOf(it) }
         return null
     }

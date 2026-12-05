@@ -178,13 +178,22 @@ object CommandParser {
         }
 
         // 5. Waze
-        if (t.contains("waze") || Regex("\\b(navega|rota|como chego|me leva)\\b").containsMatchIn(t)) {
-            val dest = depoisDe(t, listOf(
-                "waze (?:pro|para o|pra|para|ate o|ate a|ate|no|na|em)",
-                "(?:navega|rota|me leva|como chego)\\s*(?:pro|para o|pra|para|ate o|ate a|ate|no|na|em)?"
+        if (t.contains("waze") || Regex("\\b(navega|rota|como chego|me leva|destino)\\b").containsMatchIn(t)) {
+            // v172: frases naturais (Whisper): "abra o waze e coloque para o shopping X",
+            // "coloca o destino X no waze", "vai pro X pelo waze", "me leva pro X"
+            val sem = t.replace(Regex("\\s+(no|pelo|com o|usando o)\\s+waze\\b"), "").trim()
+            val prep = "(?:pro|pra|para o|para a|para|ate o|ate a|ate|ao|no|na|em)"
+            val verbo = "(?:coloca|coloque|colocar|bota|bote|botar|poe|ponha|por|leva|me leva|navega|navegar|vai|va|ir|traca|tracar|faz|faca|marca|marcar|seta|setar)"
+            var dest = depoisDe(t, listOf(
+                "waze\\s+(?:e\\s+)?(?:$verbo\\s+)?(?:a\\s+|o\\s+)?(?:rota\\s+|destino\\s+)?$prep",
+                "waze\\s+(?:e\\s+)?$verbo\\s+(?:o\\s+)?(?:destino|endereco)(?:\\s+(?:de|do|da))?",
+                "(?:destino|endereco)(?:\\s+(?:pro|pra|para|ate|de|do|da))?",
+                "(?:navega|rota|me leva|como chego|vai|va|ir)\\s*$prep?"
             ))
+            if (dest == null) dest = depoisDe(sem, listOf("(?:me leva|vai|va|ir|navega|navegar|rota)\\s+$prep"))
+            dest = dest?.replace(Regex("\\s+(no|pelo|com o|usando o)\\s+waze\\b.*$"), "")?.trim()?.takeIf { it.isNotEmpty() && it != "waze" }
             if (dest != null)
-                return Action(ActionType.WAZE, "Tracando rota pro $dest.", pkg = "com.waze", destination = dest)
+                return Action(ActionType.WAZE, "Beleza, traçando a rota no Waze.", pkg = "com.waze", destination = dest)
         }
 
         // 6. Mídia (Spotify / YouTube): tocar / procurar algo. Só se houver verbo de mídia E sobrar

@@ -48,6 +48,7 @@ Java_com_euler_catalog_assistant_WhisperLib_transcribe(JNIEnv* env, jclass, jlon
     wp.print_timestamps = false;
     wp.suppress_blank   = true;
     wp.temperature_inc  = 0.0f;     // sem re-decodificar (mais rápido e previsível)
+    wp.max_tokens       = 64;       // comando curto: limita a decodificação
     if (audioCtx > 0) wp.audio_ctx = audioCtx;
     if (!prompt.empty()) wp.initial_prompt = prompt.c_str();
 

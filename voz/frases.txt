@@ -25,6 +25,9 @@ Abrindo as configurações.
 Abrindo o YouTube.
 Tocando no Spotify.
 Traçando a rota no Waze.
+Beleza, traçando a rota no Waze.
+Beleza, procurando no YouTube.
+Beleza, tocando no Spotify.
 Quer que eu abra o Waze?
 Abrindo o
 Temperatura em

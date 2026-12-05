@@ -182,7 +182,7 @@ class VoiceEngine(
             try { ensureModel() } catch (e: Throwable) {
                 onError("Erro ao iniciar a voz: ${e.message}"); CrashLog.write(ctx, "voz-init", e); return@Thread
             }
-            val rec = try { novoRecognizer() } catch (e: Throwable) {
+            val rec = try { novoRecognizer().also { try { it.setWords(true) } catch (_: Throwable) {} } } catch (e: Throwable) {
                 onError("Erro ao criar o reconhecedor: ${e.message}"); return@Thread
             }
             // Garante permissão/AppOps do microfone pelo shell do carro ANTES de abrir.
@@ -241,10 +241,14 @@ class VoiceEngine(
                 }
                 val nivel = "%.4f".format(pico)
                 CrashLog.stage(ctx, "voz: captura fim (nivelMax=$nivel falou=$falou ${pick.desc()})")
-                val textoVosk = textoDe(rec.finalResult)
-                // v172: Whisper sobre a mesma gravação (bem mais preciso); Vosk fica de reserva
+                val voskJson = rec.finalResult
+                val textoVosk = textoDe(voskJson)
+                // v172: Whisper sobre a mesma gravação (bem mais preciso); Vosk fica de reserva.
+                // v173: comando curto e simples ouvido com confiança pelo Vosk vai direto (sem esperar).
                 var texto = textoVosk
-                if (falou && Whisper.pronto(ctx)) {
+                val atalho = atalhoVosk(voskJson)
+                if (atalho != null) { texto = atalho; ultimoMotor = "vosk (atalho rápido)" }
+                else if (falou && Whisper.pronto(ctx)) {
                     val tot = gravado.sumOf { it.size }; val all = ShortArray(tot); var q = 0
                     for (x in gravado) { System.arraycopy(x, 0, all, q, x.size); q += x.size }
                     val w = try { Whisper.transcrever(ctx, all) } catch (_: Throwable) { "" }
@@ -416,7 +420,7 @@ class VoiceEngine(
      */
     private fun capturarComando(pick: MicPick, buf: ShortArray): String {
         esperaFalaDoAssistente(pick, buf)
-        val audio = gravarFrase(pick, buf, esperaMs = 5000, silencioMs = 900, maxMs = 9000) ?: return ""
+        val audio = gravarFrase(pick, buf, esperaMs = 5000, silencioMs = 1100, maxMs = 10000) ?: return ""
         return entender(audio)
     }
 
@@ -451,17 +455,43 @@ class VoiceEngine(
 
     @Volatile var ultimoMotor = ""; private set
 
-    /** Áudio 16 kHz mono -> texto. Whisper primeiro; Vosk de reserva. */
+    /**
+     * v173: ATALHO RÁPIDO. Comando curto e simples (abrir app, ar, vidros, travas) que o Vosk ouviu com
+     * confiança alta é executado na hora, sem esperar o Whisper. Frases com destino/busca (Waze,
+     * YouTube, Spotify) ou ouvidas com dúvida vão para o Whisper. Devolve o texto ou null.
+     */
+    private fun atalhoVosk(json: String): String? {
+        return try {
+            val j = JSONObject(json)
+            val txt = j.optString("text").trim()
+            if (txt.isEmpty()) return null
+            val res = j.optJSONArray("result") ?: return null
+            var soma = 0.0; var n = 0
+            for (i in 0 until res.length()) { val o = res.optJSONObject(i) ?: continue; soma += o.optDouble("conf", 0.0); n++ }
+            val conf = if (n > 0) soma / n else 0.0
+            if (n == 0 || n > 4 || conf < 0.85) return null
+            val a = CommandParser.interpretar(txt)
+            val simples = when (a.type) {
+                ActionType.OPEN_APP -> a.pkg != null
+                ActionType.AC, ActionType.WINDOWS, ActionType.REMOTE_KEY -> true
+                else -> false
+            }
+            if (simples) txt else null
+        } catch (_: Throwable) { null }
+    }
+
+    /** Áudio 16 kHz mono -> texto. Atalho do Vosk p/ comando simples; senão Whisper; Vosk de reserva. */
     fun entender(audio: ShortArray): String {
+        val voskJson = try {
+            val r = novoRecognizer(); try { r.setWords(true); r.acceptWaveForm(audio, audio.size); r.finalResult } finally { r.close() }
+        } catch (_: Throwable) { "" }
+        atalhoVosk(voskJson)?.let { ultimoMotor = "vosk (atalho rápido)"; CrashLog.stage(ctx, "voz: atalho rápido (vosk) = \"$it\""); return it }
         if (Whisper.pronto(ctx)) {
             val w = try { Whisper.transcrever(ctx, audio) } catch (_: Throwable) { "" }
             if (w.isNotBlank()) { ultimoMotor = "whisper"; return w }
         }
         ultimoMotor = "vosk"
-        return try {
-            val r = novoRecognizer()
-            try { r.acceptWaveForm(audio, audio.size); textoDe(r.finalResult).trim() } finally { r.close() }
-        } catch (_: Throwable) { "" }
+        return textoDe(voskJson).trim()
     }
 
     // ---------------- Teste de pronúncia (v131) ----------------
