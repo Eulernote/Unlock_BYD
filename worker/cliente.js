@@ -732,11 +732,13 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
 
    var painel = (c.bat?teleAlert(c.bat,c.bat.vig):'')+
     '<div class="ringbox"><div class="ring" id="ring-'+i+'"><div class="in"><div style="font-size:30px;font-weight:700" id="soc-'+i+'">—</div><div style="font-size:10px;letter-spacing:2px;color:var(--mu)">BATERIA</div><div style="font-size:12px;color:var(--gr);font-weight:600" id="soh-'+i+'"></div></div></div></div>'+
-    '<div class="mcard" style="margin-bottom:10px;text-align:left;padding:12px 14px">'+
-     '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px"><span style="font-size:12px;color:var(--mu)">Autonomia calculada pelo carro</span><b style="font-size:16px;color:var(--mu)" id="rngc-'+i+'">—</b></div>'+
-     '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-top:8px"><span style="font-size:13px">Autonomia real com base no seu consumo atual</span><b style="font-size:22px;color:var(--ac);white-space:nowrap" id="rng-'+i+'">—</b></div>'+
-     '<div id="rngs-'+i+'" style="font-size:11px;color:var(--mu);margin-top:4px"></div></div>'+
-    '<div class="mrow"><div class="mcard"><div class="l">Temp bat.</div><div class="v" id="bt-'+i+'">—</div></div><div class="mcard"><div class="l">12V</div><div class="v" id="v12-'+i+'">—</div></div></div>'+
+    '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">'+
+     '<div class="mcard" style="text-align:center"><div class="l" style="line-height:1.3">Autonomia estimada pelo carro</div><div class="v" style="color:var(--mu);margin-top:6px" id="rngc-'+i+'">—</div></div>'+
+     '<div class="mcard" style="text-align:center;border:1.5px solid var(--ac)"><div class="l" style="line-height:1.3">Autonomia real pelo seu consumo</div><div class="v" style="color:var(--ac);margin-top:6px" id="rng-'+i+'">—</div></div></div>'+
+    '<div class="mcard" style="text-align:left;margin-top:10px;padding:12px 14px;font-size:12px;line-height:1.5;color:var(--mu)">'+
+     '<div><b style="color:var(--tx);font-weight:600">Estimada pelo carro:</b> número que a própria BYD mostra no painel. Usa uma média de fábrica e costuma ser otimista.</div>'+
+     '<div style="margin-top:6px"><b style="color:var(--ac);font-weight:600">Real:</b> calculada com o seu jeito de dirigir nos últimos 50 km rodados.</div>'+
+     '<div style="margin-top:6px" id="rngs-'+i+'"></div></div>'+
     '<div id="map-'+i+'" style="margin-top:12px;width:100%;aspect-ratio:1/1;background:var(--s1);border:1px solid var(--bd);border-radius:14px;overflow:hidden;position:relative"><div id="mapph-'+i+'" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mu);font-size:12.5px;text-align:center;padding:16px">Localização em tempo real aparece aqui quando o carro estiver com GPS.</div></div>'+
     '<div class="card" style="padding:3px 14px;margin:12px 0 0"><div class="trow2"><span class="mu" style="color:var(--mu)">Odômetro</span><b id="odo-'+i+'">—</b></div>'+
       '<div class="trow2"><span style="color:var(--mu)">Trip A</span><span style="display:flex;align-items:center"><b id="ta-'+i+'">—</b><button class="zer" onclick="tripDetails('+i+',\\'a\\')">detalhes</button><button class="zer" onclick="tripReset('+i+',\\'a\\')">zerar</button></span></div>'+
@@ -878,7 +880,7 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  var e=b.est;
  setTxt('rngc-'+i,b.range!=null?(b.range+' km'):'—');
  if(e&&e.km!=null){setTxt('rng-'+i,'≈ '+e.km+' km');
-  setTxt('rngs-'+i,(e.cons!=null?('Consumo: '+nb(e.cons,1)+' kWh/100 km · '):'')+(e.base>=50?'média dos últimos 50 km rodados':('ainda aprendendo seu consumo ('+e.base+' de 50 km)')));}
+  setTxt('rngs-'+i,(e.cons!=null?('Seu consumo médio: '+nb(e.cons,1)+' kWh/100 km · '):'')+(e.base>=50?'últimos 50 km':('ainda aprendendo seu consumo ('+e.base+' de 50 km)')));}
  else{setTxt('rng-'+i,'—');setTxt('rngs-'+i,'Aparece depois que o carro rodar alguns km.');}
  setTxt('bt-'+i,b.btemp!=null?(b.btemp+' °C'):'—');
  setTxt('v12-'+i,b.v12!=null?(nb(b.v12,2)+' V'):'—');
