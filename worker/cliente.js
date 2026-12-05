@@ -869,7 +869,7 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  var soc=b.soc!=null?Math.round(b.soc):null;
  var ring=$('ring-'+i);if(ring)ring.style.background=soc!=null?('conic-gradient(var(--ac) '+(soc*3.6)+'deg, var(--s2) 0)'):'var(--s2)';
  setTxt('soc-'+i,soc!=null?soc+'%':'—');
- setTxt('soh-'+i,b.soh!=null?('SAÚDE '+b.soh+'%'):'');
+ setTxt('soh-'+i,b.soh!=null?('Saúde: '+b.soh+'%'):'');
  // Autonomia estimada pelo consumo real dos últimos 50 km rodados (até juntar 50 km, mistura com a do carro)
  var e=b.est;
  if(e&&e.km!=null){setTxt('rng-'+i,'≈ '+e.km+' km');
