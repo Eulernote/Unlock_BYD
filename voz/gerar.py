@@ -27,7 +27,8 @@ def main():
     nomes = ["Waze", "YouTube", "YouTube Music", "Spotify", "WhatsApp", "Netflix", "Google Maps", "Telegram"]
     if cat_url:
         try:
-            j = json.load(urllib.request.urlopen(cat_url, timeout=30))
+            req = urllib.request.Request(cat_url, headers={"User-Agent": "Mozilla/5.0 (Linux; Android 10) UpgradeLab-CI"})
+            j = json.load(urllib.request.urlopen(req, timeout=30))
             for a in j.get("apps", []):
                 nm = (a.get("name") or "").strip()
                 if nm and not (a.get("lock_url") or "").strip(): nomes.append(nm)
