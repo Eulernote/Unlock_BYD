@@ -68,9 +68,9 @@ object Whisper {
     }
 
     /** Baixa o modelo escolhido (em segundo plano). [aoFim] recebe null se deu certo, ou o erro. */
-    fun baixar(ctx: Context, aoFim: ((String?) -> Unit)? = null) {
+    fun baixar(ctx: Context, modelo: Modelo? = null, aoFim: ((String?) -> Unit)? = null) {
         val app = ctx.applicationContext
-        val m = escolhido(app)
+        val m = modelo ?: escolhido(app)
         if (baixando.isNotEmpty()) { aoFim?.invoke("já está baixando"); return }
         if (baixado(app, m)) { aoFim?.invoke(null); return }
         baixando = m.id; progresso = 0
@@ -109,8 +109,7 @@ object Whisper {
                 if (tmp.length() < m.mb * 900_000L) throw RuntimeException("arquivo incompleto (${tmp.length() / 1_000_000} MB)")
                 val dest = arquivo(app, m)
                 dest.delete(); if (!tmp.renameTo(dest)) throw RuntimeException("não consegui salvar")
-                // apaga modelos antigos de outro tamanho (libera espaço)
-                pasta(app).listFiles()?.forEach { f -> if (f.name != m.arquivo && f.name.endsWith(".bin")) f.delete() }
+                // v174: NÃO apaga os outros modelos — cada um baixado fica guardado; trocar só ativa.
             } catch (t: Throwable) { erro = "${t.javaClass.simpleName}: ${t.message}" }
             baixando = ""
             if (erro != null) ultimoErro = "download: $erro"
@@ -134,6 +133,12 @@ object Whisper {
 
     /** Pré-carrega em segundo plano (o 1º comando não espera o carregamento). */
     fun preCarregar(ctx: Context) { if (pronto(ctx)) Thread { try { garantirCarregado(ctx.applicationContext) } catch (_: Throwable) {} }.start() }
+
+    /** Apaga um modelo baixado (libera espaço). Se for o ativo, descarrega da memória. */
+    fun apagar(ctx: Context, m: Modelo) {
+        if (escolhido(ctx).id == m.id) liberar()
+        try { arquivo(ctx, m).delete(); File(pasta(ctx), m.arquivo + ".part").delete() } catch (_: Throwable) {}
+    }
 
     fun liberar() { synchronized(this) { if (handle != 0L) try { WhisperLib.free(handle) } catch (_: Throwable) {}; handle = 0L; carregado = "" } }
 

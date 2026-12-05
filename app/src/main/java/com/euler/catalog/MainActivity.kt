@@ -428,29 +428,7 @@ class MainActivity : Activity() {
                     .setNegativeButton("Cancelar", null).show()
                 Unit
             },
-            "🎙 Whisper — reconhecimento de voz (modelo / baixar)" to {
-                val ms = com.euler.catalog.assistant.Whisper.MODELOS
-                val atual = com.euler.catalog.assistant.Whisper.escolhido(this)
-                val nomes = ms.map { m -> "${m.nome} — ${m.mb} MB · ${m.nota}" + (if (com.euler.catalog.assistant.Whisper.baixado(this, m)) " ✓ baixado" else "") }.toTypedArray()
-                var sel = ms.indexOfFirst { it.id == atual.id }.coerceAtLeast(0)
-                android.app.AlertDialog.Builder(this)
-                    .setTitle("Whisper — ${com.euler.catalog.assistant.Whisper.status(this)}")
-                    .setSingleChoiceItems(nomes, sel) { _, w -> sel = w }
-                    .setPositiveButton("Usar e baixar") { _, _ ->
-                        com.euler.catalog.assistant.Whisper.liberar()
-                        com.euler.catalog.assistant.Whisper.escolher(this, ms[sel].id)
-                        toast("Baixando ${ms[sel].nome} (${ms[sel].mb} MB)…")
-                        com.euler.catalog.assistant.Whisper.baixar(this) { err -> runOnUiThread {
-                            if (err == null) { toast("Whisper pronto ✓"); com.euler.catalog.assistant.Whisper.preCarregar(this) } else toast("Falhou: $err") } }
-                    }
-                    .setNeutralButton("Status / CPU") { _, _ ->
-                        showDiagnostic(com.euler.catalog.assistant.Whisper.status(this) + "\n\nVoz de resposta: " +
-                            (if (try { assets.list("voz")?.isNotEmpty() == true } catch (_: Throwable) { false }) "Razo embutida ✓" else "Razo ausente (usa a voz do sistema)") +
-                            "\n\nCPU (whisper.cpp):\n" + com.euler.catalog.assistant.Whisper.infoSistema())
-                    }
-                    .setNegativeButton("Fechar", null).show()
-                Unit
-            },
+            "🎙 Whisper — reconhecimento de voz (modelo / baixar)" to { abrirWhisper(); Unit },
             "🚗 DIAGNÓSTICO COMPLETO — VERSÃO GOOGLE" to {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Diagnóstico completo — versão Google")
@@ -1610,6 +1588,47 @@ class MainActivity : Activity() {
                 }.start()
             }
             .setNegativeButton("Fechar", null)
+            .show()
+    }
+
+    /** v174: modelos do Whisper — BAIXAR e ATIVAR separados (o que já foi baixado fica guardado). */
+    private fun abrirWhisper() {
+        val W = com.euler.catalog.assistant.Whisper
+        val ms = W.MODELOS
+        val atual = W.escolhido(this)
+        val nomes = ms.map { m ->
+            m.nome + " — " + m.mb + " MB · " + m.nota +
+                (if (W.baixando == m.id) "  ⏳ baixando ${W.progresso}%" else if (W.baixado(this, m)) "  ✓ baixado" else "  (não baixado)") +
+                (if (m.id == atual.id) "  ★ ATIVO" else "")
+        }.toTypedArray()
+        var sel = ms.indexOfFirst { it.id == atual.id }.coerceAtLeast(0)
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Whisper · ativo: ${atual.nome}")
+            .setSingleChoiceItems(nomes, sel) { _, w -> sel = w }
+            .setPositiveButton("Ativar") { _, _ ->
+                val m = ms[sel]
+                if (!W.baixado(this, m)) { toast("${m.nome} ainda não foi baixado — toque em Baixar primeiro"); return@setPositiveButton }
+                if (m.id != W.escolhido(this).id) { W.liberar(); W.escolher(this, m.id) }
+                W.preCarregar(this)
+                toast("${m.nome} ativado ✓")
+            }
+            .setNeutralButton("Baixar") { _, _ ->
+                val m = ms[sel]
+                if (W.baixado(this, m)) { toast("${m.nome} já está baixado — é só ativar"); return@setNeutralButton }
+                toast("Baixando ${m.nome} (${m.mb} MB)…")
+                W.baixar(this, m) { err -> runOnUiThread { if (err == null) toast("${m.nome} baixado ✓ — toque em Ativar para usar") else toast("Falhou: $err") } }
+            }
+            .setNegativeButton("Mais…") { _, _ ->
+                val m = ms[sel]
+                android.app.AlertDialog.Builder(this)
+                    .setTitle(m.nome)
+                    .setItems(arrayOf("Status / tempos / CPU", "Apagar este modelo (liberar espaço)")) { _, w ->
+                        if (w == 0) showDiagnostic(W.status(this) + "\n\nVoz de resposta: " +
+                            (if (try { assets.list("voz")?.isNotEmpty() == true } catch (_: Throwable) { false }) "Razo embutida ✓" else "Razo ausente (usa a voz do sistema)") +
+                            "\n\nCPU (whisper.cpp):\n" + W.infoSistema())
+                        else { W.apagar(this, m); toast("${m.nome} apagado") }
+                    }.setNegativeButton("Fechar", null).show()
+            }
             .show()
     }
 
