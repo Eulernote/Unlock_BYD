@@ -82,14 +82,16 @@ class MainActivity : Activity() {
         Model("Atto 8", true, "byd_google", false),
         Model("Shark", true, "byd_simples", false),
         Model("Seal", true, "byd_simples", false),
-        Model("Sealion", false, "byd_simples", false),
+        Model("Sealion", true, "byd_simples", false),
+        Model("Denza B5", true, "byd_simples", false),
         Model("Geely EX2 Pro", true, "geely", false),
         Model("Geely EX2 Max", true, "geely", false),
         Model("Tiggo 7", true, "chery", false),
         Model("Tiggo 8", true, "chery", false),
         Model("Omoda 5", true, "chery", false),
         Model("Omoda E5", true, "chery", false),
-        Model("Jaecoo 7", true, "chery", false)
+        Model("Jaecoo 7", true, "chery", false),
+        Model("Jetour T2", false, "chery", false)
     )
 
     // paleta
@@ -265,6 +267,19 @@ class MainActivity : Activity() {
                 showLocked("Acesso revogado", "Este catálogo foi desativado para este veículo. Fale com a Upgrade Lab para reativar.") }
             "pending" -> showLocked("Aguardando ativação", "Envie o código abaixo para a Upgrade Lab liberar este veículo.")
             "deleted" -> { Store.clearOnboarding(this); stopPolling(); currentStatus = null; showOnboarding() }
+            // v178: o admin recusou o acesso → avisa e volta para a seleção de veículos
+            "rejected" -> {
+                Store.clearOnboarding(this); stopPolling(); currentStatus = null
+                showLocked("Acesso recusado", "Seu acesso foi recusado pela Upgrade Lab. Entre em contato com a Upgrade Lab para mais informações.")
+                try {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Acesso recusado")
+                        .setMessage("Seu acesso foi recusado pela Upgrade Lab. Entre em contato com a Upgrade Lab para mais informações.")
+                        .setCancelable(false)
+                        .setPositiveButton("Voltar à seleção de veículos") { _, _ -> showOnboarding() }
+                        .show()
+                } catch (_: Throwable) { showOnboarding() }
+            }
         }
     }
 
