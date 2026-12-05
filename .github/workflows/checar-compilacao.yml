@@ -1,6 +1,6 @@
 name: checar-compilacao
-# Só COMPILA o código (sem gerar/publicar APK). Serve para conferir mudanças acumuladas
-# numa branch de trabalho antes de virar versão de teste. Nada vai para os carros.
+# Só COMPILA (gera o APK mas NÃO publica em lugar nenhum). Confere mudanças acumuladas numa branch
+# de trabalho antes de virar versão de teste. Nada vai para os carros.
 on:
   push:
     branches: [ v169-wip ]
@@ -9,13 +9,27 @@ on:
 jobs:
   compilar:
     runs-on: ubuntu-latest
+    env:
+      WORKER_BASE: https://euler-catalog.eulerfilhogontijodamata.workers.dev
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      - name: Compilar Kotlin (debug)
+      - name: Gerar falas da voz Razo (teste do gerador)
+        continue-on-error: true
+        run: |
+          set -e
+          python3 -m pip install --quiet piper-tts
+          mkdir -p /tmp/razo
+          curl -fsSL -o /tmp/razo/razo.onnx "https://huggingface.co/Lucasllfs/Razo-piper-voice/resolve/main/pt-BR-razo-medium.onnx"
+          curl -fsSL -o /tmp/razo/config.json "https://huggingface.co/Lucasllfs/Razo-piper-voice/resolve/main/config.json"
+          python3 voz/gerar.py /tmp/razo/razo.onnx /tmp/razo/config.json app/src/main/assets/voz "$WORKER_BASE/catalog.json"
+          du -sh app/src/main/assets/voz
+      - name: Compilar APK completo (Kotlin + nativo)
         run: |
           chmod +x gradlew
-          ./gradlew compileDebugKotlin --no-daemon --stacktrace
+          ./gradlew assembleDebug --no-daemon --stacktrace
+          ls -la app/build/outputs/apk/debug/
+          unzip -l app/build/outputs/apk/debug/*.apk | grep -E "ubydwhisper|assets/voz/index" || true
