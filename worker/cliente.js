@@ -177,6 +177,22 @@ export async function handleCarLink(request, env, p, H){
     await H.putCar(env, c);
     return H.json({ok:true, on: !!m.on, ctl: !!m.ctl});
   }
+  // v177: código de sessão do ACESSO REMOTO gerado na própria central (mesmas regras do app do cliente)
+  if((p === '/api/car-remote-code' || p === '/api/car-remote-cancel') && request.method === 'POST'){
+    const velho = await env.KV.get('rcar:' + id);
+    if(velho){ await env.KV.delete('rcode:' + velho); await env.KV.delete('rcar:' + id); }
+    if(p === '/api/car-remote-cancel') return H.json({ok: true});
+    let code = '';
+    for(let k = 0; k < 6 && !code; k++){
+      const r = new Uint32Array(1); crypto.getRandomValues(r);
+      const cc = String(100000 + (r[0] % 900000));
+      if(!(await env.KV.get('rcode:' + cc))) code = cc;
+    }
+    if(!code) return H.json({error:'Tente de novo em instantes.'}, 503);
+    await env.KV.put('rcode:' + code, JSON.stringify({car: id, user: 'carro', at: Date.now()}), {expirationTtl: 600});
+    await env.KV.put('rcar:' + id, code, {expirationTtl: 600});
+    return H.json({code, ttl: 600});
+  }
   if(p === '/api/car-pair-code' && request.method === 'POST'){
     if(c.status !== 'active') return H.json({error:'Carro não está ativado'}, 400);
     if(!monAny(m)){ m.on = true; m.ctl = true; m.by = 'carro'; m.at = Date.now(); await putMon(env, id, m); c.mon = true; await H.putCar(env, c); }
