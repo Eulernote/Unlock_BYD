@@ -80,6 +80,8 @@ export class CarHub {
       this._batx = snap;
       this.ctx.storage.put('batx', snap);
     }catch(e){}
+    // Autonomia estimada (consumo real dos últimos 50 km): guarda 1 ponto a cada ~0,5 km rodado.
+    try{ this.saveCons(num(m.odo), soc, num(m.kwh), now); }catch(e){}
     // Histórico (gráfico) e alertas só quando há leitura de bateria; posição sozinha não entra aqui.
     if(soc == null && v12 == null) return;
     this.sql().exec('INSERT OR REPLACE INTO tele(ts, soc, v12, lvl, sys) VALUES (?, ?, ?, ?, ?)', now, soc, v12, num(m.v12lvl), num(m.sys));
@@ -109,6 +111,44 @@ export class CarHub {
     await notifyCar(this.env, id, msg[0] + (car && car.nome ? ' — ' + car.nome : ''), msg[1], msg[2]);
   }
 
+  // ---- AUTONOMIA ESTIMADA pelo consumo real do carro (últimos 50 km) ----
+  consSql(){ if(!this._consOk){ this.ctx.storage.sql.exec('CREATE TABLE IF NOT EXISTS cons(odo REAL PRIMARY KEY, ts INTEGER, soc REAL, kwh REAL)'); this._consOk = true; } return this.ctx.storage.sql; }
+  saveCons(odo, soc, kwh, ts){
+    if(odo == null || soc == null || odo <= 0) return;
+    const db = this.consSql();
+    const last = db.exec('SELECT odo FROM cons ORDER BY odo DESC LIMIT 1').toArray()[0];
+    if(last && odo < last.odo + 0.5) return;          // só quando andou (≥ 0,5 km desde o último ponto)
+    db.exec('INSERT OR REPLACE INTO cons(odo, ts, soc, kwh) VALUES (?, ?, ?, ?)', odo, ts, soc, kwh);
+    if(Math.random() < 0.05) db.exec('DELETE FROM cons WHERE odo < ?', odo - 400);
+  }
+  /**
+   * Km por 1% de bateria nos últimos 50 km RODADOS (só trechos andando; recarga parado não entra).
+   * Antes de juntar 50 km, mistura com a autonomia do próprio carro na proporção do que já rodou.
+   */
+  autonomia(bat){
+    try{
+      if(!bat || bat.soc == null) return null;
+      const rows = this.consSql().exec('SELECT odo, soc, kwh FROM cons ORDER BY odo DESC LIMIT 400').toArray();
+      if(rows.length < 2) return null;
+      let km = 0, pct = 0, kwh = 0, kwhOk = true;
+      for(let i = 0; i < rows.length - 1 && km < 50; i++){
+        const a = rows[i], b = rows[i + 1];                 // a = mais novo
+        const dOdo = a.odo - b.odo, dSoc = b.soc - a.soc;
+        if(dOdo <= 0 || dOdo > 30) continue;                // buraco grande (sem dados): ignora
+        if(dSoc < -2) continue;                             // subiu > 2%: recarregou nesse intervalo
+        km += dOdo; pct += dSoc;
+        if(a.kwh != null && b.kwh != null && a.kwh >= b.kwh) kwh += (a.kwh - b.kwh); else kwhOk = false;
+      }
+      if(km < 3 || pct <= 0.3) return null;
+      const kmPorPct = km / pct;
+      const propria = Math.round(bat.soc * kmPorPct);
+      const peso = Math.min(1, km / 50);
+      const carro = (typeof bat.range === 'number' && bat.range > 0) ? bat.range : null;
+      const est = carro != null ? Math.round(propria * peso + carro * (1 - peso)) : propria;
+      return { km: est, base: Math.round(km), cons: (kwhOk && kwh > 0) ? Math.round(kwh / km * 1000) / 10 : null, carro: carro, cheio: Math.round(100 * kmPorPct) };
+    }catch(e){ return null; }
+  }
+
   lastTele(){ try{ const r = this.sql().exec('SELECT ts, soc, v12 FROM tele ORDER BY ts DESC LIMIT 1').toArray(); return r[0] || null; }catch(e){ return null; } }
 
   cars(except){ return this.ctx.getWebSockets('car').filter(w => w !== except); }
@@ -133,6 +173,7 @@ export class CarHub {
       const bx = this._batx || (await this.ctx.storage.get('batx')) || null;
       const lt = this.lastTele();
       const bat = (bx || lt) ? Object.assign({}, bx || {}, lt || {}) : null;
+      if(bat){ const e = this.autonomia(bat); if(e) bat.est = e; }
       return Response.json({online: !!this.car(), viewers: this.viewers().length, bat: bat, vig: (await this.ctx.storage.get('vig')) || null, ac: (await this.ctx.storage.get('ac')) || null});
     }
     if(url.pathname === '/tele'){

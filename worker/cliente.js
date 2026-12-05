@@ -732,7 +732,7 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
 
    var painel = (c.bat?teleAlert(c.bat,c.bat.vig):'')+
     '<div class="ringbox"><div class="ring" id="ring-'+i+'"><div class="in"><div style="font-size:30px;font-weight:700" id="soc-'+i+'">—</div><div style="font-size:10px;letter-spacing:2px;color:var(--mu)">BATERIA</div><div style="font-size:12px;color:var(--gr);font-weight:600" id="soh-'+i+'"></div></div></div></div>'+
-    '<div class="mrow"><div class="mcard"><div class="l">Autonomia</div><div class="v" id="rng-'+i+'">—</div></div><div class="mcard"><div class="l">Temp bat.</div><div class="v" id="bt-'+i+'">—</div></div><div class="mcard"><div class="l">12V</div><div class="v" id="v12-'+i+'">—</div></div></div>'+
+    '<div class="mrow"><div class="mcard"><div class="l">Autonomia</div><div class="v" id="rng-'+i+'">—</div><div id="rngs-'+i+'" style="font-size:10px;color:var(--mu);margin-top:2px;line-height:1.25"></div></div><div class="mcard"><div class="l">Temp bat.</div><div class="v" id="bt-'+i+'">—</div></div><div class="mcard"><div class="l">12V</div><div class="v" id="v12-'+i+'">—</div></div></div>'+
     '<div id="map-'+i+'" style="margin-top:12px;width:100%;aspect-ratio:1/1;background:var(--s1);border:1px solid var(--bd);border-radius:14px;overflow:hidden;position:relative"><div id="mapph-'+i+'" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mu);font-size:12.5px;text-align:center;padding:16px">Localização em tempo real aparece aqui quando o carro estiver com GPS.</div></div>'+
     '<div class="card" style="padding:3px 14px;margin:12px 0 0"><div class="trow2"><span class="mu" style="color:var(--mu)">Odômetro</span><b id="odo-'+i+'">—</b></div>'+
       '<div class="trow2"><span style="color:var(--mu)">Trip A</span><span style="display:flex;align-items:center"><b id="ta-'+i+'">—</b><button class="zer" onclick="tripDetails('+i+',\\'a\\')">detalhes</button><button class="zer" onclick="tripReset('+i+',\\'a\\')">zerar</button></span></div>'+
@@ -870,7 +870,11 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  var ring=$('ring-'+i);if(ring)ring.style.background=soc!=null?('conic-gradient(var(--ac) '+(soc*3.6)+'deg, var(--s2) 0)'):'var(--s2)';
  setTxt('soc-'+i,soc!=null?soc+'%':'—');
  setTxt('soh-'+i,b.soh!=null?('SAÚDE '+b.soh+'%'):'');
- setTxt('rng-'+i,b.range!=null?(b.range+' km'):'—');
+ // Autonomia estimada pelo consumo real dos últimos 50 km rodados (até juntar 50 km, mistura com a do carro)
+ var e=b.est;
+ if(e&&e.km!=null){setTxt('rng-'+i,'≈ '+e.km+' km');
+  setTxt('rngs-'+i,(e.base>=50?'média dos últimos 50 km':'aprendendo ('+e.base+' de 50 km)')+(e.cons!=null?(' · '+nb(e.cons,1)+' kWh/100 km'):'')+(e.carro!=null?(' · carro: '+e.carro+' km'):''));}
+ else{setTxt('rng-'+i,b.range!=null?(b.range+' km'):'—');setTxt('rngs-'+i,'');}
  setTxt('bt-'+i,b.btemp!=null?(b.btemp+' °C'):'—');
  setTxt('v12-'+i,b.v12!=null?(nb(b.v12,2)+' V'):'—');
  setTxt('odo-'+i,b.odo!=null?(nb(b.odo,1)+' km'):'—');
