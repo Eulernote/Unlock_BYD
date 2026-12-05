@@ -708,7 +708,33 @@ class MainActivity : Activity() {
         container.addView(card)
     }
 
-    /** Tela de vínculo: código + chaves de monitoramento/controles + dispositivos em tempo real. */
+    /**
+     * v177: tela "Dispositivos e vínculo" repaginada (cara Upgrade Lab), em grade 2×2 na central:
+     * vincular celular · suporte remoto (código de sessão) · permissões do app do celular · celulares vinculados.
+     */
+    private val AMBER = 0xFFE9B949.toInt()
+    private var rmCodeBox: LinearLayout? = null
+    private var rmTimer: Runnable? = null
+
+    private fun cartao(titulo: String, icone: String, corIcone: Int): LinearLayout {
+        val c = LinearLayout(this); c.orientation = LinearLayout.VERTICAL
+        c.background = rounded(SURFACE, 16, 1, BORDER); c.setPadding(dp(18), dp(16), dp(18), dp(16))
+        val h = LinearLayout(this); h.orientation = LinearLayout.HORIZONTAL; h.gravity = Gravity.CENTER_VERTICAL
+        h.addView(tv(icone, 16f, corIcone).apply {
+            gravity = Gravity.CENTER; background = rounded(SURFACE2, 10); layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) } })
+        h.addView(tv(titulo, 15f, TEXT, true))
+        c.addView(h)
+        return c
+    }
+
+    private fun linhaDupla(a: View, b: View, topo: Int): LinearLayout {
+        val r = LinearLayout(this); r.orientation = LinearLayout.HORIZONTAL
+        r.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = topo }
+        r.addView(a, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(7) })
+        r.addView(b, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply { marginStart = dp(7) })
+        return r
+    }
+
     private fun showVinculo() {
         vincActive = true
         container.removeAllViews()
@@ -717,52 +743,103 @@ class MainActivity : Activity() {
         back.setOnClickListener { showCatalog() }
         container.addView(headerView("Dispositivos e vínculo", back))
 
-        // Código de vínculo
-        val codeCard = LinearLayout(this); codeCard.orientation = LinearLayout.VERTICAL; codeCard.gravity = Gravity.CENTER_HORIZONTAL
-        codeCard.background = rounded(SURFACE, 14, 1, BORDER); codeCard.setPadding(dp(20), dp(18), dp(20), dp(18))
-        codeCard.addView(tv("Código de vínculo", 12f, MUTED).apply { gravity = Gravity.CENTER })
-        vincCodeView = tv("····", 30f, ACCENT, true).apply { gravity = Gravity.CENTER; setTypeface(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.15f; setPadding(0, dp(4), 0, 0) }
+        // 1) Vincular celular
+        val codeCard = cartao("Vincular celular", "📱", ACCENT)
+        vincCodeView = tv("····", 32f, ACCENT, true).apply { gravity = Gravity.CENTER; setTypeface(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.15f; setPadding(0, dp(12), 0, 0) }
         codeCard.addView(vincCodeView)
-        vincCodeSub = tv("gerando…", 11.5f, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, dp(14)) }
+        vincCodeSub = tv("gerando…", 11.5f, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, dp(6)) }
         codeCard.addView(vincCodeSub)
-        codeCard.addView(tv("Informe este código no app do celular para vincular.", 12f, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12)) })
+        codeCard.addView(tv("Digite no app Upgrade Lab do celular para vincular.", 12f, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(12)) })
         val novo = Button(this); novo.text = "Gerar novo código"; styleBtn(novo, SURFACE2, TEXT)
         novo.background = rounded(SURFACE2, 10, 1, BORDER); novo.setTextColor(TEXT)
         novo.setOnClickListener { gerarCodigo() }
         codeCard.addView(novo)
-        container.addView(codeCard)
 
-        // Chaves: monitoramento e controles
-        val toggles = LinearLayout(this); toggles.orientation = LinearLayout.VERTICAL
-        toggles.background = rounded(SURFACE, 14, 1, BORDER); toggles.setPadding(dp(16), dp(6), dp(16), dp(6))
-        val tlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); tlp.topMargin = dp(12); toggles.layoutParams = tlp
-        vincMonBtn = toggleRow(toggles, "Monitoramento", "localização e câmeras ao vivo pelo app") { setMonitor("on", !it) }
-        vincCtlBtn = toggleRow(toggles, "Controles do veículo", "ar, temperatura, travas pelo app") { setMonitor("ctl", !it) }
-        container.addView(toggles)
+        // 2) Suporte remoto
+        val rmCard = cartao("Suporte remoto", "🎧", AMBER)
+        rmCard.addView(tv("Gere um código de sessão para a Upgrade Lab acessar a central e te ajudar à distância. Ele vale para uma sessão e expira assim que ela acabar.", 12.5f, MUTED).apply { setPadding(0, dp(10), 0, dp(12)) })
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        rmCodeBox = box
+        rmCard.addView(box)
+        rmMostrarBotao()
 
-        // Dispositivos vinculados (tempo real)
-        val devCard = LinearLayout(this); devCard.orientation = LinearLayout.VERTICAL
-        devCard.background = rounded(SURFACE, 14, 1, BORDER); devCard.setPadding(dp(16), dp(14), dp(16), dp(14))
-        val dlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); dlp.topMargin = dp(12); devCard.layoutParams = dlp
-        val head = LinearLayout(this); head.orientation = LinearLayout.HORIZONTAL; head.gravity = Gravity.CENTER_VERTICAL
-        head.addView(tv("Dispositivos vinculados", 13.5f, TEXT, true).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
-        head.addView(tv("● em tempo real", 11f, ACCENT))
-        devCard.addView(head)
+        container.addView(linhaDupla(codeCard, rmCard, 0))
+
+        // 3) Permissões do app do celular
+        val permCard = cartao("Permissões do app do celular", "🛡", ACCENT)
+        vincMonBtn = toggleRow(permCard, "📍  Monitoramento", "localização e câmeras ao vivo") { setMonitor("on", !it) }
+        vincCtlBtn = toggleRow(permCard, "🎛  Controles do veículo", "ar, temperatura, travas e vidros") { setMonitor("ctl", !it) }
+
+        // 4) Celulares vinculados
+        val devCard = cartao("Celulares vinculados", "👥", ACCENT)
+        (devCard.getChildAt(0) as LinearLayout).addView(tv("● ao vivo", 11f, GREEN).apply {
+            gravity = Gravity.END; layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
         vincDevBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
         devCard.addView(vincDevBox)
-        container.addView(devCard)
+
+        container.addView(linhaDupla(permCard, devCard, dp(14)))
 
         gerarCodigo(); atualizarDispositivos()
         vincPoller.removeCallbacks(vincPollRun); vincPoller.postDelayed(vincPollRun, 4000)
     }
 
-    /** Linha de interruptor (botão ●/○). onToggle recebe o estado ATUAL e deve inverter. */
+    // ---- suporte remoto (código de sessão gerado na central) ----
+    private fun rmMostrarBotao() {
+        val box = rmCodeBox ?: return; box.removeAllViews()
+        rmTimer?.let { vincPoller.removeCallbacks(it) }; rmTimer = null
+        val b = Button(this); b.text = "Gerar código de sessão"; styleBtn(b, ACCENT, 0xFF04201D.toInt())
+        b.background = rounded(ACCENT, 10); b.setTextColor(0xFF04201D.toInt())
+        b.setOnClickListener {
+            android.app.AlertDialog.Builder(this)
+                .setTitle("📲 Acesso remoto")
+                .setMessage("Permite que a equipe Upgrade Lab veja a tela da central e toque nela à distância, para dar suporte sem precisar ir até você.\n\nAo continuar, aparece um código de uso único. Passe esse código para a Upgrade Lab: ele vale só para uma sessão e expira assim que ela acabar. Antes de começar, a central pergunta se você permite.")
+                .setPositiveButton("Continuar") { _, _ -> rmGerar() }
+                .setNegativeButton("Sair", null).show()
+        }
+        box.addView(b)
+    }
+
+    private fun rmGerar() {
+        val box = rmCodeBox ?: return; box.removeAllViews()
+        box.addView(tv("Gerando código…", 12.5f, MUTED).apply { gravity = Gravity.CENTER })
+        Thread {
+            val r = try { Store.httpPostJson(Store.SERVER + "/api/car-remote-code", "{\"id\":\"${Store.carId(this)}\",\"secret\":\"${Store.carSecret(this)}\"}") } catch (e: Exception) { null }
+            val o = try { JSONObject(r ?: "{}") } catch (e: Exception) { JSONObject() }
+            val code = o.optString("code", ""); val ttl = o.optInt("ttl", 600)
+            runOnUiThread {
+                if (!vincActive) return@runOnUiThread
+                val bx = rmCodeBox ?: return@runOnUiThread; bx.removeAllViews()
+                if (code.length != 6) { bx.addView(tv("Não consegui gerar o código. Verifique a internet.", 12.5f, RED)); val t = Button(this); t.text = "Tentar de novo"; styleBtn(t, SURFACE2, TEXT); t.setOnClickListener { rmGerar() }; bx.addView(t); return@runOnUiThread }
+                bx.addView(tv("Informe este código à Upgrade Lab", 12f, MUTED).apply { gravity = Gravity.CENTER })
+                bx.addView(tv(code.substring(0, 3) + " " + code.substring(3), 32f, AMBER, true).apply { gravity = Gravity.CENTER; setTypeface(Typeface.MONOSPACE, Typeface.BOLD); letterSpacing = 0.12f; setPadding(0, dp(4), 0, dp(2)) })
+                val exp = tv("", 11.5f, MUTED).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(8)) }
+                bx.addView(exp)
+                val c = Button(this); c.text = "Cancelar código"; styleBtn(c, SURFACE2, TEXT); c.background = rounded(SURFACE2, 10, 1, BORDER); c.setTextColor(TEXT)
+                c.setOnClickListener {
+                    Thread { try { Store.httpPostJson(Store.SERVER + "/api/car-remote-cancel", "{\"id\":\"${Store.carId(this)}\",\"secret\":\"${Store.carSecret(this)}\"}") } catch (_: Exception) {} }.start()
+                    rmMostrarBotao()
+                }
+                bx.addView(c)
+                val fim = System.currentTimeMillis() + ttl * 1000L
+                val tick = object : Runnable { override fun run() {
+                    if (!vincActive) return
+                    val s = ((fim - System.currentTimeMillis()) / 1000).toInt()
+                    if (s <= 0) { rmMostrarBotao(); return }
+                    exp.text = "Vale para uma sessão · expira em ${s / 60}:${"%02d".format(s % 60)} se não for usado"
+                    vincPoller.postDelayed(this, 1000)
+                } }
+                rmTimer = tick; tick.run()
+            }
+        }.start()
+    }
+
+    /** Linha com chave (pílula ligada/desligada). onToggle recebe o estado ATUAL e deve inverter. */
     private fun toggleRow(parent: LinearLayout, titulo: String, desc: String, onToggle: (Boolean) -> Unit): Button {
-        val row = LinearLayout(this); row.orientation = LinearLayout.HORIZONTAL; row.gravity = Gravity.CENTER_VERTICAL; row.setPadding(0, dp(9), 0, dp(9))
+        val row = LinearLayout(this); row.orientation = LinearLayout.HORIZONTAL; row.gravity = Gravity.CENTER_VERTICAL; row.setPadding(0, dp(12), 0, dp(6))
         val col = LinearLayout(this); col.orientation = LinearLayout.VERTICAL; col.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        col.addView(tv(titulo, 13.5f, TEXT, true)); col.addView(tv(desc, 11f, MUTED))
+        col.addView(tv(titulo, 13.5f, TEXT, true)); col.addView(tv(desc, 11.5f, MUTED))
         row.addView(col)
-        val b = Button(this); b.text = "○ Desligado"; styleBtn(b, SURFACE2, MUTED); b.minWidth = dp(104)
+        val b = Button(this); b.text = "○"; styleBtn(b, SURFACE2, MUTED); b.minWidth = dp(92); b.minimumWidth = dp(92)
         b.setOnClickListener { onToggle(b.tag == true) }
         row.addView(b)
         parent.addView(row)
@@ -770,8 +847,8 @@ class MainActivity : Activity() {
     }
     private fun atualizarToggle(b: Button?, on: Boolean) {
         b ?: return; b.tag = on
-        b.text = if (on) "● Ligado" else "○ Desligado"
-        b.background = rounded(if (on) GREEN else SURFACE2, 9); b.setTextColor(if (on) 0xFF04201D.toInt() else MUTED)
+        b.text = if (on) "Ligado  ●" else "○  Desligado"
+        b.background = rounded(if (on) ACCENT else SURFACE2, 99, if (on) 0 else 1, BORDER); b.setTextColor(if (on) 0xFF04201D.toInt() else MUTED)
     }
 
     private fun gerarCodigo() {
@@ -807,8 +884,14 @@ class MainActivity : Activity() {
         if (list.isEmpty()) { box.addView(tv("Nenhum celular vinculado ainda. Informe o código acima no app do celular.", 12.5f, MUTED).apply { setPadding(0, dp(6), 0, dp(2)) }); return }
         for (u in list) {
             val row = LinearLayout(this); row.orientation = LinearLayout.HORIZONTAL; row.gravity = Gravity.CENTER_VERTICAL; row.setPadding(0, dp(9), 0, dp(9))
-            row.addView(tv(u, 13.5f, TEXT).apply { layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f) })
-            val del = Button(this); del.text = "Excluir"; styleBtn(del, SURFACE2, RED); del.background = rounded(SURFACE2, 8, 1, 0xFF5A2330.toInt()); del.setTextColor(RED); del.textSize = 12f
+            val ini = u.filter { it.isLetterOrDigit() }.take(2).uppercase().ifEmpty { "?" }
+            row.addView(tv(ini, 12f, ACCENT, true).apply { gravity = Gravity.CENTER; background = rounded(0xFF103A36.toInt(), 99)
+                layoutParams = LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginEnd = dp(10) } })
+            val col = LinearLayout(this); col.orientation = LinearLayout.VERTICAL; col.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            col.addView(tv(u, 13.5f, TEXT).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            col.addView(tv("vinculado", 11f, MUTED))
+            row.addView(col)
+            val del = Button(this); del.text = "🗑 Excluir"; styleBtn(del, SURFACE2, RED); del.background = rounded(SURFACE2, 8, 1, 0xFF5A2330.toInt()); del.setTextColor(RED); del.textSize = 12f
             del.setOnClickListener { confirmarExcluir(u) }
             row.addView(del)
             box.addView(row)
