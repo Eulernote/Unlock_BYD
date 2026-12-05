@@ -201,7 +201,8 @@ export class CarHub {
       if(this.viewers().length >= MAX_VIEWERS) return new Response('muitos celulares assistindo', {status: 429});
       const vid = (request.headers.get('X-Viewer') || 'anon').slice(0, 120);
       this.ctx.acceptWebSocket(server, ['viewer', 'v:' + vid]);
-      server.serializeAttachment({role: 'viewer', vid, cam: request.headers.get('X-Cam') !== '0', ctl: request.headers.get('X-Ctl') === '1'});
+      server.serializeAttachment({role: 'viewer', vid, cam: request.headers.get('X-Cam') !== '0', ctl: request.headers.get('X-Ctl') === '1',
+        remote: request.headers.get('X-Remote') === '1', admin: (request.headers.get('X-Admin') || '').slice(0, 40)});
       const ice = await iceServers(this.env);
       send(server, {t: 'hello', online: !!this.car(), ice, iceErr});
     } else {
@@ -236,6 +237,16 @@ export class CarHub {
         if(!ok) return send(ws, {t: 'ctlres', ok: false, msg: 'comando inválido'});
         return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win') ? n : 0});
       }
+      // v176: ACESSO REMOTO (só sessões abertas pelo painel de administrador com o código do cliente)
+      if(a.remote){
+        if(!car) return send(ws, {t: 'offline'});
+        if(m.t === 'rreq') return send(car, {t: 'rreq', v: a.vid, admin: a.admin, ice: await iceServers(this.env)});
+        if(m.t === 'ranswer' && typeof m.sdp === 'string') return send(car, {t: 'ranswer', v: a.vid, sdp: m.sdp.slice(0, 20000)});
+        if(m.t === 'rin') return send(car, {t: 'rin', v: a.vid, k: String(m.k || '').slice(0, 12), x: Number(m.x), y: Number(m.y),
+          x2: Number(m.x2), y2: Number(m.y2), ms: Math.max(0, Math.min(3000, Math.round(Number(m.ms) || 0))), txt: String(m.txt || '').slice(0, 300)});
+        if(m.t === 'rstop') return send(car, {t: 'rstop', v: a.vid});
+        return;
+      }
       if(m.t === 'start' && a.cam === false) return send(ws, {t: 'error', msg: 'Câmeras não liberadas para este carro'});
       if(m.t === 'start'){
         if(!car) return send(ws, {t: 'offline'});
@@ -260,7 +271,7 @@ export class CarHub {
     } else if(a.role === 'viewer'){
       // Celular saiu: avisa o carro pra encerrar aquela transmissão (e desligar a câmera se for o último).
       const car = this.car();
-      if(car && this.ctx.getWebSockets('v:' + a.vid).filter(w => w !== ws).length === 0) send(car, {t: 'stop', v: a.vid});
+      if(car && this.ctx.getWebSockets('v:' + a.vid).filter(w => w !== ws).length === 0) send(car, {t: a.remote ? 'rstop' : 'stop', v: a.vid});
     }
   }
   async webSocketClose(ws, code, reason){ await this.gone(ws); try{ ws.close(code, reason); }catch(e){} }

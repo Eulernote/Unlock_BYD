@@ -403,6 +403,33 @@ async function handle(request, env){
     const user = await authUser(env, request);
     { const mres = await handleMonitorStaff(request, env, p, user, H); if(mres) return mres; }
 
+    // v176: ACESSO REMOTO — o admin troca o código de uso único (gerado pelo cliente) por uma sessão
+    if(p === '/api/remote/start' && request.method === 'POST'){
+      if(!user) return json({error:'unauth'}, 401);
+      const b = await request.json().catch(() => ({}));
+      const code = String(b.code || '').replace(/\D/g, '');
+      const rc = code.length === 6 ? await env.KV.get('rcode:' + code, {type:'json'}) : null;
+      if(!rc) return json({error:'Código inválido ou expirado. Peça um código novo ao cliente.'}, 404);
+      await env.KV.delete('rcode:' + code); await env.KV.delete('rcar:' + rc.car);     // uso único
+      const rnd = new Uint8Array(9); crypto.getRandomValues(rnd);
+      const sid = [...rnd].map(x => x.toString(16).padStart(2, '0')).join('');
+      await env.KV.put('rsess:' + sid, JSON.stringify({car: rc.car, admin: user, at: Date.now()}), {expirationTtl: 3600});
+      const car = await getCar(env, rc.car).catch(() => null);
+      return json({sid, car: rc.car, name: (car && (car.name || car.model)) || rc.car});
+    }
+    if(p === '/api/remote/ws'){
+      if(!env.CAR_HUB) return json({error:'hub indisponível'}, 503);
+      if(request.headers.get('Upgrade') !== 'websocket') return json({error:'websocket'}, 426);
+      const adm = await verifyToken(env.SECRET, url.searchParams.get('t') || '');
+      const ss = await env.KV.get('rsess:' + String(url.searchParams.get('sid') || ''), {type:'json'});
+      if(!adm || !ss || ss.admin !== adm) return json({error:'unauth'}, 401);
+      const nome = String(adm).charAt(0).toUpperCase() + String(adm).slice(1);
+      const hdr = new Headers(request.headers);
+      hdr.set('X-Role', 'viewer'); hdr.set('X-Viewer', 'adm~' + String(url.searchParams.get('sid')).slice(0, 18)); hdr.set('X-Cam', '0'); hdr.set('X-Ctl', '0');
+      hdr.set('X-Remote', '1'); hdr.set('X-Admin', nome);
+      return env.CAR_HUB.get(env.CAR_HUB.idFromName(ss.car)).fetch(new Request(request.url, {headers: hdr}));
+    }
+
     if(p === '/api/diag' && request.method === 'GET'){
       if(!user) return json({error:'unauth'}, 401);
       const id = String(url.searchParams.get('id')||'');
@@ -774,6 +801,15 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <div id="d-head" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px"></div>
 <div class="ftabs" id="d-tabs" style="margin:12px 0 14px"></div>
 <div id="d-actions"></div></div></div>
+<div id="remote" class="modal-ov" style="display:none"><div class="modal wide"><div class="mtop" style="margin-bottom:10px">
+<div style="flex:1"><h3>Acesso remoto</h3><p class="sub" id="rm-sub">Digite o código de 6 dígitos que o cliente gerou no app (Revisão › Serviços avançados › Acesso remoto).</p></div><button class="modal-x" onclick="closeRemote()">✕ Fechar</button></div>
+<div id="rm-form" style="display:flex;gap:8px"><input id="rm-code" inputmode="numeric" maxlength="7" placeholder="000000" style="flex:1;font-size:20px;letter-spacing:6px;text-align:center;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text)"><button class="btn btn-approve" style="width:auto;padding:10px 18px" onclick="startRemote()">Iniciar</button></div>
+<div id="rm-st" style="font-size:13px;color:var(--muted);margin:10px 0 8px;min-height:18px"></div>
+<div id="rm-box" style="display:none"><div style="position:relative;background:#000;border-radius:10px;overflow:hidden;touch-action:none"><video id="rm-v" autoplay playsinline muted style="width:100%;max-height:70vh;display:block;object-fit:contain;cursor:pointer;touch-action:none"></video></div>
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px"><button class="btn" style="background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="rmKey('back')">◀ Voltar</button><button class="btn" style="background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="rmKey('home')">● Início</button><button class="btn" style="background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="rmKey('recents')">▢ Recentes</button><button class="btn btn-revoke" onclick="stopRemote('Sessão encerrada.')">Encerrar</button></div>
+<div style="display:flex;gap:6px;margin-top:8px"><input id="rm-txt" placeholder="Texto para digitar no campo selecionado" style="flex:1;padding:9px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text)"><button class="btn" style="width:auto;padding:9px 14px;background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="rmText()">Digitar</button></div>
+<div style="font-size:11.5px;color:var(--faint);margin-top:6px">Toque = toque · segurar = toque longo · arrastar = deslizar · rodinha do mouse = rolar.</div></div>
+</div></div>
 <div id="files" class="modal-ov" style="display:none"><div class="modal wide"><div class="mtop" style="margin-bottom:12px">
 <div style="flex:1"><h3>Armazenamento (R2)</h3><p class="sub">O que está guardado no Cloudflare. Para adicionar apps e arquivos, use a aba Loja.</p></div><button class="modal-x" onclick="closeFiles()">✕ Fechar</button></div>
 <div class="ftabs" id="f-tabs"></div>
@@ -845,6 +881,45 @@ function openRevoke(id){revokeTarget=id;var c=cars.filter(function(x){return x.i
  var w=document.getElementById('modal-warn-resp');
  if(c.owner&&currentUser&&c.owner.toLowerCase()!==currentUser.toLowerCase()){w.style.display='block';w.innerHTML='⚠ Este veículo é responsabilidade de <b>'+c.owner+'</b>. Você (<b>'+currentUser+'</b>) está prestes a mexer no carro de outro responsável.';}else{w.style.display='none';}
  document.getElementById('modal').style.display='flex';}
+var RM=null;
+function openRemote(){rmBind();document.getElementById('remote').style.display='flex';var c=document.getElementById('rm-code');c.value='';rmSt('');setTimeout(function(){c.focus();},50);}
+function closeRemote(){stopRemote('');document.getElementById('remote').style.display='none';}
+function rmSt(t){document.getElementById('rm-st').textContent=t;}
+function startRemote(){var code=document.getElementById('rm-code').value.replace(/\\D/g,'');if(code.length!==6){rmSt('O código tem 6 dígitos.');return;}
+ stopRemote('');rmSt('Validando o código…');
+ api('/api/remote/start',{method:'POST',body:{code:code}}).then(function(r){
+  RM={sid:r.sid,car:r.car,ice:[],done:false};document.getElementById('rm-sub').textContent='Carro: '+r.name+' ('+r.car+')';
+  document.getElementById('rm-form').style.display='none';document.getElementById('rm-box').style.display='block';rmSt('Conectando ao carro…');
+  var ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/api/remote/ws?sid='+encodeURIComponent(r.sid)+'&t='+encodeURIComponent(TOKEN));RM.ws=ws;var me=RM;
+  ws.onmessage=function(e){if(me.done)return;var m;try{m=JSON.parse(e.data);}catch(x){return;}
+   if(m.t==='hello'){me.ice=m.ice||[];if(m.online){rmSt('Pedindo permissão ao motorista… (aparece na tela da central)');ws.send(JSON.stringify({t:'rreq'}));}else rmSt('O carro está offline. Esperando ele conectar…');}
+   else if(m.t==='online'){rmSt('Pedindo permissão ao motorista…');ws.send(JSON.stringify({t:'rreq'}));}
+   else if(m.t==='offline'){rmSt('O carro desconectou.');}
+   else if(m.t==='rres'){if(m.ok)rmSt('Permitido. Abrindo a tela…');else stopRemote(m.msg||'O motorista negou o acesso remoto.');}
+   else if(m.t==='rend'){stopRemote(m.msg||'O motorista encerrou o acesso remoto.');}
+   else if(m.t==='offer'){rmOffer(me,m.sdp);}
+   else if(m.t==='error'){rmSt('O carro avisou: '+(m.msg||'erro'));}};
+  ws.onclose=function(){if(!me.done)stopRemote('Conexão encerrada.');};
+ }).catch(function(e){rmSt((e&&e.message)||'Código inválido ou expirado.');});}
+function rmOffer(me,sdp){try{if(me.pc)me.pc.close();}catch(e){}var pc=new RTCPeerConnection({iceServers:me.ice});me.pc=pc;var v=document.getElementById('rm-v');
+ pc.ontrack=function(e){var ms=new MediaStream([e.track]);v.srcObject=ms;var p=v.play();if(p&&p.catch)p.catch(function(){});};
+ pc.onconnectionstatechange=function(){var s=pc.connectionState;if(s==='connected')rmSt('Conectado · você está controlando a central');else if(s==='failed')rmSt('Não consegui receber a tela nesta rede.');};
+ pc.setRemoteDescription({type:'offer',sdp:sdp}).then(function(){return pc.createAnswer();}).then(function(a){return pc.setLocalDescription(a);})
+  .then(function(){return new Promise(function(res){if(pc.iceGatheringState==='complete')return res();var t=setTimeout(res,2500);pc.addEventListener('icegatheringstatechange',function(){if(pc.iceGatheringState==='complete'){clearTimeout(t);res();}});});})
+  .then(function(){if(me.done)return;me.ws.send(JSON.stringify({t:'ranswer',sdp:pc.localDescription.sdp}));rmSt('Conectando o vídeo…');});}
+function stopRemote(msg){if(RM){RM.done=true;try{RM.ws.send(JSON.stringify({t:'rstop'}));}catch(e){}try{RM.ws.close();}catch(e){}try{if(RM.pc)RM.pc.close();}catch(e){}RM=null;}
+ var v=document.getElementById('rm-v');if(v)v.srcObject=null;document.getElementById('rm-box').style.display='none';document.getElementById('rm-form').style.display='flex';if(msg)rmSt(msg);}
+function rmSend(o){if(RM&&RM.ws&&RM.ws.readyState===1){o.t='rin';RM.ws.send(JSON.stringify(o));}}
+function rmKey(k){rmSend({k:k});}
+function rmText(){var e=document.getElementById('rm-txt');if(!e.value)return;rmSend({k:'text',txt:e.value});e.value='';}
+function rmPos(ev){var v=document.getElementById('rm-v');var r=v.getBoundingClientRect();var vw=v.videoWidth||16,vh=v.videoHeight||9;
+ var s=Math.min(r.width/vw,r.height/vh),w=vw*s,h=vh*s,ox=r.left+(r.width-w)/2,oy=r.top+(r.height-h)/2;
+ return {x:Math.max(0,Math.min(1,(ev.clientX-ox)/w)),y:Math.max(0,Math.min(1,(ev.clientY-oy)/h)),px:ev.clientX,py:ev.clientY};}
+function rmBind(){var v=document.getElementById('rm-v'),d=null;if(!v||v._rm)return;v._rm=1;
+ v.addEventListener('pointerdown',function(ev){ev.preventDefault();try{v.setPointerCapture(ev.pointerId);}catch(e){}d=rmPos(ev);d.t=Date.now();});
+ v.addEventListener('pointerup',function(ev){if(!d)return;var u=rmPos(ev),dt=Date.now()-d.t,mv=Math.hypot(u.px-d.px,u.py-d.py);
+  if(mv<10)rmSend({k:dt>550?'long':'tap',x:d.x,y:d.y});else rmSend({k:'swipe',x:d.x,y:d.y,x2:u.x,y2:u.y,ms:Math.max(120,Math.min(1500,dt))});d=null;});
+ v.addEventListener('wheel',function(ev){ev.preventDefault();var p=rmPos(ev),dy=ev.deltaY>0?-0.25:0.25;rmSend({k:'swipe',x:p.x,y:p.y,x2:p.x,y2:Math.max(0,Math.min(1,p.y+dy)),ms:250});},{passive:false});}
 function closeModal(){document.getElementById('modal').style.display='none';revokeTarget=null;}
 function doRevoke(wipe){api('/api/revoke',{method:'POST',body:{id:revokeTarget,wipe:wipe}}).then(function(){toast(wipe?"✕ Revogado — apps serão removidos":"✕ Revogado");closeModal();loadCars();}).catch(function(){});}
 function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(!c)return;
@@ -872,6 +947,8 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  h+='<div style="font-size:12.5px;margin-bottom:8px;color:var(--faint)">Religa o início automático do app (abre a tela da BYD e liga o botão sozinho). Só funciona em carro já na versão nova.</div>';
  if(c.cmdPending==='enable-autostart') h+='<div style="color:#f2c25b;font-size:12.5px;background:var(--amber-bg);border:1px solid #5a470f;border-radius:10px;padding:10px 12px">Comando enviado — aguardando o carro religar o início automático.</div>';
  else h+='<button class="btn" style="width:100%;background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="enableAutostart(\\''+c.id+'\\')">Reativar início automático</button>';
+ h+='<div class="sec-title" style="margin:20px 0 6px">Acesso remoto <span style="color:var(--faint);font-weight:400">· tela da central, com o código do cliente</span></div>';
+ h+='<button class="btn btn-approve" style="width:100%" onclick="openRemote()">Abrir acesso remoto</button>';
  T.dono=h;h='';
  h+='<div class="sec-title" style="margin:0 0 6px">Canal de teste</div>';
  h+='<div style="font-size:12.5px;margin-bottom:8px">'+(c.test?('<span style="color:#f5a623;font-weight:650">● Recebe a versão de teste</span>'+(testLatest?(' <span style="color:var(--faint)">(v'+testLatest+(c.vc?(c.vc>=testLatest?' — já atualizado':' — carro na v'+c.vc):'')+')</span>'):'')):'<span style="color:var(--faint)">usa a versão normal</span>')+'</div>';

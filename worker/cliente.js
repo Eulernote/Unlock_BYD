@@ -376,6 +376,27 @@ export async function handleClient(request, env, p, H){
     return H.json({trips: trips});
   }
 
+  // v176: ACESSO REMOTO — o cliente gera um código de uso único (10 min) e passa para a Upgrade Lab
+  if((p === '/c/api/remote-code' || p === '/c/api/remote-cancel') && request.method === 'POST'){
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.car || '');
+    const m = await getMon(env, id);
+    if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0) return H.json({error:'unauth'}, 401);
+    const velho = await env.KV.get('rcar:' + id);
+    if(velho){ await env.KV.delete('rcode:' + velho); await env.KV.delete('rcar:' + id); }
+    if(p === '/c/api/remote-cancel') return H.json({ok: true});
+    let code = '';
+    for(let k = 0; k < 6 && !code; k++){
+      const r = new Uint32Array(1); crypto.getRandomValues(r);
+      const c = String(100000 + (r[0] % 900000));
+      if(!(await env.KV.get('rcode:' + c))) code = c;
+    }
+    if(!code) return H.json({error:'Tente de novo em instantes.'}, 503);
+    await env.KV.put('rcode:' + code, JSON.stringify({car: id, user, at: Date.now()}), {expirationTtl: 600});
+    await env.KV.put('rcar:' + id, code, {expirationTtl: 600});
+    return H.json({code, ttl: 600});
+  }
+
   // v169: limpar o histórico de percursos de UM modo (move = por viagem, acc = por ignição)
   if(p === '/c/api/trips-clear' && request.method === 'POST'){
     const b = await request.json().catch(() => ({}));
@@ -672,6 +693,7 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
 
 <!-- VINCULAR -->
 <div id="v-pair" class="card hide">
+  <button class="link hide" id="pback" style="margin:0 0 6px;padding:0" onclick="show('home')">‹ Voltar</button>
   <h2>Vincular meu carro</h2><p class="sub">Digite o código que a Upgrade Lab te passou e crie o seu login.</p>
   <form onsubmit="return doPair(event)">
     <label>Código de vínculo</label><input id="pc" class="code" type="text" maxlength="9" placeholder="XXXX-XXXX" autocapitalize="characters" spellcheck="false" oninput="fmtCode(this)">
@@ -682,7 +704,7 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
   </form>
   <div class="err" id="pe"></div>
   <p class="small">Já tem login e quer adicionar outro carro? Use o mesmo usuário e senha.</p>
-  <button class="link" onclick="show('login')">Já tenho login</button>
+  <button class="link" id="phave" onclick="show('login')">Já tenho login</button>
 </div>
 
 <!-- HOME -->
@@ -694,11 +716,13 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
   <p class="small" id="who"></p>
 </div>
 </div>
+<style>.advi{display:flex;align-items:center;gap:12px;padding:13px 4px;border-bottom:1px solid var(--bd);font-size:14px;cursor:pointer}.advi span{font-size:18px;width:24px;text-align:center}</style>
 <script>
 var T=null,U=null,CARS=[];var DIAG=/[?&]diag=1/.test(location.search);try{T=localStorage.getItem('ubyd_c_token');U=localStorage.getItem('ubyd_c_user');}catch(e){}
 function $(i){return document.getElementById(i);}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
-function show(v){['login','pair','home','forgot'].forEach(function(x){$('v-'+x).classList.toggle('hide',x!==v);});if(v==='home'){loadMe();pushState();startHomePoll();}else{stopHomePoll();}}
+function show(v){['login','pair','home','forgot'].forEach(function(x){$('v-'+x).classList.toggle('hide',x!==v);});
+ if(v==='pair'){var logado=!!T;$('pback').classList.toggle('hide',!logado);$('phave').classList.toggle('hide',logado);if(logado&&U&&!$('pu').value)$('pu').value=U;}if(v==='home'){loadMe();pushState();startHomePoll();}else{stopHomePoll();}}
 function save(t,u){T=t;U=u;try{localStorage.setItem('ubyd_c_token',t);localStorage.setItem('ubyd_c_user',u);}catch(e){}}
 function logout(){T=null;U=null;try{localStorage.removeItem('ubyd_c_token');localStorage.removeItem('ubyd_c_user');}catch(e){}show('login');}
 function api(path,body){return fetch(path,{method:body?'POST':'GET',headers:Object.assign({'Content-Type':'application/json'},T?{'Authorization':'Bearer '+T}:{}),body:body?JSON.stringify(body):undefined})
@@ -755,13 +779,17 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
     '<button class="btn" style="background:var(--am);color:#3a2a06;margin-top:4px" onclick="enterReview('+i+')">Entrar no modo revisão</button>'+
     '<button class="btn btn-g" onclick="exitReview('+i+')">Sair do modo revisão agora</button>'+
     '<div style="color:var(--fa);font-size:11px;margin-top:8px;text-align:center">Você sai na hora por aqui, sem esperar a data.</div>'+
-    '<div style="border-top:1px solid var(--bd);margin:14px 0 10px"></div>'+
-    '<div style="font-size:12.5px;color:var(--mu);line-height:1.5;margin-bottom:8px">Localização sumiu de todos os apps (Waze, RadarBot, câmeras, app da BYD)? Religue os serviços de localização e as permissões do carro aqui.</div>'+
-    '<div id="locfst-'+i+'"></div>'+
-    '<button class="btn" style="background:var(--ac);color:#04201D" onclick="fixLoc('+i+')">Reparar localização do carro</button>'+
-    '<div style="font-size:12.5px;color:var(--mu);line-height:1.5;margin:12px 0 8px">Algum app ficou sem permissão (câmera, microfone…) depois de um modo revisão antigo? Reative todas as permissões aqui.</div>'+
-    '<div id="prepst-'+i+'"></div>'+
-    '<button class="btn btn-g" onclick="repairPerms('+i+')">Reparar permissões dos apps</button></div>';
+    '</div>'+
+    '<div class="card" style="margin:10px 0 0;display:flex;align-items:center;gap:12px;cursor:pointer" onclick="openAdv('+i+')"><div class="ei" style="background:var(--s2);color:var(--ac)">⚙️</div><div style="flex:1"><b style="font-size:15px">Serviços avançados</b><div style="color:var(--mu);font-size:12.5px">Reiniciar e reparar funções do app</div></div><span style="color:var(--mu);font-size:18px">›</span></div>';
+   rev = '<div id="revm-'+i+'">'+rev+'</div><div id="reva-'+i+'" class="hide">'+
+    '<div class="card" style="margin:0"><div style="display:flex;align-items:center;gap:10px;margin-bottom:6px"><button class="link" style="margin:0;padding:0 6px 0 0" onclick="closeAdv('+i+')">‹ Voltar</button><b style="font-size:16px">Serviços avançados</b></div>'+
+    '<div id="advst-'+i+'"></div><div id="locfst-'+i+'"></div><div id="prepst-'+i+'"></div>'+
+    '<div class="advi" onclick="advCmd('+i+',\\'reboot_unit\\')"><span>🔁</span>Reiniciar central</div>'+
+    '<div class="advi" onclick="advCmd('+i+',\\'mic_reset\\')"><span>🎙</span>Reiniciar microfone</div>'+
+    '<div class="advi" onclick="fixLoc('+i+')"><span>📍</span>Reiniciar localização</div>'+
+    '<div class="advi" onclick="repairPerms('+i+')"><span>🛡</span>Reiniciar permissões dos apps</div>'+
+    '<div class="advi" style="border:none" onclick="remoteInfo('+i+')"><span>📲</span>Acesso remoto (suporte Upgrade Lab)</div>'+
+    '<div id="rcode-'+i+'"></div></div></div>';
 
    return '<div class="card"><div class="car"><div class="ic">🚗</div><div style="flex:1"><b>'+esc(c.nome)+'</b><div class="dot" id="conn-'+i+'">'+conn+'</div></div></div>'+
     '<div style="margin-top:10px">'+st+'</div>'+
@@ -821,10 +849,7 @@ function ctlPanel(i){var s=ctlState(i);
   '<div class="cg">'+b('lock',null,'🔒 Trancar')+b('unlock',null,'🔓 Destrancar')+'</div>'+
   '<div class="cg">'+b('flash',null,'💡 Piscar')+b('find',null,'📣 Achar o carro')+'</div>'+
   '<div class="cg">'+b('win',1,'⬇ Abrir janelas')+b('win',2,'⬆ Fechar janelas')+'</div>'+
-  '<div class="ctlh" style="margin-top:14px">🎙 Microfone</div>'+
-  '<div class="cg">'+b('mic_reset',null,'🎙 Reiniciar microfone')+'</div>'+
-  '<div class="ctlh" style="margin-top:14px">🛠 Avançado</div>'+
-  '<div class="cg">'+b('reboot_unit',null,'🔁 Reiniciar central')+'</div>'+
+
   '<div class="dot" id="cs-'+i+'" style="min-height:18px;margin-top:6px"></div></div>';}
 function applyAc(i,ac){if(!ac)return;var c=CARS[i];if(c)c.ac=ac;var s=CTL[i];if(!s)s=ctlState(i);if(!s.want)s.want={};
  if(ac.temp!=null&&acWant(s,'temp',ac.temp)){s.temp=ac.temp;var e=$('ct-'+i);if(e)e.textContent=ac.temp+' °C';}
@@ -1064,6 +1089,32 @@ function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(e
  ws.onerror=function(){end('✕ Sem conexão com o servidor.',false);};}
 function enterReview(i){if(!confirm('Entrar no modo revisão? Os seus apps somem da central e o papel de parede volta ao padrão da BYD até você encerrar.'))return;sendCarCmd(i,'review_on','revst-'+i,'Modo revisão ligado no carro.');}
 function exitReview(i){sendCarCmd(i,'review_off','revst-'+i,'Modo revisão desligado — apps e papel de parede de volta.');}
+function openAdv(i){askBox('⚠️ Atenção','Esse menu altera funções vitais do aplicativo. Use com cuidado para não desconfigurar o app do seu carro.','Entendi, abrir','Voltar',function(){$('revm-'+i).classList.add('hide');$('reva-'+i).classList.remove('hide');});}
+function closeAdv(i){$('reva-'+i).classList.add('hide');$('revm-'+i).classList.remove('hide');}
+function advCmd(i,cmd){
+ if(cmd==='reboot_unit'&&!confirm('Reiniciar a central do carro? A tela vai desligar e voltar em ~1 min. Faça só com o carro parado.'))return;
+ if(cmd==='mic_reset'&&!confirm('Reiniciar o microfone do carro?'))return;
+ sendCarCmd(i,cmd,'advst-'+i,cmd==='reboot_unit'?'Central reiniciando — volta em ~1 min.':'Microfone reiniciado.');}
+function remoteInfo(i){askBox('📲 Acesso remoto','Permite que a equipe Upgrade Lab veja a tela da central do seu carro e toque nela à distância, para dar suporte sem precisar ir até você.\\n\\nAo continuar, aparece um código de uso único. Passe esse código para a Upgrade Lab: ele vale só para uma sessão e expira assim que ela acabar. Antes de começar, a central do carro pergunta se você permite.','Continuar','Sair',function(){remoteCode(i);});}
+var RCT={};
+function remoteCode(i){var c=CARS[i];if(!c)return;var el=$('rcode-'+i);el.innerHTML='<div style="color:var(--mu);font-size:13px;margin-top:12px">Gerando código…</div>';
+ api('/c/api/remote-code',{car:c.id}).then(function(r){var exp=Date.now()+(r.ttl||600)*1000;
+  el.innerHTML='<div style="text-align:center;margin-top:12px;border-top:1px solid var(--bd);padding-top:14px"><div style="color:var(--mu);font-size:12.5px">Informe este código à Upgrade Lab</div>'+
+   '<div style="font-size:34px;font-weight:700;letter-spacing:8px;color:var(--ac);margin:8px 0">'+esc(String(r.code).replace(/(\\d{3})(\\d{3})/,'$1 $2'))+'</div>'+
+   '<div style="color:var(--mu);font-size:12px" id="rcexp-'+i+'"></div>'+
+   '<button class="btn btn-g" style="margin-top:10px" onclick="remoteCancel('+i+')">Sair e cancelar o código</button></div>';
+  clearInterval(RCT[i]);RCT[i]=setInterval(function(){var s=Math.round((exp-Date.now())/1000),e=$('rcexp-'+i);if(!e){clearInterval(RCT[i]);return;}
+   if(s<=0){clearInterval(RCT[i]);el.innerHTML='<div style="color:var(--mu);font-size:12.5px;margin-top:12px">O código expirou. Toque em Acesso remoto para gerar outro.</div>';return;}
+   e.textContent='Vale para uma sessão · expira em '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' se não for usado';},1000);
+ }).catch(function(x){el.innerHTML='<div style="color:var(--rd);font-size:13px;margin-top:12px">'+esc(x.message||'Não consegui gerar o código.')+'</div>';});}
+function remoteCancel(i){var c=CARS[i];clearInterval(RCT[i]);$('rcode-'+i).innerHTML='';if(c)api('/c/api/remote-cancel',{car:c.id}).catch(function(){});}
+function askBox(title,text,ok,cancel,cb){var o=document.createElement('div');
+ o.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px';
+ o.innerHTML='<div style="background:var(--s1,#161d27);border:1px solid var(--bd);border-radius:14px;padding:18px;max-width:380px;width:100%"><b style="font-size:16px">'+esc(title)+'</b>'+
+  '<div style="color:var(--mu);font-size:13.5px;line-height:1.55;margin-top:10px;white-space:pre-line">'+esc(text)+'</div>'+
+  '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:16px"><button class="btn btn-g" style="margin:0" data-a="0">'+esc(cancel)+'</button><button class="btn btn-p" style="margin:0" data-a="1">'+esc(ok)+'</button></div></div>';
+ o.addEventListener('click',function(e){var a=e.target.getAttribute&&e.target.getAttribute('data-a');if(e.target===o||a==='0'){o.remove();}else if(a==='1'){o.remove();cb();}});
+ document.body.appendChild(o);}
 function repairPerms(i){if(!confirm('Reativar as permissões (localização, câmera, microfone…) dos apps instalados? Reconcede só o que cada app já pede.'))return;sendCarCmd(i,'perms_repair','prepst-'+i,'Permissões dos apps reparadas.');}
 function fixLoc(i){if(!confirm('Religar os serviços de localização do carro e devolver a localização aos apps?'))return;sendCarCmd(i,'loc_fix','locfst-'+i,'Localização do carro reparada.');}
 
