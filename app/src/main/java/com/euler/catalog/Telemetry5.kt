@@ -24,7 +24,8 @@ object Telemetry5 {
     private val PADRAO = mapOf(
         "EV_BATTERY_LEVEL" to 291504905, "INFO_EV_BATTERY_CAPACITY" to 291504390,
         "RANGE_REMAINING" to 291504904, "PERF_VEHICLE_SPEED" to 291504647,
-        "ENV_OUTSIDE_TEMPERATURE" to 291505923, "EV_BATTERY_INSTANTANEOUS_CHARGE_RATE" to 291504908)
+        "ENV_OUTSIDE_TEMPERATURE" to 291505923, "EV_BATTERY_INSTANTANEOUS_CHARGE_RATE" to 291504908,
+        "FUEL_LEVEL" to 291504903, "INFO_FUEL_CAPACITY" to 291504388)
 
     @Volatile private var car: Any? = null
     @Volatile private var cpm: Any? = null
@@ -67,6 +68,16 @@ object Telemetry5 {
             if (soc in 0.0..100.5) o.put("soc", Math.round(soc.coerceAtMost(100.0) * 10) / 10.0)
         }
         id["RANGE_REMAINING"]?.let { ler(m, it) }?.let { if (it in 0.0..2_000_000.0) o.put("range", Math.round(it / 1000.0).toInt()) }
+        // v180: HÍBRIDO — % de gasolina. FUEL_LEVEL e INFO_FUEL_CAPACITY vêm em mililitros; só entra
+        // quando há tanque (capacidade > 0). Carro elétrico puro não tem essas propriedades → fica sem gas.
+        run {
+            val nivel = id["FUEL_LEVEL"]?.let { ler(m, it) }
+            val cap = id["INFO_FUEL_CAPACITY"]?.let { ler(m, it) }
+            if (nivel != null && cap != null && cap > 0 && nivel >= 0) {
+                val g = (nivel / cap) * 100.0
+                if (g in 0.0..100.5) o.put("gas", Math.round(g.coerceAtMost(100.0) * 10) / 10.0)
+            }
+        }
         id["PERF_VEHICLE_SPEED"]?.let { ler(m, it) }?.let { if (it >= 0 && it < 120) o.put("kmh", Math.round(it * 3.6).toInt()) }
         id["ENV_OUTSIDE_TEMPERATURE"]?.let { ler(m, it) }?.let { if (it > -50 && it < 90) o.put("otemp", Math.round(it).toInt()) }
         // SOH continua pelo shell (igual ao SentryEV), já guardado em cache

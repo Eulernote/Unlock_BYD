@@ -69,6 +69,19 @@ object Telemetry {
         val stat = device(ctx, "android.hardware.bydauto.statistic.BYDAutoStatisticDevice")
         val body = device(ctx, "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice")
         num(stat, "getElecPercentageValue")?.let { if (it > 0 && it <= 100) o.put("soc", Math.round(it * 10) / 10.0) }
+        // v180: carros HÍBRIDOS — % de gasolina (getFuelPercentageValue), além da bateria. Nos elétricos
+        // puros (ex.: Dolphin) isso devolve 255 e a autonomia de combustível 2046/2047 (sentinelas) → não
+        // entra. Só aparece quando o carro realmente tem tanque (os dois valores fazem sentido), igual
+        // Electro/Overdrive/Sentry. Vale para BYD simples; no Google é o Telemetry5 que trata.
+        run {
+            val fpct = num(stat, "getFuelPercentageValue", "getFuelPercentage", "getStatisticFuelPercentage")
+            val frange = num(stat, "getFuelDrivingRangeValue", "getFuelDrivingRange", "getStatisticFuelDrivingRange")
+            val temTanque = frange != null && !ehSentinela(frange) && frange in 0.0..2000.0
+            if (fpct != null && !ehSentinela(fpct) && fpct in 0.0..100.0 && temTanque) {
+                o.put("gas", Math.round(fpct * 10) / 10.0)
+                o.put("grange", frange!!.toInt())
+            }
+        }
         // v139: nomes reais de método do Electro (funcionam sem a permissão BYDAUTO_STATISTIC_GET,
         // igual ao getElecPercentageValue acima). O getDouble(fid) fica só como reserva (precisa da perm).
         // ODÔMETRO: getEVMileageValue devolveu 1048575 (=2^20-1, sentinela "indisponível") neste carro.
