@@ -103,6 +103,17 @@ object Telemetry {
         (num(stat, "getBatterySohValue", "getSohValue", "getBatteryHealthValue", "getBatteryHealthyValue", "getStatisticBatteryHealthyIndex")
             ?: featDouble(stat, 1014, "STATISTIC_BATTERY_HEALTHY_INDEX"))
             ?.let { if (it in 1.0..100.0) o.put("soh", it.toInt()) }
+        // v181: CARREGANDO — potência de carga > 0 = carregando. getChargingPower é o sinal mais direto;
+        // se o firmware não devolver, fica como desconhecido (o MonitorService infere pela subida do soc).
+        run {
+            val chg = device(ctx, "android.hardware.bydauto.charging.BYDAutoChargingDevice")
+            num(chg, "getChargingPower", "getChargePower", "getChargingPowerValue")?.let {
+                if (!ehSentinela(it)) o.put("chg", if (it > 0.05) 1 else 0)
+            }
+            if (!o.has("chg")) num(chg, "getChargerWorkState", "getChargingState", "getChargerState")?.let {
+                if (!ehSentinela(it) && it in 0.0..20.0) { /* códigos variam; só usa se claramente 0=parado */ if (it == 0.0) o.put("chg", 0) }
+            }
+        }
         // v175: sem permissão no app → usa a leitura feita pelo SHELL (igual ao SentryEV), guardada em cache
         if (!o.has("soh")) try { Soh.cache(ctx)?.let { o.put("soh", it) } } catch (_: Throwable) {}
         num(body, "getBatteryVoltage", "getBatteryPowerVoltage")?.let { raw ->

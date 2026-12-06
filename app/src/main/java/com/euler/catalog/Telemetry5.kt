@@ -80,6 +80,8 @@ object Telemetry5 {
         }
         id["PERF_VEHICLE_SPEED"]?.let { ler(m, it) }?.let { if (it >= 0 && it < 120) o.put("kmh", Math.round(it * 3.6).toInt()) }
         id["ENV_OUTSIDE_TEMPERATURE"]?.let { ler(m, it) }?.let { if (it > -50 && it < 90) o.put("otemp", Math.round(it).toInt()) }
+        // v181: CARREGANDO — taxa de carga instantânea > 0 = carregando (confiável na android.car).
+        id["EV_BATTERY_INSTANTANEOUS_CHARGE_RATE"]?.let { ler(m, it) }?.let { if (it > 0.05) o.put("chg", 1) else o.put("chg", 0) }
         // SOH continua pelo shell (igual ao SentryEV), já guardado em cache
         try { Soh.cache(ctx)?.let { o.put("soh", it) } } catch (_: Throwable) {}
         // sem carga = não vale a pena; deixa o caminho antigo tentar

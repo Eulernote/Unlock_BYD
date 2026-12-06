@@ -70,6 +70,7 @@ class MonitorService : Service() {
     }
     private var wakeLock: android.os.PowerManager.WakeLock? = null
     @Volatile private var teleRelatado = false
+    @Volatile private var teleLastSoc = -1.0   // v181: p/ inferir carga pela subida do soc
     private var beat = 0
     private var scrRx: android.content.BroadcastReceiver? = null
     private fun netName(): String = try {
@@ -270,15 +271,27 @@ class MonitorService : Service() {
                     try { Trips.acumulaVida(applicationContext, t)
                         t.put("socUsedLife", Trips.socUsedLife(applicationContext)).put("driveMsLife", Trips.driveMsLife(applicationContext))
                     } catch (_: Throwable) {}
+                    // v181: estado p/ o painel (carregando/dirigindo/parado) + envio rápido quando ativo.
+                    val spd = t.optDouble("spd", Double.NaN); val kmh = t.optDouble("kmh", Double.NaN)
+                    t.put("mov", if ((!spd.isNaN() && spd > 1.5) || (!kmh.isNaN() && kmh > 3)) 1 else 0)
+                    if (!t.has("chg") && t.has("soc")) {
+                        val soc = t.optDouble("soc")
+                        if (teleLastSoc >= 0) t.put("chg", if (soc > teleLastSoc + 0.2) 1 else 0)
+                    }
+                    if (t.has("soc")) teleLastSoc = t.optDouble("soc")
+                    teleUltimoAtivo = t.optInt("chg", 0) == 1 || t.optInt("mov", 0) == 1
                     if (t.has("soc") || t.has("v12") || t.has("lat")) ws?.send(t.toString())
                     if (t.has("lat")) try { LivePos.enviar(applicationContext) } catch (_: Throwable) {}
                     try { Trips.onTele(applicationContext, t) } catch (_: Throwable) {}
                     if (vig.startsWith("cut_")) Vigia.release(applicationContext, vig) // avisou o servidor; agora solta
                 } catch (_: Exception) {}
             }.start()
-            if (running) ui.postDelayed(this, 120_000)
+            // v181: a cada 20 s enquanto carrega ou dirige (tempo real no painel); 120 s parado (economiza dados).
+            val ativo = teleUltimoAtivo
+            if (running) ui.postDelayed(this, if (ativo) 20_000L else 120_000L)
         }
     }
+    @Volatile private var teleUltimoAtivo = false
 
     /** Só a posição, a cada 20 s, para o mapa do cliente ficar em tempo real (a telemetria completa,
      *  que lê a bateria/odômetro da BYD, continua a cada 120 s). O hub mescla no snapshot. */
