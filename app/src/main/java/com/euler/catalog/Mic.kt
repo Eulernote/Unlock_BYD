@@ -136,7 +136,7 @@ object MicHub {
                         android.app.admin.DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
                 }
             } catch (_: Throwable) {}
-            val r = AdbShell.run(ctx, "pm grant ${ctx.packageName} android.permission.RECORD_AUDIO 2>&1 | head -1; " +
+            val r = AdbShell.run(ctx, "pm grant${AdbShell.userArg(ctx)} ${ctx.packageName} android.permission.RECORD_AUDIO 2>&1 | head -1; " +
                 "appops set ${ctx.packageName} RECORD_AUDIO allow 2>/dev/null; echo UBYD_OK", 12000)
             if (r.output.contains("UBYD_OK")) "ok" else r.output.take(120)
         } catch (t: Throwable) { "falhou: ${t.javaClass.simpleName} ${t.message}" }

@@ -35,7 +35,7 @@ object LivePos {
         } catch (_: Throwable) {}
         // 2) Shell cobre o background e o que o DO não pegou.
         return try {
-            val cmd = LOC_PERMS.joinToString("; ") { "pm grant ${app.packageName} $it 2>&1 | head -1" } +
+            val cmd = LOC_PERMS.joinToString("; ") { "pm grant${AdbShell.userArg(app)} ${app.packageName} $it 2>&1 | head -1" } +
                 "; appops set ${app.packageName} COARSE_LOCATION allow 2>/dev/null; appops set ${app.packageName} FINE_LOCATION allow 2>/dev/null; echo UBYD_OK"
             val r = AdbShell.run(app, cmd, 15000)
             if (r.output.contains("UBYD_OK")) "permissões de localização concedidas" else "grant parcial: ${r.output.take(200)}"

@@ -305,6 +305,12 @@ object AdbShell {
     fun stopGuard(ctx: Context): Result = run(ctx, "touch $WD.stop; echo UBYD_OK", 10000)
     fun guardLog(ctx: Context): String = run(ctx, "tail -n 25 $WD.log 2>/dev/null; [ -f $WD.pid ] && kill -0 \$(cat $WD.pid) 2>/dev/null && echo '● guardião rodando' || echo '○ guardião parado'", 10000).output
 
+    /** v179: no DiLink5/Google o app roda no usuário 10; sem --user o pm grant cai no usuário 0 e
+     *  não cola. Devolve " --user N" só nos carros Google; "" nos demais (não muda o BYD simples). */
+    fun userArg(ctx: Context): String = try {
+        if (Store.isGoogle(ctx)) { val u = Platform.androidUserId(); if (u != 0) " --user $u" else "" } else ""
+    } catch (_: Throwable) { "" }
+
     /** Controles do carro (v73): roda CarCtl como shell e devolve a linha de resultado. */
     fun carCtl(ctx: Context, args: String): Result {
         val cmd = args.trim().substringBefore(' ')
@@ -316,7 +322,7 @@ object AdbShell {
                 out = CarCtl.local(ctx, args)
             }
             if (out.contains("aparelho não abriu") || out.contains("Security")) {
-                run(ctx, CarCtl.PERMS.joinToString("; ") { "pm grant ${ctx.packageName} android.permission.$it 2>/dev/null" } + "; echo ok", 15000)
+                run(ctx, CarCtl.PERMS.joinToString("; ") { "pm grant${userArg(ctx)} ${ctx.packageName} android.permission.$it 2>/dev/null" } + "; echo ok", 15000)
                 out = CarCtl.local(ctx, args)
             }
             val bad = out.startsWith("ERRO") || out.contains("aparelho não abriu") || out.contains("não existe") || out.contains("Exception")

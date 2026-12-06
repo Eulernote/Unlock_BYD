@@ -397,7 +397,7 @@ class MainActivity : Activity() {
             Thread {
                 val ub = BydUnlock.apply(applicationContext)
                 if (w == 4) { val r4 = BydUnlock.appAccLock(); runOnUiThread { android.app.AlertDialog.Builder(this).setTitle("Vigia (teste)").setMessage("$ub\n\n$r4\nBateria 12V: ${battery12v()}").setPositiveButton("OK", null).show() }; return@Thread }
-                val g = AdbShell.run(applicationContext, CarCtl.PERMS.joinToString("; ") { "pm grant $packageName android.permission.$it 2>&1 | head -1" } + "; echo UBYD_OK", 20000)
+                val g = AdbShell.run(applicationContext, CarCtl.PERMS.joinToString("; ") { "pm grant${AdbShell.userArg(applicationContext)} $packageName android.permission.$it 2>&1 | head -1" } + "; echo UBYD_OK", 20000)
                 val r = when (w) {
                     0 -> AdbShell.startVigia(applicationContext, 10)
                     1 -> AdbShell.startVigia(applicationContext, 60)

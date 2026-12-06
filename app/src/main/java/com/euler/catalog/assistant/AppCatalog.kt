@@ -83,6 +83,9 @@ object AppCatalog {
     /** Todos os nomes de apps conhecidos (para alimentar a gramática do reconhecimento de voz). */
     fun nomes(): Set<String> = try { mapa().keys } catch (_: Throwable) { emptySet() }
 
+    /** Pacotes reais dos apps da loja (catálogo). Usado pelo modo freeform dos carros Google. */
+    fun pacotes(): Set<String> = try { mapa().values.toSet() } catch (_: Throwable) { emptySet() }
+
     /** Resolve um nome falado (ex.: "youtube") para o pacote real, ou null. */
     fun resolve(nome: String): String? {
         val n = CommandParser.normalizar(nome)

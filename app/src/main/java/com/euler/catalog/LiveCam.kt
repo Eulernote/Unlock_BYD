@@ -397,6 +397,27 @@ object LiveCam {
     }
 
     // ---------------- câmera (AVMCamera da BYD) ----------------
+    /** Cria a AVMCamera tentando os construtores que existem em cada base (DiLink3 e DiLink5). */
+    private fun instanciarAvm(cls: Class<*>, id: Int): Any? {
+        val ctx = appCtx
+        val tentativas: List<Pair<Array<Class<*>>, Array<Any?>>> = buildList {
+            add(arrayOf<Class<*>>(Int::class.javaPrimitiveType!!) to arrayOf<Any?>(id))
+            add(arrayOf<Class<*>>() to arrayOf<Any?>())
+            add(arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!) to arrayOf<Any?>(id, 0))
+            if (ctx != null) {
+                add(arrayOf<Class<*>>(Context::class.java) to arrayOf<Any?>(ctx))
+                add(arrayOf<Class<*>>(Context::class.java, Int::class.javaPrimitiveType!!) to arrayOf<Any?>(ctx, id))
+            }
+        }
+        for ((tipos, args) in tentativas) {
+            try {
+                val ctor = cls.getDeclaredConstructor(*tipos); ctor.isAccessible = true
+                return ctor.newInstance(*args)
+            } catch (_: NoSuchMethodException) { } catch (_: Throwable) { }
+        }
+        return null
+    }
+
     private fun bydClass(name: String): Class<*>? {
         try { return Class.forName(name) } catch (_: Throwable) {}
         val jar = File("/system/framework/bmmcamera.jar")
@@ -523,9 +544,12 @@ object LiveCam {
         val cls = bydClass("android.hardware.AVMCamera") ?: throw IllegalStateException("este carro não tem a câmera da BYD (AVMCamera)")
         var obj: Any? = try { method(cls, "open", 1)?.invoke(null, id) } catch (_: Throwable) { null }
         if (obj == null || obj is Boolean) {
-            val ctor = cls.getDeclaredConstructor(Int::class.javaPrimitiveType); ctor.isAccessible = true
-            obj = ctor.newInstance(id)
-            if (method(cls, "open", 0)?.invoke(obj) == false) throw IllegalStateException("câmera ocupada (id $id)")
+            // v179: no DiLink5 (Google) o construtor AVMCamera(int) não existe. Tenta os construtores
+            // conhecidos na ordem (int primeiro, pra não mudar o DiLink3) e só então abre por open(id)/open().
+            obj = instanciarAvm(cls, id) ?: throw IllegalStateException("não consegui criar a câmera da BYD (nenhum construtor conhecido)")
+            val abriu = (try { method(cls, "open", 1)?.invoke(obj, id) } catch (_: Throwable) { null })
+                ?: (try { method(cls, "open", 0)?.invoke(obj) } catch (_: Throwable) { null })
+            if (abriu == false) throw IllegalStateException("câmera ocupada (id $id)")
         }
         avm = obj
         try { method(cls, "setCameraFps", 1)?.invoke(obj, 25) } catch (_: Throwable) {}

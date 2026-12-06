@@ -1,0 +1,78 @@
+package com.euler.catalog
+
+import android.content.Context
+import org.json.JSONObject
+
+/**
+ * TELEMETRIA — DiLink5 / BYD Google (Android Automotive) — v179.
+ *
+ * No DiLink5 a via BYDAuto* (BYDAutoBodyworkDevice/StatisticDevice) é NEGADA, então a telemetria
+ * antiga devolvia só erro. O caminho que FUNCIONA (confirmado na varredura dos dois carros Google)
+ * é a API padrão do Android Automotive — android.car.CarPropertyManager — lida por reflexão, sem
+ * precisar de permissão de assinatura:
+ *
+ *   EV_BATTERY_LEVEL (Wh)  +  INFO_EV_BATTERY_CAPACITY (Wh)  -> % de carga (soc)
+ *   RANGE_REMAINING (m)                                      -> autonomia do carro (range, km)
+ *   PERF_VEHICLE_SPEED (m/s), ENV_OUTSIDE_TEMPERATURE (°C)   -> extras
+ *   SOH                                                      -> continua pelo shell (Soh.cache)
+ *
+ * Só é usada quando o carro está marcado como "byd_google" (Store.isGoogle). Devolve null se não
+ * conseguir abrir o serviço ou se não achar a carga — aí o Telemetry cai no caminho antigo.
+ */
+object Telemetry5 {
+    // IDs padrão do Android Automotive (VehiclePropertyIds). Resolvidos pela classe real quando existe.
+    private val PADRAO = mapOf(
+        "EV_BATTERY_LEVEL" to 291504905, "INFO_EV_BATTERY_CAPACITY" to 291504390,
+        "RANGE_REMAINING" to 291504904, "PERF_VEHICLE_SPEED" to 291504647,
+        "ENV_OUTSIDE_TEMPERATURE" to 291505923, "EV_BATTERY_INSTANTANEOUS_CHARGE_RATE" to 291504908)
+
+    @Volatile private var car: Any? = null
+    @Volatile private var cpm: Any? = null
+    @Volatile private var ids: Map<String, Int>? = null
+
+    private fun resolveIds(): Map<String, Int> {
+        ids?.let { return it }
+        val m = LinkedHashMap<String, Int>()
+        val cls = try { Class.forName("android.car.VehiclePropertyIds") } catch (_: Throwable) { null }
+        for ((k, v) in PADRAO) m[k] = if (cls != null) try { cls.getField(k).getInt(null) } catch (_: Throwable) { v } else v
+        ids = m
+        return m
+    }
+
+    /** Abre (e cacheia) o CarPropertyManager pela API android.car. null se a base não tiver. */
+    private fun manager(ctx: Context): Any? {
+        cpm?.let { return it }
+        return try {
+            val carCls = Class.forName("android.car.Car")
+            val c = carCls.getMethod("createCar", Context::class.java).invoke(null, ctx.applicationContext) ?: return null
+            val m = carCls.getMethod("getCarManager", String::class.java).invoke(c, "property") ?: return null
+            car = c; cpm = m; m
+        } catch (_: Throwable) { null }
+    }
+
+    /** Lê uma propriedade (área global 0). Devolve o número ou null. */
+    private fun ler(m: Any, id: Int): Double? = try {
+        val v = m.javaClass.getMethod("getProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(m, id, 0)
+        (v?.javaClass?.getMethod("getValue")?.invoke(v) as? Number)?.toDouble()
+    } catch (_: Throwable) { null }
+
+    fun read(ctx: Context): JSONObject? {
+        val m = manager(ctx) ?: return null
+        val id = resolveIds()
+        val o = JSONObject().put("t", "tele")
+        val nivel = id["EV_BATTERY_LEVEL"]?.let { ler(m, it) }
+        val cap = id["INFO_EV_BATTERY_CAPACITY"]?.let { ler(m, it) }
+        if (nivel != null && cap != null && cap > 0) {
+            val soc = (nivel / cap) * 100.0
+            if (soc in 0.0..100.5) o.put("soc", Math.round(soc.coerceAtMost(100.0) * 10) / 10.0)
+        }
+        id["RANGE_REMAINING"]?.let { ler(m, it) }?.let { if (it in 0.0..2_000_000.0) o.put("range", Math.round(it / 1000.0).toInt()) }
+        id["PERF_VEHICLE_SPEED"]?.let { ler(m, it) }?.let { if (it >= 0 && it < 120) o.put("kmh", Math.round(it * 3.6).toInt()) }
+        id["ENV_OUTSIDE_TEMPERATURE"]?.let { ler(m, it) }?.let { if (it > -50 && it < 90) o.put("otemp", Math.round(it).toInt()) }
+        // SOH continua pelo shell (igual ao SentryEV), já guardado em cache
+        try { Soh.cache(ctx)?.let { o.put("soh", it) } } catch (_: Throwable) {}
+        // sem carga = não vale a pena; deixa o caminho antigo tentar
+        if (!o.has("soc") && !o.has("range")) return null
+        return o
+    }
+}

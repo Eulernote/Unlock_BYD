@@ -54,6 +54,11 @@ class AutostartService : AccessibilityService() {
                 } catch (_: Exception) {}
             }.start()
         }
+        // v179: carros Google — garante o suporte a freeform ligado no sistema (uma vez; pede reinício).
+        // O freeform em si é aplicado por evento, em onForeground, quando um app da loja abre.
+        if (Store.isGoogle(applicationContext) && Freeform.ligado(applicationContext)) {
+            Thread { try { Freeform.enableSupport(applicationContext) } catch (_: Throwable) {} }.start()
+        }
         // BATIMENTO: enquanto este serviço de acessibilidade estiver vinculado (o sistema o mantém e
         // o RE-VINCULA sozinho mesmo nesta ROM), garante o MonitorService vivo a cada 25 s. É o que
         // mantém o carro online depois que a central dorme/reinicia e a internet volta, SEM abrir o app
@@ -77,10 +82,17 @@ class AutostartService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (!armed || event == null) return
+        if (event == null) return
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
+        // v179: freeform (carros Google) — quando um app da loja vem para a frente em tela cheia,
+        // joga para janela para ele não travar com o carro em movimento. Roda mesmo fora do fluxo de
+        // início automático (por isso vem antes do 'armed').
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            try { Freeform.onForeground(applicationContext, pkg) } catch (_: Throwable) {}
+        }
+        if (!armed) return
         if (AUTOSTART_PKGS.none { pkg.startsWith(it) }) return
         if (lastResult == "(ainda não rodou)") lastResult = "tela da BYD aberta ($pkg), procurando o Upgrade Lab…"
         try { tryToggle() } catch (e: Exception) { lastResult = "erro ao ler a tela: ${e.javaClass.simpleName} ${e.message}" }

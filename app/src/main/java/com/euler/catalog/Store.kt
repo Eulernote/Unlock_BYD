@@ -158,6 +158,9 @@ object Store {
     /** Início automático é só pra BYD simples. Carros Google/Chery/Geely ficam de fora. */
     fun autostartAllowed(ctx: Context): Boolean = grupo(ctx) == "byd_simples"
 
+    /** Carro marcado como BYD Google (DiLink5) no painel. */
+    fun isGoogle(ctx: Context): Boolean = grupo(ctx) == "byd_google"
+
     /** Pede ao servidor permissão pra remover o Device Owner. true se autorizado (uso único). */
     fun requestRemoval(ctx: Context): Boolean {
         return try {
