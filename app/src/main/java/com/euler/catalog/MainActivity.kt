@@ -444,6 +444,21 @@ class MainActivity : Activity() {
                 Unit
             },
             "🎙 Whisper — reconhecimento de voz (modelo / baixar)" to { abrirWhisper(); Unit },
+            "🎥 SONDA DE GRAVAÇÃO (4 câmeras — rode com o carro em P)" to {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Sonda de gravação")
+                    .setMessage("Descobre quais codificadores de vídeo o carro tem e quantas câmeras abrem ao mesmo tempo (e o tamanho de cada uma), para eu montar a gravação das 4 câmeras. Abre e fecha as câmeras rapidinho, sem exibir nada.\n\nFaça com o carro parado, em P. Leva alguns segundos.")
+                    .setPositiveButton("Rodar sonda") { _, _ ->
+                        toast("Rodando sonda de gravação…")
+                        Thread {
+                            val t = try { LiveCam.probeGravacao(applicationContext) } catch (e: Throwable) { "erro na sonda: ${e.message}" }
+                            try { CrashReport.teste(applicationContext, "Sonda de gravação (4 câmeras)", true, t) } catch (_: Throwable) {}
+                            runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                        }.start()
+                    }
+                    .setNegativeButton("Cancelar", null).show()
+                Unit
+            },
             "🚗 DIAGNÓSTICO COMPLETO — VERSÃO GOOGLE" to {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Diagnóstico completo — versão Google")

@@ -397,6 +397,65 @@ object LiveCam {
     }
 
     // ---------------- câmera (AVMCamera da BYD) ----------------
+    /** Lista os codificadores de vídeo (AVC/HEVC) e o tamanho máximo — p/ planejar a gravação. */
+    private fun encodersInfo(): String {
+        val sb = StringBuilder("Codificadores de vídeo do carro:\n")
+        try {
+            val list = android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS)
+            var achou = false
+            for (info in list.codecInfos) {
+                if (!info.isEncoder) continue
+                for (type in info.supportedTypes) {
+                    val t = type.lowercase()
+                    if (t != "video/avc" && t != "video/hevc" && t != "video/x-vnd.on2.vp8" && t != "video/x-vnd.on2.vp9") continue
+                    achou = true
+                    val vc = try { info.getCapabilitiesForType(type).videoCapabilities } catch (_: Throwable) { null }
+                    val mw = vc?.supportedWidths?.upper ?: 0; val mh = vc?.supportedHeights?.upper ?: 0
+                    val hw = if (android.os.Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated else !info.name.lowercase().contains("google") && !info.name.lowercase().contains("sw")
+                    val nome = when (t) { "video/avc" -> "H.264"; "video/hevc" -> "H.265/HEVC"; "video/x-vnd.on2.vp8" -> "VP8"; else -> "VP9" }
+                    sb.append("  ").append(nome).append(" · ").append(info.name).append(" · até ${mw}x$mh").append(if (hw) " (hardware)" else " (software)").append("\n")
+                }
+            }
+            if (!achou) sb.append("  nenhum codificador de vídeo encontrado\n")
+        } catch (t: Throwable) { sb.append("  erro: ${t.message}\n") }
+        return sb.toString()
+    }
+
+    /**
+     * SONDA DE GRAVAÇÃO (v183): descobre, para montar a gravação das 4 câmeras, (1) quais codificadores
+     * de vídeo o carro tem e (2) quantas câmeras AVM abrem AO MESMO TEMPO e o tamanho de cada uma.
+     * Abre e fecha rapidinho, sem exibir nada. Rodar com o carro parado/em P.
+     */
+    fun probeGravacao(ctx: Context): String {
+        val sb = StringBuilder("================ SONDA DE GRAVAÇÃO (4 câmeras) ================\n")
+        sb.append("v").append(try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionCode } catch (_: Throwable) { 0 }).append("\n\n")
+        sb.append(encodersInfo()).append("\n")
+        if (avm != null) { sb.append("Há uma câmera ao vivo aberta agora — feche o 'ao vivo' e rode de novo.\n"); return sb.toString() }
+        val cls = bydClass("android.hardware.AVMCamera")
+        if (cls == null) { sb.append("AVMCamera: ausente neste carro.\n================ FIM ================\n"); return sb.toString() }
+        sb.append("Abrindo as câmeras (sem exibir) e mantendo abertas p/ testar o simultâneo:\n")
+        val abertos = ArrayList<Any>()
+        for (id in 0..5) {
+            try {
+                var obj = try { method(cls, "open", 1)?.invoke(null, id) } catch (_: Throwable) { null }
+                if (obj == null || obj is Boolean) {
+                    obj = instanciarAvm(cls, id)
+                    if (obj != null) (try { method(cls, "open", 1)?.invoke(obj, id) } catch (_: Throwable) { null })
+                        ?: (try { method(cls, "open", 0)?.invoke(obj) } catch (_: Throwable) { null })
+                }
+                if (obj == null || obj is Boolean) { sb.append("  id:$id — não abriu\n"); continue }
+                val w = try { method(cls, "getPreviewWidth", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
+                val h = try { method(cls, "getPreviewHeight", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
+                abertos.add(obj)
+                sb.append("  id:$id — ABRIU").append(if (w > 0) " · padrão ${w}x$h" else " · tamanho não informado (usaria 720x576)").append("\n")
+            } catch (t: Throwable) { sb.append("  id:$id — erro ${t.javaClass.simpleName}: ${t.message}\n") }
+        }
+        sb.append("\n>> Abertas AO MESMO TEMPO: ").append(abertos.size).append(" câmera(s)\n")
+        for (o in abertos) for (n in listOf("stopPreview", "close", "release")) try { method(o.javaClass, n, 0)?.invoke(o) } catch (_: Throwable) {}
+        sb.append("(câmeras fechadas)\n================ FIM ================\n")
+        return sb.toString()
+    }
+
     /** Cria a AVMCamera tentando os construtores que existem em cada base (DiLink3 e DiLink5). */
     private fun instanciarAvm(cls: Class<*>, id: Int): Any? {
         val ctx = appCtx
