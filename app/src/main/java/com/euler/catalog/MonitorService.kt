@@ -418,6 +418,7 @@ class MonitorService : Service() {
             "perms_repair" -> { Thread { val r = try { ModoRevisao.repararTodos(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.startsWith("permissões reparadas"), r) }.start(); return }
             "loc_fix" -> { Thread { val r = try { LocFix.autocura(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.contains("grant_ok") || r.contains("loc_on"), r) }.start(); return }
             "car_off" -> { Thread { val ok = byd.powerOff(applicationContext); reply(ok, if (ok) "Desligando o veículo" else "Não consegui desligar o veículo") }.start(); return }
+            "stats" -> { Thread { val j = try { VehicleStats.read(applicationContext).toString() } catch (_: Throwable) { "{}" }; reply0(true, j) }.start(); return }
             "car_on" -> {
                 if (Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar"); return }
                 Thread { val ok = byd.powerOn(applicationContext); reply(ok, if (ok) "Ligando o veículo" else "Não consegui ligar o veículo") }.start(); return
