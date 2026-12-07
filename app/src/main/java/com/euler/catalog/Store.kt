@@ -104,6 +104,17 @@ object Store {
     }
     fun getBuild(ctx: Context, pkg: String): Int = prefs(ctx).getInt("b_$pkg", 0)
     fun setBuild(ctx: Context, pkg: String, n: Int) { prefs(ctx).edit().putInt("b_$pkg", n).apply() }
+
+    // ---- Gravação das câmeras (v184) ----
+    /** Qualidade de gravação; base = Econômica. */
+    fun recQuality(ctx: Context): RecCam.Qual = try {
+        RecCam.Qual.valueOf(prefs(ctx).getString("rec_q", RecCam.Qual.ECONOMICA.name) ?: RecCam.Qual.ECONOMICA.name)
+    } catch (_: Throwable) { RecCam.Qual.ECONOMICA }
+    fun setRecQuality(ctx: Context, q: RecCam.Qual) { prefs(ctx).edit().putString("rec_q", q.name).apply() }
+    /** Teto de armazenamento escolhido pelo cliente (GB); padrão 16 GB. */
+    fun recBudgetGb(ctx: Context): Int = prefs(ctx).getInt("rec_gb", 16)
+    fun setRecBudgetGb(ctx: Context, gb: Int) { prefs(ctx).edit().putInt("rec_gb", gb.coerceIn(1, 512)).apply() }
+    fun recBudgetBytes(ctx: Context): Long = recBudgetGb(ctx).toLong() * 1024L * 1024L * 1024L
     fun getTries(ctx: Context, pkg: String, build: Int): Int = prefs(ctx).getInt("t_${pkg}_$build", 0)
     fun setTries(ctx: Context, pkg: String, build: Int, n: Int) { prefs(ctx).edit().putInt("t_${pkg}_$build", n).apply() }
 

@@ -459,6 +459,22 @@ class MainActivity : Activity() {
                     .setNegativeButton("Cancelar", null).show()
                 Unit
             },
+            "🎬 GRAVAÇÃO (carro ligado) — iniciar / parar teste" to {
+                val gravando = RecCam.isRunning()
+                val root = RecCam.recRoot(applicationContext)
+                val mb = try { pastaMb(root) } catch (_: Throwable) { 0L }
+                val gb = Store.recBudgetGb(applicationContext)
+                val q = Store.recQuality(applicationContext).label
+                val msg = if (gravando)
+                    "Status: ${RecCam.resumo()}\n\nAs 4 câmeras estão sendo gravadas num 2x2, em clipes de 5 min, dentro do carro."
+                else
+                    "Qualidade: $q · teto ~$gb GB · já usados ~$mb MB\n\nInicia a gravação das 4 câmeras (2x2, clipes de 5 min) no próprio carro. Faça o teste com o carro em P. Ao encher o teto, apaga só o clipe mais antigo."
+                val b = android.app.AlertDialog.Builder(this).setTitle("Gravação das câmeras").setMessage(msg)
+                if (gravando) b.setPositiveButton("Parar gravação") { _, _ -> RecordingService.desligar(applicationContext); toast("Parando gravação…") }
+                else b.setPositiveButton("Iniciar gravação") { _, _ -> RecordingService.ligar(applicationContext); toast("Iniciando gravação…") }
+                b.setNegativeButton("Fechar", null).show()
+                Unit
+            },
             "🚗 DIAGNÓSTICO COMPLETO — VERSÃO GOOGLE" to {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Diagnóstico completo — versão Google")
@@ -1156,6 +1172,15 @@ class MainActivity : Activity() {
     private fun onMobileData(): Boolean = try {
         (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
     } catch (e: Exception) { false }
+
+    /** Bytes de uma pasta (recursivo). */
+    private fun pastaBytes(f: java.io.File): Long {
+        var s = 0L
+        f.listFiles()?.forEach { s += if (it.isDirectory) pastaBytes(it) else it.length() }
+        return s
+    }
+    /** Tamanho de uma pasta em MB. */
+    private fun pastaMb(f: java.io.File): Long = pastaBytes(f) / (1024 * 1024)
 
     /** Aviso antes de atualizar gastando dados móveis do carro. */
     private fun avisoDadosMoveis(e: AppEntry) {

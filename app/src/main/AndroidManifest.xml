@@ -140,6 +140,16 @@
                 android:value="Monitoramento remoto das câmeras do veículo, a pedido do proprietário" />
         </service>
 
+        <!-- Gravação das câmeras (v184): grava clipes no carro enquanto o veículo está ligado. -->
+        <service
+            android:name=".RecordingService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Gravação das câmeras do veículo, a pedido do proprietário" />
+        </service>
+
         <!-- Teste de câmeras (menu escondido): só descoberta, sem transmissão. -->
         <activity
             android:name=".CameraTestActivity"
