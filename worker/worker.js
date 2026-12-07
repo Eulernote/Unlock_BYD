@@ -771,7 +771,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .userbox{display:flex;align-items:center;gap:9px}
 .userbox .av{width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#04201d}
 .userbox .nm{font-size:13px;font-weight:650}
-.btn-ghost{background:transparent;border:1px solid var(--border2);color:var(--muted);padding:8px 12px;border-radius:9px;font-size:12.5px;cursor:pointer;font-weight:600}
+.btn-ghost{background:transparent;border:1px solid var(--border2);color:var(--muted);padding:8px 12px;border-radius:9px;font-size:12.5px;cursor:pointer;font-weight:600;white-space:nowrap}
 .btn-ghost:hover{color:var(--text);border-color:#3a4658}
 .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:22px}
 .stat{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:14px 16px}
@@ -868,7 +868,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 #login-err{font-size:12px;min-height:15px;margin:8px 2px 2px;color:var(--red);font-weight:600}
 .btn-login{width:100%;background:var(--accent);color:#04201d;border:none;padding:12px;border-radius:10px;font-size:14.5px;font-weight:700;cursor:pointer;margin-top:6px}
 .btn-login:hover{background:#2fd79a}
-@media(max-width:620px){.stats{grid-template-columns:repeat(2,1fr)}.car{flex-wrap:wrap}.car .info{flex-basis:calc(100% - 56px)}.actions{flex-basis:100%;margin-left:0;margin-top:8px;width:100%}.actions .btn{flex:1}.topbar .logo h1{font-size:14px}.frow{flex-wrap:wrap}.frow .fk{flex-basis:100%}}
+@media(max-width:620px){.stats{grid-template-columns:repeat(2,1fr)}.car{flex-wrap:wrap}.car .info{flex-basis:calc(100% - 56px)}.actions{flex-basis:100%;margin-left:0;margin-top:8px;width:100%}.actions .btn{flex:1}.topbar{flex-wrap:wrap;gap:8px;padding-bottom:12px}.topbar .logo h1{font-size:14px}.spacer{display:none}.userbox{flex:1 1 100%;flex-wrap:wrap;justify-content:flex-start;gap:7px}.btn-ghost{padding:7px 11px;font-size:12px}.frow{flex-wrap:wrap}.frow .fk{flex-basis:100%}}
 </style></head><body>
 <div id="login"><form class="card-login" id="form-login" onsubmit="doLogin(event)">
 <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04201d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
