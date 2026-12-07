@@ -1093,13 +1093,14 @@ class MainActivity : Activity() {
             }
         }
         val inst = isInstalled(e.pkg)
-        val st = tv(stateText(e, inst), 11f, if (inst) GREEN else MUTED).apply { setPadding(0, dp(4), 0, 0) }
+        val upd = inst && updateAvailable(e)
+        val st = tv(if (upd) "Atualização disponível" else stateText(e, inst), 11f, if (upd) ACCENT else if (inst) GREEN else MUTED).apply { setPadding(0, dp(4), 0, 0) }
         statusViews[e.pkg] = st
         info.addView(st)
 
-        val btn = Button(this); btn.text = if (inst) "Reinstalar" else "Instalar"
-        styleBtn(btn, if (inst) SURFACE2 else ACCENT, if (inst) TEXT else 0xFF04201D.toInt())
-        if (inst) btn.background = rounded(SURFACE2, 9, 1, BORDER)
+        val btn = Button(this); btn.text = if (upd) "Atualizar" else if (inst) "Reinstalar" else "Instalar"
+        if (upd) styleBtn(btn, ACCENT, 0xFF04201D.toInt())
+        else { styleBtn(btn, if (inst) SURFACE2 else ACCENT, if (inst) TEXT else 0xFF04201D.toInt()); if (inst) btn.background = rounded(SURFACE2, 9, 1, BORDER) }
         btn.setOnClickListener { onAppButton(e) }
         buttonViews[e.pkg] = btn
         entriesByPkg[e.pkg] = e
@@ -1142,6 +1143,29 @@ class MainActivity : Activity() {
     }
 
     private fun isInstalled(pkg: String): Boolean = try { packageManager.getPackageInfo(pkg, 0); true } catch (e: Exception) { false }
+
+    /** App do catálogo instalado cujo build no catálogo é maior que o já instalado (mesma regra do auto-update). */
+    private fun updateAvailable(e: AppEntry): Boolean {
+        if (e.pkg == packageName || e.lockUrl.isNotEmpty()) return false
+        if (!isInstalled(e.pkg)) return false
+        val stored = Store.getBuild(this, e.pkg)
+        return stored > 0 && e.build > stored
+    }
+
+    /** Rede atual é limitada (dados móveis / hotspot)? Mesma medida usada no auto-update (só roda sozinho no Wi-Fi). */
+    private fun onMobileData(): Boolean = try {
+        (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).isActiveNetworkMetered
+    } catch (e: Exception) { false }
+
+    /** Aviso antes de atualizar gastando dados móveis do carro. */
+    private fun avisoDadosMoveis(e: AppEntry) {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Você está usando dados móveis")
+            .setMessage("Atualizar o ${e.name} agora vai usar a internet dos dados móveis do carro. Tem certeza que deseja atualizar?")
+            .setPositiveButton("Atualizar assim mesmo") { _, _ -> enqueue(e) }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
 
     private fun planRank(p: String): Int = when (p.lowercase()) { "premium" -> 3; "intermediario", "intermediário" -> 2; else -> 1 }
     private fun planLabel(p: String): String = when (p.lowercase()) { "premium" -> "Premium"; "intermediario", "intermediário" -> "Intermediário"; else -> "Básico" }
@@ -1267,12 +1291,16 @@ class MainActivity : Activity() {
     /** Botão volta ao normal (Instalar/Reinstalar), respeitando a trava do FIFA 26. */
     private fun btnToDefault(pkg: String) {
         if (pkg == PKG_FIFA && Store.fifaBlocked(this) && !isInstalled(pkg)) { aplicaTravaFifa(); return }
+        val upd = entriesByPkg[pkg]?.let { updateAvailable(it) } == true
         buttonViews[pkg]?.let { b ->
             val inst = isInstalled(pkg); b.alpha = 1f
-            b.text = if (inst) "Reinstalar" else "Instalar"
-            if (inst) { styleBtn(b, SURFACE2, TEXT); b.background = rounded(SURFACE2, 9, 1, BORDER) }
-            else styleBtn(b, ACCENT, 0xFF04201D.toInt())
+            when {
+                upd -> { b.text = "Atualizar"; styleBtn(b, ACCENT, 0xFF04201D.toInt()) }
+                inst -> { b.text = "Reinstalar"; styleBtn(b, SURFACE2, TEXT); b.background = rounded(SURFACE2, 9, 1, BORDER) }
+                else -> { b.text = "Instalar"; styleBtn(b, ACCENT, 0xFF04201D.toInt()) }
+            }
         }
+        if (upd) setStatus(pkg, "Atualização disponível", ACCENT)
     }
 
     private fun setStatus(pkg: String, text: String, color: Int) {
@@ -1290,6 +1318,8 @@ class MainActivity : Activity() {
         setStatus(pkg, if (entriesByPkg[pkg]?.lockUrl.isNullOrEmpty()) stateText(entriesByPkg[pkg], true) else "Liberado", GREEN)
         buttonViews[pkg]?.let { b -> b.text = "Reinstalar"; styleBtn(b, SURFACE2, TEXT); b.background = rounded(SURFACE2, 9, 1, BORDER); b.alpha = 1f }
         if (entriesByPkg[pkg]?.lockUrl.isNullOrEmpty()) uninstallViews[pkg]?.visibility = View.VISIBLE else lockedInstaller.remove(pkg)
+        // Registra o build do catálogo agora instalado, para o botão sair de "Atualizar" e o auto-update não repetir.
+        entriesByPkg[pkg]?.let { Store.setBuild(this, pkg, it.build) }
         // GTA instalado sem o FIFA 26 antes: trava o FIFA 26 neste carro.
         if (pkg == PKG_GTA && !isInstalled(PKG_FIFA)) { Store.setFifaBlocked(this, true); aplicaTravaFifa() }
     }
@@ -1305,6 +1335,7 @@ class MainActivity : Activity() {
     private fun onAppButton(e: AppEntry) {
         if (e.pkg == PKG_FIFA && Store.fifaBlocked(this) && !isInstalled(PKG_FIFA)) { avisoFifaBloqueado(); return }
         if (current?.pkg == e.pkg || installQueue.any { it.pkg == e.pkg }) { cancelInstall(e); return }
+        if (updateAvailable(e) && onMobileData()) { avisoDadosMoveis(e); return }
         enqueue(e)
     }
 
