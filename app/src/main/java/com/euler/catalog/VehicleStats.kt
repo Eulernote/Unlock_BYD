@@ -20,32 +20,35 @@ object VehicleStats {
     private var lastBusy = 0L
     private var lastTotal = 0L
 
-    private fun cpuPercent(): Int? = try {
-        val linha = File("/proc/stat").bufferedReader().use { it.readLine() } ?: return null
-        val p = linha.trim().split(Regex("\\s+"))
-        // cpu user nice system idle iowait irq softirq steal ...
-        val nums = p.drop(1).mapNotNull { it.toLongOrNull() }
-        if (nums.size < 4) return null
-        val idle = nums[3] + (nums.getOrNull(4) ?: 0L)
-        val total = nums.sum()
-        val busy = total - idle
-        val dB = busy - lastBusy; val dT = total - lastTotal
-        lastBusy = busy; lastTotal = total
-        if (lastTotal == total && dT <= 0) null else if (dT <= 0) null else (dB * 100 / dT).toInt().coerceIn(0, 100)
-    } catch (_: Throwable) { null }
+    private fun cpuPercent(): Int? {
+        return try {
+            val linha = File("/proc/stat").bufferedReader().use { it.readLine() } ?: return null
+            val nums = linha.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
+            if (nums.size < 4) return null
+            val idle = nums[3] + (nums.getOrNull(4) ?: 0L)
+            val total = nums.sum()
+            val busy = total - idle
+            val dB = busy - lastBusy; val dT = total - lastTotal
+            lastBusy = busy; lastTotal = total
+            if (dT <= 0) null else (dB * 100 / dT).toInt().coerceIn(0, 100)
+        } catch (_: Throwable) { null }
+    }
 
-    private fun tempC(): Int? = try {
-        var melhor: Double? = null
-        val base = File("/sys/class/thermal")
-        base.listFiles { f -> f.name.startsWith("thermal_zone") }?.forEach { z ->
-            try {
-                val raw = File(z, "temp").readText().trim().toDoubleOrNull() ?: return@forEach
-                val c = if (raw > 1000) raw / 1000.0 else raw
-                if (c in 1.0..130.0 && (melhor == null || c > melhor!!)) melhor = c
-            } catch (_: Throwable) {}
-        }
-        melhor?.let { Math.round(it).toInt() }
-    } catch (_: Throwable) { null }
+    private fun tempC(): Int? {
+        return try {
+            var melhor: Double? = null
+            File("/sys/class/thermal").listFiles { f -> f.name.startsWith("thermal_zone") }?.forEach { z ->
+                try {
+                    val raw = File(z, "temp").readText().trim().toDoubleOrNull()
+                    if (raw != null) {
+                        val c = if (raw > 1000) raw / 1000.0 else raw
+                        if (c in 1.0..130.0 && (melhor == null || c > melhor!!)) melhor = c
+                    }
+                } catch (_: Throwable) {}
+            }
+            melhor?.let { Math.round(it).toInt() }
+        } catch (_: Throwable) { null }
+    }
 
     fun read(ctx: Context): JSONObject {
         val o = JSONObject().put("t", "stats")
