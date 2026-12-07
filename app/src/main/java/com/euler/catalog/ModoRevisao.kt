@@ -26,6 +26,21 @@ object ModoRevisao {
     private fun dpm(ctx: Context) = ctx.applicationContext.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
     private fun admin(ctx: Context) = ComponentName(ctx.applicationContext, CatalogAdminReceiver::class.java)
 
+    /** Reabilita os ícones do próprio app (Upgrade Lab + Hey Up). Não precisa de Device Owner. */
+    fun reabilitarIcone(app: Context) {
+        for (cls in arrayOf("com.euler.catalog.MainActivity", "com.euler.catalog.assistant.AssistantTestActivity")) {
+            try { app.packageManager.setComponentEnabledSetting(ComponentName(app, cls),
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP) } catch (_: Throwable) {}
+        }
+    }
+
+    /** v181 AUTO-CURA: se NÃO estamos em revisão mas o ícone ficou desabilitado (um "sair" que falhou
+     *  antes), reabilita. Chamado no boot e ao iniciar o serviço — recupera o carro sozinho. */
+    fun curarIcone(ctx: Context) {
+        val app = ctx.applicationContext
+        try { if (!ativo(app)) reabilitarIcone(app) } catch (_: Throwable) {}
+    }
+
     fun entrar(ctx: Context): String {
         val app = ctx.applicationContext
         if (!dpm(app).isDeviceOwnerApp(app.packageName)) return "sem Device Owner — não dá para esconder os apps neste carro"
@@ -86,6 +101,10 @@ object ModoRevisao {
     fun sair(ctx: Context): String {
         val app = ctx.applicationContext
         val d = dpm(app); val ad = admin(app)
+        // v181: GARANTE o ícone do nosso app de volta ANTES de tudo. Se o resto do "sair" falhar
+        // (exceção, processo morto, etc.), o Upgrade Lab e o Hey Up nunca somem da tela do carro.
+        // setComponentEnabledSetting é do próprio app — funciona sem Device Owner (vale também no Google).
+        reabilitarIcone(app)
         var escondidos = prefs(app).getString("hidden", "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
         // Recuperação: se a lista salva está vazia (ex.: perdida por um review_on duplo antigo) mas há
         // apps ocultos no sistema, reexibe TODOS os ocultos — ninguém precisa reinstalar nada.

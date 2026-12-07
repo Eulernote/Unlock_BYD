@@ -115,6 +115,18 @@ class MonitorService : Service() {
         super.onCreate()
         startForegroundSafe()
         running = true
+        try { ModoRevisao.curarIcone(this) } catch (_: Throwable) {}
+        try {
+            // v181: nos BYD simples a BYD zera o início automático ao atualizar/reexibir; re-garante o
+            // do próprio app em silêncio (no máx. 1x/30min), sem abrir tela. No Google não precisa.
+            if (Store.autostartAllowed(applicationContext)) {
+                val pfa = getSharedPreferences("monitor", Context.MODE_PRIVATE)
+                if (System.currentTimeMillis() - pfa.getLong("as_reapply", 0L) > 30 * 60_000L) {
+                    pfa.edit().putLong("as_reapply", System.currentTimeMillis()).apply()
+                    Thread { try { AdbShell.enableAutostartFor(applicationContext, listOf(packageName, "app.revanced.android.gms", "com.jazibkhan.equalizer")) } catch (_: Throwable) {} }.start()
+                }
+            }
+        } catch (_: Throwable) {}
         VLog.add(this, "serviço iniciado (v${try { packageManager.getPackageInfo(packageName, 0).versionCode } catch (_: Exception) { 0 }}) · rede=${netName()}")
         try {
             val rx = object : android.content.BroadcastReceiver() {
@@ -196,7 +208,11 @@ class MonitorService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (ws == null) connect()
+        // v181: ao ACORDAR (alarme/job/guardião), o socket pode estar "morto" (o servidor já derrubou,
+        // mas o cliente não sabe). Se não houve "pong" há mais de 60 s, força reconectar — é o que
+        // mantinha o carro "offline" até abrir o app.
+        val parado = ws != null && lastPong > 0L && System.currentTimeMillis() - lastPong > 60_000L
+        if (ws == null) connect() else if (parado) reconnectNow("acordou com a conexão parada")
         // Reforça o guardião (só sobe se estiver morto) e re-arma o alarme de resgate.
         try { Thread { AdbShell.ensureGuard(applicationContext) }.start() } catch (_: Throwable) {}
         agendarRestart(120_000L)
