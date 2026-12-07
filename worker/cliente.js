@@ -771,7 +771,7 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
      :'<div class="live"><div class="ov">📷 As câmeras não estão liberadas para este carro.</div></div>';
 
    var painel = (c.bat?teleAlert(c.bat,c.bat.vig):'')+
-    '<div class="ringbox"><div class="ring" id="ring-'+i+'"><div class="in"><div style="font-size:30px;font-weight:700" id="soc-'+i+'">—</div><div style="font-size:10px;letter-spacing:2px;color:var(--mu)">BATERIA</div><div style="font-size:12px;color:#e0a640;font-weight:600" id="gas-'+i+'"></div><div style="font-size:12px;color:var(--gr);font-weight:600;margin-top:7px" id="soh-'+i+'"></div></div></div></div>'+
+    '<div class="ringbox"><div id="st-'+i+'" style="font-size:12px;font-weight:600;margin-bottom:8px;min-height:16px"></div><div class="ring" id="ring-'+i+'"><div class="in"><div style="font-size:30px;font-weight:700" id="soc-'+i+'">—</div><div style="font-size:10px;letter-spacing:2px;color:var(--mu)">BATERIA</div><div style="font-size:12px;color:#e0a640;font-weight:600" id="gas-'+i+'"></div><div style="font-size:12px;color:var(--gr);font-weight:600;margin-top:7px" id="soh-'+i+'"></div></div></div></div>'+
     '<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px">'+
      '<div class="mcard" style="text-align:center"><div class="l" style="line-height:1.3">Autonomia estimada pelo carro</div><div class="v" style="color:var(--mu);margin-top:6px" id="rngc-'+i+'">—</div></div>'+
      '<div class="mcard" style="text-align:center;border:1.5px solid var(--ac)"><div class="l" style="line-height:1.3">Autonomia real pelo seu consumo</div><div class="v" style="color:var(--ac);margin-top:6px" id="rng-'+i+'">—</div></div></div>'+
@@ -918,6 +918,11 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  setTxt('soc-'+i,soc!=null?soc+'%':'—');
  setTxt('soh-'+i,b.soh!=null?('Saúde: '+b.soh+'%'):'');
  setTxt('gas-'+i,b.gas!=null?('\u26fd '+Math.round(b.gas)+'%'):'');
+ (function(){var el=$('st-'+i);if(!el)return;var h='';
+  if(b.chg===1){h='<span style="color:#2bd67b">\u26a1 Carregando</span>';}
+  else if(b.mov===1){h='<span style="color:var(--ac)">\ud83d\ude97 Dirigindo</span>';}
+  else if(c.online){h='<span style="color:var(--mu)">\u23f8 Parado</span>';}
+  el.innerHTML=h;})();
  // Autonomia estimada pelo consumo real dos últimos 50 km rodados (até juntar 50 km, mistura com a do carro)
  var e=b.est;
  setTxt('rngc-'+i,b.range!=null?(b.range+' km'):'—');
