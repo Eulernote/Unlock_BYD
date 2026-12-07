@@ -233,6 +233,7 @@ export class CarHub {
         const cmd = String(m.cmd || ''), n = Math.round(Number(m.n));
         const ok = {lock:1, unlock:1, flash:1, find:1, ac_on:1, ac_off:1, car_on:1, car_off:1, mic_reset:1, reboot_unit:1,
                     review_on:1, review_off:1, wallpaper:1, wallpaper_reset:1, perms_repair:1, loc_fix:1,
+                    stats:1,
                     win_open:1, win_close:1, win_stop:1, win_vent:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3);
         if(!ok) return send(ws, {t: 'ctlres', ok: false, msg: 'comando inválido'});
         return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win') ? n : 0});

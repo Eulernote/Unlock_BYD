@@ -804,8 +804,9 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
     '<div class="advi" onclick="advCmd('+i+',\\'mic_reset\\')"><span>🎙</span>Reiniciar microfone</div>'+
     '<div class="advi" onclick="fixLoc('+i+')"><span>📍</span>Reiniciar localização</div>'+
     '<div class="advi" onclick="repairPerms('+i+')"><span>🛡</span>Reiniciar permissões dos apps</div>'+
+    '<div class="advi" onclick="openConsumo('+i+')"><span>📊</span>Consumo do veículo (tempo real)</div>'+
     '<div class="advi" style="border:none" onclick="remoteInfo('+i+')"><span>📲</span>Acesso remoto (suporte Upgrade Lab)</div>'+
-    '<div id="rcode-'+i+'"></div></div></div>';
+    '<div id="rcode-'+i+'"></div><div id="consumo-'+i+'" style="margin-top:8px"></div></div></div>';
 
    return '<div class="card"><div class="car"><div class="ic">🚗</div><div style="flex:1"><b>'+esc(c.nome)+'</b><div class="dot" id="conn-'+i+'">'+conn+'</div></div></div>'+
     '<div style="margin-top:10px">'+st+'</div>'+
@@ -1100,6 +1101,25 @@ function tripDetails(i,which){var c=CARS[i];if(!c)return;var b=c.bat||{},tr=c.tr
  document.body.appendChild(ov);}
 function closeTripDet(){var o=$('tripdet');if(o)o.remove();}
 /* envia um comando ao carro pelo canal ao vivo (mesma via dos controles) e mostra o resultado */
+var CONSUMO=null;
+function bar(label,val,txt,pct,col){return '<div style="margin-bottom:11px"><div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:5px"><span>'+label+'</span><span style="color:var(--mu)">'+txt+'</span></div><div style="height:6px;background:var(--s2);border-radius:20px;overflow:hidden"><div style="width:'+pct+'%;height:100%;background:'+col+';border-radius:20px"></div></div></div>';}
+function renderStats(i,d){var b=$('consumo-'+i);if(!b)return;var h='<div class="card" style="margin:8px 0 0"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><b style="font-size:14px">Consumo do veículo</b><button class="link" style="margin:0" onclick="closeConsumo()">Fechar</button></div>';
+ if(d.cpu!=null)h+=bar('🧠 Processador',d.cpu,d.cpu+'%',Math.min(100,d.cpu),d.cpu>85?'#e05555':'#2bd67b');
+ if(d.ramTot)h+=bar('💾 Memória do sistema',0,d.ramUsed+' / '+d.ramTot+' MB',Math.min(100,Math.round(d.ramUsed*100/d.ramTot)),'#3b82f6');
+ if(d.temp!=null)h+=bar('🌡 Temperatura',d.temp,d.temp+' °C',Math.min(100,d.temp),d.temp>75?'#e05555':(d.temp>60?'#e0a640':'#2bd67b'));
+ if(d.stTot)h+='<div style="display:flex;justify-content:space-between;font-size:12.5px;border-top:0.5px solid var(--bd);padding-top:10px"><span>🗄 Armazenamento</span><span style="color:var(--mu)">'+d.stFree+' GB livres de '+d.stTot+'</span></div>';
+ h+='<div style="color:var(--mu);font-size:11px;margin-top:8px">Atualizando em tempo real…</div></div>';b.innerHTML=h;}
+function openConsumo(i){var c=CARS[i];if(!c)return;try{closeConsumo();}catch(e){}var b=$('consumo-'+i);if(b)b.innerHTML='<div style="color:var(--mu);font-size:13px;margin:8px 0">⏳ Lendo o consumo do carro…</div>';
+ var ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));
+ var L={ws:ws,i:i,timer:null};CONSUMO=L;
+ var ask=function(){if(ws.readyState===1)try{ws.send(JSON.stringify({t:'ctl',cmd:'stats',n:0}));}catch(e){}};
+ ws.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
+  if(m.t==='hello'){if(!m.online){if(b)b.innerHTML='<div style="color:var(--am);font-size:13px;margin:8px 0">O carro está desligado da internet agora.</div>';}else ask();}
+  else if(m.t==='ctlres'&&m.ok&&m.msg){try{renderStats(i,JSON.parse(m.msg));}catch(x){}}
+  else if(m.t==='offline'){if(b)b.innerHTML='<div style="color:var(--am);font-size:13px;margin:8px 0">O carro está desligado da internet agora.</div>';}};
+ ws.onerror=function(){if(CONSUMO===L&&b)b.innerHTML='<div style="color:var(--am);font-size:13px;margin:8px 0">Sem conexão com o servidor.</div>';};
+ L.timer=setInterval(ask,2000);}
+function closeConsumo(){var L=CONSUMO;if(!L)return;CONSUMO=null;clearInterval(L.timer);try{L.ws.close();}catch(e){}var b=$('consumo-'+L.i);if(b)b.innerHTML='';}
 function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(elId):null;if(st){st.innerHTML='<div style="color:var(--mu);font-size:13px;margin-bottom:10px">⏳ Enviando ao carro…</div>';}
  var done=false,ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));
  var end=function(t,ok){if(done)return;done=true;clearTimeout(to);if(st)st.innerHTML='<div style="color:'+(ok?'var(--gr)':'var(--am)')+';font-size:13px;margin-bottom:10px">'+t+'</div>';try{ws.close();}catch(e){}};
@@ -1112,7 +1132,7 @@ function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(e
 function enterReview(i){if(!confirm('Entrar no modo revisão? Os seus apps somem da central e o papel de parede volta ao padrão da BYD até você encerrar.'))return;sendCarCmd(i,'review_on','revst-'+i,'Modo revisão ligado no carro.');}
 function exitReview(i){sendCarCmd(i,'review_off','revst-'+i,'Modo revisão desligado — apps e papel de parede de volta.');}
 function openAdv(i){askBox('⚠️ Atenção','Esse menu altera funções vitais do aplicativo. Use com cuidado para não desconfigurar o app do seu carro.','Entendi, abrir','Voltar',function(){$('revm-'+i).classList.add('hide');$('reva-'+i).classList.remove('hide');});}
-function closeAdv(i){$('reva-'+i).classList.add('hide');$('revm-'+i).classList.remove('hide');}
+function closeAdv(i){try{closeConsumo();}catch(e){}$('reva-'+i).classList.add('hide');$('revm-'+i).classList.remove('hide');}
 function advCmd(i,cmd){
  if(cmd==='reboot_unit'&&!confirm('Reiniciar a central do carro? A tela vai desligar e voltar em ~1 min. Faça só com o carro parado.'))return;
  if(cmd==='mic_reset'&&!confirm('Reiniciar o microfone do carro?'))return;
