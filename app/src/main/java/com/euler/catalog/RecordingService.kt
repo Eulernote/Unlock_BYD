@@ -24,7 +24,10 @@ class RecordingService : Service() {
             return START_NOT_STICKY
         }
         startForegroundSafe()
-        try { RecCam.start(applicationContext) } catch (_: Throwable) {}
+        Thread {
+            try { RecCam.start(applicationContext) } catch (_: Throwable) {}
+            if (!RecCam.isRunning()) { stopForegroundCompat(); try { stopSelf() } catch (_: Throwable) {} }
+        }.start()
         return START_STICKY
     }
 

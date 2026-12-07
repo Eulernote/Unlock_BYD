@@ -461,17 +461,23 @@ class MainActivity : Activity() {
             },
             "🎬 GRAVAÇÃO (carro ligado) — iniciar / parar teste" to {
                 val gravando = RecCam.isRunning()
-                val root = RecCam.recRoot(applicationContext)
+                val root = RecCam.recRoot(applicationContext, "ligado")
                 val mb = try { pastaMb(root) } catch (_: Throwable) { 0L }
                 val gb = Store.recBudgetGb(applicationContext)
                 val q = Store.recQuality(applicationContext).label
                 val msg = if (gravando)
-                    "Status: ${RecCam.resumo()}\n\nAs 4 câmeras estão sendo gravadas num 2x2, em clipes de 5 min, dentro do carro."
+                    "Status: ${RecCam.resumo()}\n\nAs câmeras estão sendo gravadas num 2x2, em clipes de 5 min, no carro."
                 else
-                    "Qualidade: $q · teto ~$gb GB · já usados ~$mb MB\n\nInicia a gravação das 4 câmeras (2x2, clipes de 5 min) no próprio carro. Faça o teste com o carro em P. Ao encher o teto, apaga só o clipe mais antigo."
+                    "Qualidade: $q · teto ~$gb GB · já usados ~$mb MB\nPasta: ${root.absolutePath}\n\nInicia a gravação das câmeras (2x2, clipes de 5 min). Faça o teste com o carro em P. Ao encher o teto, apaga só o clipe mais antigo." +
+                    (if (RecCam.lastError.isNotEmpty()) "\n\nÚltimo erro: ${RecCam.lastError}" else "")
                 val b = android.app.AlertDialog.Builder(this).setTitle("Gravação das câmeras").setMessage(msg)
                 if (gravando) b.setPositiveButton("Parar gravação") { _, _ -> RecordingService.desligar(applicationContext); toast("Parando gravação…") }
-                else b.setPositiveButton("Iniciar gravação") { _, _ -> RecordingService.ligar(applicationContext); toast("Iniciando gravação…") }
+                else b.setPositiveButton("Iniciar gravação") { _, _ ->
+                    RecordingService.ligar(applicationContext); toast("Iniciando gravação…")
+                    window.decorView.postDelayed({
+                        try { android.app.AlertDialog.Builder(this).setTitle("Gravação").setMessage(RecCam.resumo()).setPositiveButton("OK", null).show() } catch (_: Throwable) {}
+                    }, 3500)
+                }
                 b.setNegativeButton("Fechar", null).show()
                 Unit
             },

@@ -15,6 +15,7 @@ import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
@@ -30,22 +31,23 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Gravação (v184, slice 1 — carro ligado):
+ * Gravação (v185, slice 1 — carro ligado):
  *
- * Fonte: o stream pano/360 da BYD (uma câmera só) traz as 4 câmeras numa faixa
- * (ré | esquerda | direita | frente). A gente remonta via GPU num 2x2 canônico
- * (frente TL, direita TR, ré BL, esquerda BR) e codifica com UM encoder H.264 de
- * hardware. Um encoder só = garantido que roda, independente de quantos o carro aguenta.
+ * Duas fontes possíveis:
+ *  - PANO/360: uma câmera só traz as 4 numa faixa (ré|esq|dir|frente) → remonto num 2x2.
+ *  - 4 CÂMERAS separadas: quando o carro não expõe o pano (ex.: Dolphin GS), abro as 4
+ *    câmeras e componho o 2x2 (cada uma num quadrante).
+ * Em ambos: UM encoder H.264 de hardware → clipes .mp4 de 5 min.
  *
- * Saída: clipes .mp4 de 5 min em pastas por dia, dentro do próprio carro
- * (getExternalFilesDir, sem nuvem). Ao faltar ~500 MB para o teto escolhido,
- * apaga SÓ o clipe mais antigo (nunca o dia inteiro) e, quando uma pasta de dia
- * esvazia, remove a pasta. Qualidade base: Econômica.
+ * Saída VISÍVEL na memória principal: /Gravações/Carro ligado/<dia>/<clipe>.mp4
+ * (fallback: pasta privada do app, se o carro não deixar gravar na raiz).
+ * Armazenamento no limite: ao faltar ~500 MB do teto, apaga só o clipe mais antigo e
+ * remove a pasta de dia vazia. Qualidade base: Econômica.
  */
 object RecCam {
     private const val TAG = "RecCam"
+    private const val PASTA = "Gravações"
 
-    /** Qualidades de gravação (taxa do 2x2 ~1440x1152 @15fps). Base: Econômica. */
     enum class Qual(val label: String, val bitrate: Int) {
         ECONOMICA("Econômica", 2_500_000),
         ALTA("Alta", 5_000_000),
@@ -53,39 +55,50 @@ object RecCam {
     }
 
     private const val FPS = 15
-    private const val SEG_MS = 5 * 60 * 1000L          // clipe de 5 min
+    private const val SEG_MS = 5 * 60 * 1000L
     private const val KEYFRAME_S = 2
     private const val TILE_W = 720
     private const val TILE_H = 576
-    private const val OUT_W = TILE_W * 2               // 1440
-    private const val OUT_H = TILE_H * 2               // 1152
-    private const val MARGIN_BYTES = 500L * 1024 * 1024 // folga de ~500 MB
-    private const val TEMP_PAUSE = 90                   // °C: pausa acima disso
-    private const val TEMP_RESUME = 85                  // °C: retoma abaixo disso
-
-    // Faixa pano (ré|esq|dir|frente) → 2x2. off = início da fatia (0.25 de largura cada). qx/qy = quadrante (0=topo/esq).
-    private data class View(val key: String, val off: Float, val qx: Int, val qy: Int)
-    private val VIEWS = listOf(
-        View("frente", 0.75f, 0, 0),
-        View("direita", 0.50f, 1, 0),
-        View("ré", 0.00f, 0, 1),
-        View("esquerda", 0.25f, 1, 1)
-    )
+    private const val OUT_W = TILE_W * 2
+    private const val OUT_H = TILE_H * 2
+    private const val MARGIN_BYTES = 500L * 1024 * 1024
+    private const val TEMP_PAUSE = 90
+    private const val TEMP_RESUME = 85
 
     private val PANO_ORDER = listOf("pano_h", "pano_l", "byd_apa", "apa")
+    // Slots do 2x2 (quadrante) na ordem canônica.
+    private val SLOTS = listOf(
+        Slot(0, 0, "frente"), Slot(1, 0, "direita"), Slot(0, 1, "ré"), Slot(1, 1, "esquerda")
+    )
+    private data class Slot(val qx: Int, val qy: Int, val nome: String)
+
+    /** Uma câmera física (ou o pano) com sua própria textura. */
+    private class Fonte(val tag: String, val id: Int) {
+        var avm: Any? = null
+        var oesTex = 0
+        var st: SurfaceTexture? = null
+        val ready = AtomicBoolean(false)
+        val mtx = FloatArray(16)
+        var w = 0; var h = 0
+    }
+    /** Um retângulo do 2x2: de qual fonte, qual fatia horizontal [u0,u1], em qual quadrante. */
+    private data class Quad(val fonte: Int, val u0: Float, val u1: Float, val slot: Slot)
 
     @Volatile private var running = false
     @Volatile var status = "parado"; private set
+    @Volatile var lastError = ""; private set
     @Volatile private var clips = 0
+    @Volatile private var modoFonte = "?"
     private var thread: HandlerThread? = null
     private var handler: Handler? = null
 
-    // estado da câmera (reflexão BYD)
-    private var avm: Any? = null
+    private val fontes = ArrayList<Fonte>()
+    private val quads = ArrayList<Quad>()
     private var avmCls: Class<*>? = null
     private var appCtx: Context? = null
+    private var rootDir: File? = null
 
-    // GL / EGL
+    // GL
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
     private var eglConfig: EGLConfig? = null
@@ -94,20 +107,15 @@ object RecCam {
     private var aPos = 0
     private var aTex = 0
     private var uST = 0
-    private var oesTex = 0
-    private var surfaceTexture: SurfaceTexture? = null
-    private val stMatrix = FloatArray(16)
-    private val frameReady = AtomicBoolean(false)
     private var posBuf: FloatBuffer? = null
-    private val texBufs = HashMap<String, FloatBuffer>()
+    private val texBufCache = HashMap<String, FloatBuffer>()
 
-    // encoder / muxer do segmento atual
+    // encoder/muxer do segmento
     private var encoder: MediaCodec? = null
     private var inputSurface: Surface? = null
     private var muxer: MediaMuxer? = null
     private var muxTrack = -1
     private var muxStarted = false
-    private var segFile: File? = null
     private var segStartMs = 0L
     private var baseNs = 0L
     private var lastRenderNs = 0L
@@ -117,11 +125,14 @@ object RecCam {
     fun isRunning() = running
 
     fun resumo(): String {
-        if (!running) return "Gravação parada. $status"
-        val root = recRoot(appCtx ?: return status)
-        val mb = dirSize(root) / (1024 * 1024)
+        if (!running) {
+            return if (lastError.isNotEmpty()) "Parada. Último erro: $lastError" else "Gravação parada. $status"
+        }
+        val r = rootDir
+        val mb = if (r != null) dirSize(r) / (1024 * 1024) else 0
         val gb = budget / (1024 * 1024 * 1024)
-        return "Gravando (${Store.recQuality(appCtx!!).label}) · $clips clipe(s) · ${mb} MB usados de ~${gb} GB\n$status"
+        val q = Store.recQuality(appCtx!!).label
+        return "Gravando ($q · fonte: $modoFonte) · $clips clipe(s) · ${mb} MB de ~${gb} GB\nPasta: ${r?.absolutePath}\n$status"
     }
 
     // ---------------- ciclo de vida ----------------
@@ -129,31 +140,33 @@ object RecCam {
     fun start(ctx: Context): String {
         if (running) return "já está gravando"
         appCtx = ctx.applicationContext
-        val q = Store.recQuality(ctx)
-        bitrate = q.bitrate
+        lastError = ""
+        bitrate = Store.recQuality(ctx).bitrate
         budget = Store.recBudgetBytes(ctx)
+        rootDir = recRoot(ctx, "ligado")
         clips = 0
         val t = HandlerThread("rec-cam"); t.start(); thread = t
         val h = Handler(t.looper); handler = h
-        val err = StringBuilder()
         val done = java.util.concurrent.CountDownLatch(1)
         h.post {
             try {
-                abrirCamera()
-                initGL()
-                abrirSegmento()
-                bindCamera()
+                descobrirFontes()
+                if (fontes.isEmpty()) throw IllegalStateException("nenhuma câmera encontrada neste carro")
+                abrirSegmento()          // cria encoder + contexto EGL + programa + texturas das fontes
+                ligarFontes()            // abre AVM de cada fonte e começa o preview
                 running = true
                 status = "iniciando…"
                 baseNs = System.nanoTime(); lastRenderNs = 0L
                 h.post(tick)
             } catch (e: Throwable) {
-                err.append(e.message ?: e.javaClass.simpleName)
+                lastError = (e.message ?: e.javaClass.simpleName)
                 try { pararInterno() } catch (_: Throwable) {}
             } finally { done.countDown() }
         }
         done.await()
-        return if (running) "gravação iniciada (${q.label})" else "falha ao iniciar: $err"
+        if (running) return "gravação iniciada (${Store.recQuality(ctx).label}, fonte: $modoFonte)"
+        try { CrashReport.teste(ctx, "Gravação — falha ao iniciar", false, "Erro: $lastError\nFonte: $modoFonte\nCâmeras: ${fontes.map { it.tag + "#" + it.id }}") } catch (_: Throwable) {}
+        return "falha ao iniciar: $lastError"
     }
 
     fun stop(): String {
@@ -174,162 +187,170 @@ object RecCam {
             if (!running) return
             val h = handler ?: return
             try {
-                // proteção de temperatura
                 val temp = maxTempC()
-                if (temp >= TEMP_PAUSE) {
-                    status = "pausado (temperatura ${temp}°C)"
-                    h.postDelayed(this, 5000); return
-                }
+                if (temp >= TEMP_PAUSE) { status = "pausado (temperatura ${temp}°C)"; h.postDelayed(this, 5000); return }
                 if (status.startsWith("pausado") && temp > TEMP_RESUME) { h.postDelayed(this, 1000); return }
 
-                // troca de clipe a cada 5 min
-                if (System.currentTimeMillis() - segStartMs >= SEG_MS) { rotacionarSegmento() }
+                if (System.currentTimeMillis() - segStartMs >= SEG_MS) rotacionarSegmento()
 
-                if (frameReady.getAndSet(false)) {
+                val algumPronto = fontes.any { it.ready.get() }
+                if (algumPronto) {
                     val now = System.nanoTime()
                     if (lastRenderNs == 0L || now - lastRenderNs >= 1_000_000_000L / FPS) {
                         lastRenderNs = now
                         desenhar(now)
-                    } else {
-                        try { surfaceTexture?.updateTexImage() } catch (_: Throwable) {}
                     }
                 }
                 drenar(false)
                 status = "gravando · $clips clipe(s)"
-            } catch (e: Throwable) {
-                Log.w(TAG, "tick: ${e.message}")
-            }
+            } catch (e: Throwable) { Log.w(TAG, "tick: ${e.message}") }
             h.postDelayed(this, (1000 / FPS / 2).toLong().coerceAtLeast(10))
         }
     }
 
-    // ---------------- câmera pano (reflexão BYD) ----------------
+    // ---------------- descoberta das fontes ----------------
 
-    private fun abrirCamera() {
+    private fun descobrirFontes() {
+        fontes.clear(); quads.clear()
         val cls = bydClass("android.hardware.AVMCamera") ?: throw IllegalStateException("este carro não tem a câmera da BYD (AVMCamera)")
         avmCls = cls
-        val tag = PANO_ORDER.firstOrNull { cameraId(it) >= 0 }
-            ?: throw IllegalStateException("este carro não expõe a câmera 360/pano (as 4 câmeras numa faixa)")
-        val id = cameraId(tag)
-        var obj: Any? = try { method(cls, "open", 1)?.invoke(null, id) } catch (_: Throwable) { null }
-        if (obj == null || obj is Boolean) {
-            obj = instanciarAvm(cls, id) ?: throw IllegalStateException("não consegui criar a câmera da BYD")
-            val abriu = (try { method(cls, "open", 1)?.invoke(obj, id) } catch (_: Throwable) { null })
-                ?: (try { method(cls, "open", 0)?.invoke(obj) } catch (_: Throwable) { null })
-            if (abriu == false) throw IllegalStateException("câmera 360 ocupada (id $id)")
+        val pano = PANO_ORDER.firstOrNull { cameraId(it) >= 0 }
+        if (pano != null) {
+            // 1 fonte: a faixa pano, fatiada nas 4 visões.
+            modoFonte = "pano ($pano)"
+            fontes.add(Fonte(pano, cameraId(pano)))
+            // ré 0.00 | esq 0.25 | dir 0.50 | frente 0.75  → slots canônicos
+            quads.add(Quad(0, 0.75f, 1.00f, SLOTS[0])) // frente
+            quads.add(Quad(0, 0.50f, 0.75f, SLOTS[1])) // direita
+            quads.add(Quad(0, 0.00f, 0.25f, SLOTS[2])) // ré
+            quads.add(Quad(0, 0.25f, 0.50f, SLOTS[3])) // esquerda
+            return
         }
-        avm = obj
-        try { method(cls, "setCameraFps", 1)?.invoke(obj, 25) } catch (_: Throwable) {}
-        // A faixa pano costuma ser ~5120x960; a fatia por câmera é por fração, então o tamanho exato não importa.
-        val defW = try { method(cls, "getPreviewWidth", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
-        val defH = try { method(cls, "getPreviewHeight", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
-        val w = if (defW > 0) defW else 5120
-        val hh = if (defH > 0) defH else 960
-        if (defW <= 0 || defH <= 0) try { method(cls, "setPreviewSize", 2)?.invoke(obj, w, hh) } catch (_: Throwable) {}
-        panoW = w; panoH = hh
+        // Sem pano: abre até 4 câmeras separadas. Tenta tags nomeadas; completa com ids crus 0..5.
+        val usados = HashSet<Int>()
+        for (tag in listOf("front", "rear", "left", "right", "rvs", "rf", "rear_l", "front_l")) {
+            val id = cameraId(tag)
+            if (id >= 0 && usados.add(id)) { fontes.add(Fonte(tag, id)); if (fontes.size >= 4) break }
+        }
+        var i = 0
+        while (fontes.size < 4 && i <= 5) { if (usados.add(i)) fontes.add(Fonte("id:$i", i)); i++ }
+        modoFonte = "4 câmeras [" + fontes.joinToString(", ") { it.tag + "#" + it.id } + "]"
+        // cada fonte num quadrante, na ordem descoberta (o teste confirma a posição visualmente)
+        for ((idx, f) in fontes.withIndex()) {
+            if (idx >= SLOTS.size) break
+            quads.add(Quad(idx, 0f, 1f, SLOTS[idx]))
+        }
     }
 
-    private var panoW = 5120
-    private var panoH = 960
-
-    private fun bindCamera() {
-        val cls = avmCls ?: return
-        val obj = avm ?: return
-        val st = surfaceTexture ?: throw IllegalStateException("sem SurfaceTexture")
-        st.setDefaultBufferSize(panoW, panoH)
-        var bound = false
-        for (mName in listOf("addTexture", "setTexture")) {
-            val mm = (cls.methods + cls.declaredMethods).firstOrNull { it.name == mName && it.parameterTypes.size == 2 && it.parameterTypes[0] == SurfaceTexture::class.java } ?: continue
-            mm.isAccessible = true
-            try { if (mm.invoke(obj, st, 0) != false) bound = true } catch (_: Throwable) {}
+    private fun ligarFontes() {
+        val cls = avmCls ?: throw IllegalStateException("sem classe AVMCamera")
+        var abertas = 0
+        for (f in fontes) {
+            try {
+                var obj: Any? = try { method(cls, "open", 1)?.invoke(null, f.id) } catch (_: Throwable) { null }
+                if (obj == null || obj is Boolean) {
+                    obj = instanciarAvm(cls, f.id)
+                    if (obj != null) (try { method(cls, "open", 1)?.invoke(obj, f.id) } catch (_: Throwable) { null })
+                        ?: (try { method(cls, "open", 0)?.invoke(obj) } catch (_: Throwable) { null })
+                }
+                if (obj == null || obj is Boolean) continue
+                f.avm = obj
+                try { method(cls, "setCameraFps", 1)?.invoke(obj, 25) } catch (_: Throwable) {}
+                val dw = try { method(cls, "getPreviewWidth", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
+                val dh = try { method(cls, "getPreviewHeight", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
+                val isPano = f.tag in PANO_ORDER
+                f.w = if (dw > 0) dw else if (isPano) 5120 else 720
+                f.h = if (dh > 0) dh else if (isPano) 960 else 576
+                if (dw <= 0 || dh <= 0) try { method(cls, "setPreviewSize", 2)?.invoke(obj, f.w, f.h) } catch (_: Throwable) {}
+                val st = f.st ?: continue
+                st.setDefaultBufferSize(f.w, f.h)
+                var bound = false
+                for (mName in listOf("addTexture", "setTexture")) {
+                    val mm = (cls.methods + cls.declaredMethods).firstOrNull { it.name == mName && it.parameterTypes.size == 2 && it.parameterTypes[0] == SurfaceTexture::class.java } ?: continue
+                    mm.isAccessible = true
+                    try { if (mm.invoke(obj, st, 0) != false) bound = true } catch (_: Throwable) {}
+                }
+                if (!bound) { fecharAvm(obj); f.avm = null; continue }
+                if (method(cls, "startPreview", 0)?.invoke(obj) == false) { fecharAvm(obj); f.avm = null; continue }
+                abertas++
+            } catch (_: Throwable) {}
         }
-        if (!bound) throw IllegalStateException("não consegui ligar a imagem da câmera 360")
-        if (method(cls, "startPreview", 0)?.invoke(obj) == false) throw IllegalStateException("startPreview falhou")
+        if (abertas == 0) throw IllegalStateException("não consegui abrir nenhuma câmera (fonte: $modoFonte)")
     }
 
-    private fun fecharCamera() {
-        val o = avm ?: return
-        avm = null
+    private fun fecharAvm(o: Any) {
         val c = o.javaClass
-        try { surfaceTexture?.let { st -> c.methods.firstOrNull { it.name == "rmTexture" && it.parameterTypes.size == 2 }?.invoke(o, st, 0) } } catch (_: Throwable) {}
-        for (n in listOf("stopPreview", "close")) try { method(c, n, 0)?.invoke(o) } catch (_: Throwable) {}
+        for (n in listOf("stopPreview", "close", "release")) try { method(c, n, 0)?.invoke(o) } catch (_: Throwable) {}
+    }
+
+    private fun desligarFontes() {
+        for (f in fontes) {
+            val o = f.avm ?: continue
+            try { f.st?.let { st -> o.javaClass.methods.firstOrNull { it.name == "rmTexture" && it.parameterTypes.size == 2 }?.invoke(o, st, 0) } } catch (_: Throwable) {}
+            fecharAvm(o); f.avm = null
+        }
     }
 
     // ---------------- GL ----------------
 
-    private fun initGL() {
-        // 1) encoder + input surface primeiro (a janela EGL desenha no surface do encoder)
-        // feito dentro de abrirSegmento(); aqui só o contexto + programa + textura OES + SurfaceTexture.
-    }
-
     private fun initEglContext() {
         val dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        val ver = IntArray(2)
-        EGL14.eglInitialize(dpy, ver, 0, ver, 1)
+        val ver = IntArray(2); EGL14.eglInitialize(dpy, ver, 0, ver, 1)
         val attr = intArrayOf(
             EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
-            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            EGLExt.EGL_RECORDABLE_ANDROID, 1, EGL14.EGL_NONE
+            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT, EGLExt.EGL_RECORDABLE_ANDROID, 1, EGL14.EGL_NONE
         )
         val cfgs = arrayOfNulls<EGLConfig>(1); val n = IntArray(1)
         EGL14.eglChooseConfig(dpy, attr, 0, cfgs, 0, 1, n, 0)
         val cfg = cfgs[0] ?: throw IllegalStateException("sem EGLConfig")
-        val ctxAttr = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
-        val ctx = EGL14.eglCreateContext(dpy, cfg, EGL14.EGL_NO_CONTEXT, ctxAttr, 0)
+        val ctx = EGL14.eglCreateContext(dpy, cfg, EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
         eglDisplay = dpy; eglConfig = cfg; eglContext = ctx
     }
 
     private fun makeWindow(surface: Surface) {
-        val surfAttr = intArrayOf(EGL14.EGL_NONE)
-        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig!!, surface, surfAttr, 0)
+        eglSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig!!, surface, intArrayOf(EGL14.EGL_NONE), 0)
         EGL14.eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)
     }
 
-    private fun initProgramAndTexture() {
+    private fun initProgramAndTextures() {
         program = buildProgram(VERT, FRAG)
         aPos = GLES20.glGetAttribLocation(program, "aPos")
         aTex = GLES20.glGetAttribLocation(program, "aTex")
         uST = GLES20.glGetUniformLocation(program, "uSTMatrix")
-        val tex = IntArray(1); GLES20.glGenTextures(1, tex, 0); oesTex = tex[0]
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-
-        val st = SurfaceTexture(oesTex)
-        st.setOnFrameAvailableListener({ frameReady.set(true) }, handler)
-        surfaceTexture = st
-
         posBuf = fb(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
-        for (v in VIEWS) {
-            val a = v.off; val b = v.off + 0.25f
-            texBufs[v.key] = fb(floatArrayOf(a, 0f, 0f, 1f,  b, 0f, 0f, 1f,  a, 1f, 0f, 1f,  b, 1f, 0f, 1f))
+        for (f in fontes) {
+            val tex = IntArray(1); GLES20.glGenTextures(1, tex, 0); f.oesTex = tex[0]
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, f.oesTex)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            val st = SurfaceTexture(f.oesTex)
+            st.setOnFrameAvailableListener({ f.ready.set(true) }, handler)
+            f.st = st
         }
+        for (q in quads) texBufCache[q.slot.nome] = fb(floatArrayOf(q.u0, 0f, 0f, 1f, q.u1, 0f, 0f, 1f, q.u0, 1f, 0f, 1f, q.u1, 1f, 0f, 1f))
     }
 
     private fun desenhar(nowNs: Long) {
-        val st = surfaceTexture ?: return
-        try { st.updateTexImage() } catch (_: Throwable) { return }
-        st.getTransformMatrix(stMatrix)
-        GLES20.glClearColor(0f, 0f, 0f, 1f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+        for (f in fontes) if (f.ready.getAndSet(false)) {
+            try { f.st?.updateTexImage(); f.st?.getTransformMatrix(f.mtx) } catch (_: Throwable) {}
+        }
+        GLES20.glClearColor(0f, 0f, 0f, 1f); GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex)
-        GLES20.glUniformMatrix4fv(uST, 1, false, stMatrix, 0)
-        val pb = posBuf!!
-        pb.position(0)
+        val pb = posBuf!!; pb.position(0)
         GLES20.glEnableVertexAttribArray(aPos)
         GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, pb)
         val halfW = OUT_W / 2; val halfH = OUT_H / 2
-        for (v in VIEWS) {
-            val vx = v.qx * halfW
-            val vy = (1 - v.qy) * halfH   // GL: origem embaixo; qy=0 (topo) → metade de cima
-            GLES20.glViewport(vx, vy, halfW, halfH)
-            val tbuf = texBufs[v.key]!!; tbuf.position(0)
+        for (q in quads) {
+            val f = fontes.getOrNull(q.fonte) ?: continue
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, f.oesTex)
+            GLES20.glUniformMatrix4fv(uST, 1, false, f.mtx, 0)
+            GLES20.glViewport(q.slot.qx * halfW, (1 - q.slot.qy) * halfH, halfW, halfH)
+            val tb = texBufCache[q.slot.nome]!!; tb.position(0)
             GLES20.glEnableVertexAttribArray(aTex)
-            GLES20.glVertexAttribPointer(aTex, 4, GLES20.GL_FLOAT, false, 0, tbuf)
+            GLES20.glVertexAttribPointer(aTex, 4, GLES20.GL_FLOAT, false, 0, tb)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         }
         EGLExt.eglPresentationTimeANDROID(eglDisplay, eglSurface, nowNs - baseNs)
@@ -339,13 +360,11 @@ object RecCam {
     // ---------------- encoder / segmento ----------------
 
     private fun abrirSegmento() {
-        val ctx = appCtx!!
-        val root = recRoot(ctx)
+        val root = rootDir ?: recRoot(appCtx!!, "ligado").also { rootDir = it }
         ensureSpace(root, budget)
         val now = Date()
         val dayDir = File(root, SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)); dayDir.mkdirs()
         val f = File(dayDir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(now) + ".mp4")
-        segFile = f
 
         val fmt = MediaFormat.createVideoFormat("video/avc", OUT_W, OUT_H)
         fmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -362,21 +381,15 @@ object RecCam {
         muxTrack = -1; muxStarted = false
         segStartMs = System.currentTimeMillis()
 
-        // contexto EGL na 1ª vez; depois só recria a janela (surface do novo encoder)
         if (eglContext == EGL14.EGL_NO_CONTEXT) {
-            initEglContext()
-            makeWindow(surf)
-            initProgramAndTexture()
+            initEglContext(); makeWindow(surf); initProgramAndTextures()
         } else {
             makeWindow(surf)
         }
     }
 
     private fun rotacionarSegmento() {
-        try {
-            encoder?.signalEndOfInputStream()
-            drenar(true)
-        } catch (_: Throwable) {}
+        try { encoder?.signalEndOfInputStream(); drenar(true) } catch (_: Throwable) {}
         fecharSegmento()
         if (eglSurface != EGL14.EGL_NO_SURFACE) { EGL14.eglDestroySurface(eglDisplay, eglSurface); eglSurface = EGL14.EGL_NO_SURFACE }
         abrirSegmento()
@@ -401,9 +414,7 @@ object RecCam {
         var espera = 0
         while (true) {
             val idx = try { enc.dequeueOutputBuffer(info, if (ate) 10000 else 0) } catch (_: Throwable) { break }
-            if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                if (ate && espera++ < 300) continue else break
-            }
+            if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) { if (ate && espera++ < 300) continue else break }
             if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 val m = muxer ?: break
                 muxTrack = m.addTrack(enc.outputFormat); m.start(); muxStarted = true
@@ -422,12 +433,11 @@ object RecCam {
 
     private fun pararInterno() {
         running = false
-        try { fecharCamera() } catch (_: Throwable) {}
+        try { desligarFontes() } catch (_: Throwable) {}
         try { encoder?.signalEndOfInputStream(); drenar(true) } catch (_: Throwable) {}
         fecharSegmento()
-        try { surfaceTexture?.setOnFrameAvailableListener(null) } catch (_: Throwable) {}
-        try { surfaceTexture?.release() } catch (_: Throwable) {}
-        surfaceTexture = null
+        for (f in fontes) { try { f.st?.setOnFrameAvailableListener(null) } catch (_: Throwable) {}; try { f.st?.release() } catch (_: Throwable) {} }
+        fontes.clear(); quads.clear(); texBufCache.clear()
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
             try { if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, eglSurface) } catch (_: Throwable) {}
             try { if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(eglDisplay, eglContext) } catch (_: Throwable) {}
@@ -438,18 +448,26 @@ object RecCam {
 
     // ---------------- armazenamento ----------------
 
-    fun recRoot(ctx: Context): File {
+    /** Pasta visível na memória principal: /Gravações/Carro ligado|desligado/ (fallback: pasta do app). */
+    fun recRoot(ctx: Context, modo: String): File {
+        val sub = if (modo == "desligado") "Carro desligado" else "Carro ligado"
+        try {
+            val ext = Environment.getExternalStorageDirectory()
+            if (ext != null) {
+                val d = File(File(ext, PASTA), sub)
+                if ((d.exists() || d.mkdirs()) && podeEscrever(d)) return d
+            }
+        } catch (_: Throwable) {}
         val base = ctx.getExternalFilesDir(null) ?: ctx.filesDir
-        val d = File(base, "gravacoes"); d.mkdirs(); return d
+        val d = File(File(base, "gravacoes"), sub); d.mkdirs(); return d
     }
+
+    private fun podeEscrever(d: File): Boolean = try { val t = File(d, ".w"); t.writeText("x"); t.delete(); true } catch (_: Throwable) { false }
 
     private fun dirSize(f: File): Long {
-        var s = 0L
-        f.listFiles()?.forEach { s += if (it.isDirectory) dirSize(it) else it.length() }
-        return s
+        var s = 0L; f.listFiles()?.forEach { s += if (it.isDirectory) dirSize(it) else it.length() }; return s
     }
 
-    /** Todos os clipes do mais antigo ao mais novo (pastas por dia ordenadas, arquivos ordenados). */
     private fun clipesOrdenados(root: File): List<File> {
         val dias = root.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name } ?: return emptyList()
         val out = ArrayList<File>()
@@ -457,14 +475,11 @@ object RecCam {
         return out
     }
 
-    /** Mantém ~500 MB de folga para o teto: apaga o clipe mais antigo; some a pasta de dia vazia. */
     private fun ensureSpace(root: File, budget: Long) {
-        var usado = dirSize(root)
-        var guarda = 0
+        var usado = dirSize(root); var guarda = 0
         while (usado + MARGIN_BYTES > budget && guarda++ < 100000) {
             val mais = clipesOrdenados(root).firstOrNull() ?: break
-            val len = mais.length()
-            val dia = mais.parentFile
+            val len = mais.length(); val dia = mais.parentFile
             if (!mais.delete()) break
             usado -= len
             if (dia != null && dia.listFiles()?.none { it.isFile && it.name.endsWith(".mp4") } != false) dia.delete()
@@ -488,7 +503,7 @@ object RecCam {
         return mx
     }
 
-    // ---------------- reflexão BYD (espelha LiveCam) ----------------
+    // ---------------- reflexão BYD ----------------
 
     private fun bydClass(name: String): Class<*>? {
         try { return Class.forName(name) } catch (_: Throwable) {}
@@ -501,6 +516,7 @@ object RecCam {
         (cls.methods + cls.declaredMethods).firstOrNull { it.name == name && it.parameterTypes.size == argc }?.also { it.isAccessible = true }
 
     private fun cameraId(tag: String): Int {
+        if (tag.startsWith("id:")) return tag.substring(3).toIntOrNull() ?: -1
         val info = bydClass("android.hardware.BmmCameraInfo") ?: return -1
         val getId = method(info, "getCameraId", 1) ?: return -1
         return try { getId.invoke(null, tag) as? Int ?: -1 } catch (_: Throwable) { -1 }
@@ -532,8 +548,7 @@ object RecCam {
     }
 
     private fun buildProgram(vs: String, fs: String): Int {
-        val v = compile(GLES20.GL_VERTEX_SHADER, vs)
-        val f = compile(GLES20.GL_FRAGMENT_SHADER, fs)
+        val v = compile(GLES20.GL_VERTEX_SHADER, vs); val f = compile(GLES20.GL_FRAGMENT_SHADER, fs)
         val p = GLES20.glCreateProgram()
         GLES20.glAttachShader(p, v); GLES20.glAttachShader(p, f); GLES20.glLinkProgram(p)
         val st = IntArray(1); GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, st, 0)
