@@ -23,6 +23,7 @@ const PAIR_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sem 0/O/1/I/L pra n�
 
 function cleanUser(u){ return String(u || '').trim().toLowerCase(); }
 function validUser(u){ return u.length >= 3 && u.length <= 60 && /^[a-z0-9._@+-]+$/.test(u); }
+function isEmail(u){ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(u || '')); }
 function cleanCode(c){ return String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
 
 async function getMon(env, id){ return (await env.KV.get('mon:' + id, {type:'json'})) || {on:false, clients:[]}; }
@@ -262,7 +263,7 @@ export async function handleClient(request, env, p, H){
     const b = await request.json().catch(() => ({}));
     const code = cleanCode(b.code), user = cleanUser(b.user), pass = String(b.pass || '');
     if(code.length !== 8) return H.json({error:'Código inválido'}, 400);
-    if(!validUser(user)) return H.json({error:'Usuário inválido (use e-mail ou telefone, sem espaços)'}, 400);
+    if(!validUser(user) || !isEmail(user)) return H.json({error:'Use um e-mail válido como login (é por ele que você recupera a senha)'}, 400);
     if(pass.length < 8) return H.json({error:'A senha precisa ter pelo menos 8 caracteres'}, 400);
     if(b.consent !== true) return H.json({error:'É preciso aceitar o termo de privacidade'}, 400);
     const pr = await env.KV.get('pair:' + code, {type:'json'});
@@ -295,16 +296,22 @@ export async function handleClient(request, env, p, H){
     const user = cleanUser(b.user);
     // Resposta sempre igual: não revela se o usuário existe.
     const cli = validUser(user) ? await getCli(env, user) : null;
-    if(cli){
+    // O código vai só para o e-mail do cliente (login = e-mail), nunca para o nosso painel.
+    if(cli && isEmail(user)){
       const prev = await env.KV.get('reset:' + user, {type:'json'});
       // Evita gerar um código novo a cada toque (o anterior continua valendo por 24 h).
       if(!prev || Date.now() - (prev.at || 0) > 10 * 60 * 1000){
         const rnd = new Uint32Array(1); crypto.getRandomValues(rnd);
-        const code = String(10000 + (rnd[0] % 90000));
+        const code = String(100000 + (rnd[0] % 900000));  // 6 dígitos
         await env.KV.put('reset:' + user, JSON.stringify({code, at: Date.now(), tries: 0}), {expirationTtl: RESET_TTL_S});
-        for(const id of (cli.cars || [])){
-          try{ const c = await H.getCar(env, id); if(c){ c.log.push({acao: 'Cliente ' + user + ' pediu nova senha (código ' + code + ')', by: 'cliente', when: H.fmt(Date.now()), cls: 'a-rev'}); await H.putCar(env, c); } }catch(e){}
-        }
+        const html = '<div style="font-family:system-ui,Arial,sans-serif;font-size:15px;color:#0d1b17;line-height:1.5">'
+          + '<p>Olá.</p>'
+          + '<p>Seu código para criar uma nova senha no app da Upgrade Lab é:</p>'
+          + '<p style="font-size:30px;font-weight:700;letter-spacing:5px;margin:16px 0;color:#0b7a5f">'+code+'</p>'
+          + '<p>Ele vale por 24 horas e só pode ser usado uma vez. Se você não pediu isso, ignore este e-mail — sua senha continua a mesma.</p>'
+          + '</div>';
+        try{ await H.sendMail(env, user, 'Código para criar nova senha — Upgrade Lab', html); }
+        catch(e){ await env.KV.delete('reset:' + user); return H.json({error:'Não consegui enviar o e-mail agora. Tente de novo em instantes.'}, 502); }
       }
     }
     return H.json({ok: true});
@@ -681,7 +688,7 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
 <div id="v-login" class="card hide">
   <h2>Entrar</h2><p class="sub">Use o login criado quando você vinculou o carro.</p>
   <form onsubmit="return doLogin(event)">
-    <label>Usuário (e-mail ou telefone)</label><input id="lu" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
+    <label>E-mail</label><input id="lu" type="email" autocomplete="username" autocapitalize="none" spellcheck="false">
     <label>Senha</label><input id="lp" type="password" autocomplete="current-password">
     <button class="btn btn-p" id="lb">Entrar</button>
   </form>
@@ -693,11 +700,11 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
 <!-- ESQUECI A SENHA -->
 <div id="v-forgot" class="card hide">
   <h2>Nova senha</h2>
-  <div id="fg1"><p class="sub">Digite o seu usuário. A Upgrade Lab vai receber um código de 5 dígitos e te passar depois de confirmar que é você.</p>
-    <label>Usuário (e-mail ou telefone)</label><input id="fu" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
-    <button class="btn btn-p" id="fb1" onclick="fgRequest()">Pedir código</button></div>
-  <div id="fg2" class="hide"><p class="sub">Pedido enviado. Fale com a Upgrade Lab para receber o <b>código de 5 dígitos</b> e digite abaixo.</p>
-    <label>Código</label><input id="fc" class="code" type="text" inputmode="numeric" maxlength="5" placeholder="00000">
+  <div id="fg1"><p class="sub">Digite o seu e-mail (o mesmo do seu login). Enviaremos um código de 6 dígitos para ele.</p>
+    <label>E-mail</label><input id="fu" type="email" autocomplete="username" autocapitalize="none" spellcheck="false">
+    <button class="btn btn-p" id="fb1" onclick="fgRequest()">Enviar código</button></div>
+  <div id="fg2" class="hide"><p class="sub">Enviamos um <b>código de 6 dígitos</b> para o seu e-mail. Digite-o abaixo (confira também o spam).</p>
+    <label>Código</label><input id="fc" class="code" type="text" inputmode="numeric" maxlength="6" placeholder="000000">
     <button class="btn btn-p" id="fb2" onclick="fgVerify()">Confirmar código</button></div>
   <div id="fg3" class="hide"><p class="sub">Código confirmado. Crie a sua senha nova.</p>
     <label>Nova senha (mín. 8 caracteres)</label><input id="fp1" type="password" autocomplete="new-password">
@@ -713,7 +720,7 @@ select{background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-ra
   <h2>Vincular meu carro</h2><p class="sub">Digite o código que a Upgrade Lab te passou e crie o seu login.</p>
   <form onsubmit="return doPair(event)">
     <label>Código de vínculo</label><input id="pc" class="code" type="text" maxlength="9" placeholder="XXXX-XXXX" autocapitalize="characters" spellcheck="false" oninput="fmtCode(this)">
-    <label>Seu usuário (e-mail ou telefone)</label><input id="pu" type="text" autocomplete="username" autocapitalize="none" spellcheck="false">
+    <label>Seu e-mail (será o seu login)</label><input id="pu" type="email" autocomplete="username" autocapitalize="none" spellcheck="false">
     <label>Crie uma senha (mín. 8 caracteres)</label><input id="pp" type="password" autocomplete="new-password">
     <div class="chk"><input id="pk" type="checkbox"><span>Sou o responsável pelo veículo e autorizo a exibição das câmeras dele neste app. As imagens são transmitidas ao vivo, só quando eu abrir o app, e não são gravadas pela Upgrade Lab.</span></div>
     <button class="btn btn-p" id="pb">Vincular</button>
@@ -1225,9 +1232,9 @@ function wallReset(i){if(!confirm('Voltar ao papel de parede de fábrica da BYD?
 var FG={u:'',rt:''};
 function fgStep(n){[1,2,3].forEach(function(k){$('fg'+k).classList.toggle('hide',k!==n);});$('fe').textContent='';}
 function startForgot(){FG={u:'',rt:''};$('fu').value=$('lu').value||'';$('fc').value='';$('fp1').value='';$('fp2').value='';fgStep(1);show('forgot');}
-function fgRequest(){var u=($('fu').value||'').trim().toLowerCase();if(u.length<3){$('fe').textContent='Digite o seu usuário.';return;}var b=$('fb1');busy(b,true,'Enviando…');
- api('/c/api/reset-request',{user:u}).then(function(){FG.u=u;fgStep(2);}).catch(function(x){$('fe').textContent=x.message;}).then(function(){busy(b,false,'Pedir código');});}
-function fgVerify(){var c=($('fc').value||'').replace(/[^0-9]/g,'');if(c.length!==5){$('fe').textContent='O código tem 5 dígitos.';return;}var b=$('fb2');busy(b,true,'Conferindo…');
+function fgRequest(){var u=($('fu').value||'').trim().toLowerCase();if(u.indexOf('@')<0){$('fe').textContent='Digite o e-mail do seu login.';return;}var b=$('fb1');busy(b,true,'Enviando…');
+ api('/c/api/reset-request',{user:u}).then(function(){FG.u=u;fgStep(2);}).catch(function(x){$('fe').textContent=x.message;}).then(function(){busy(b,false,'Enviar código');});}
+function fgVerify(){var c=($('fc').value||'').replace(/[^0-9]/g,'');if(c.length!==6){$('fe').textContent='O código tem 6 dígitos.';return;}var b=$('fb2');busy(b,true,'Conferindo…');
  api('/c/api/reset-verify',{user:FG.u,code:c}).then(function(r){FG.rt=r.rt;fgStep(3);}).catch(function(x){$('fe').textContent=x.message;}).then(function(){busy(b,false,'Confirmar código');});}
 function fgSet(){var p1=$('fp1').value,p2=$('fp2').value;if(p1.length<8){$('fe').textContent='A senha precisa ter pelo menos 8 caracteres.';return;}if(p1!==p2){$('fe').textContent='As duas senhas não são iguais.';return;}
  var b=$('fb3');busy(b,true,'Salvando…');

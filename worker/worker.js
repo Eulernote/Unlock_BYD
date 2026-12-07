@@ -234,7 +234,7 @@ async function handle(request, env){
     if(!env.SECRET) return json({error:'SECRET não configurado no Worker'}, 500);
 
     // App do cliente (PWA em /c): login próprio, separado do painel. Ver worker/cliente.js.
-    const H = {json, hmacHex, hashPw, getCar, putCar, getSeen, fmt};
+    const H = {json, hmacHex, hashPw, getCar, putCar, getSeen, fmt, sendMail};
     const cres = await handleClient(request, env, p, H);
     if(cres) return cres;
     const wres = await handleCarWs(request, env, p, H);
