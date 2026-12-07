@@ -13,6 +13,14 @@ export { CarHub } from './cliente.js';
 
 const USERS = ['euler', 'luis', 'richard'];
 const FILE_ADMINS = ['euler', 'luis'];
+// E-mails dos administradores — para onde vai o código de redefinição de senha (nunca aparece no painel).
+const ADMIN_EMAILS = {
+  euler: 'eulerfilhogontijodamata@gmail.com',
+  luis: 'luisvinicius.carmo@gmail.com',
+  richard: 'richardfeijojpa@icloud.com'
+};
+const ARESET_TTL_S = 24 * 60 * 60;   // código de nova senha vale 24 h
+const ARESET_MAX_TRIES = 5;
 const PLANS = ['basico', 'intermediario', 'premium'];
 const GROUPS = ['byd_simples', 'byd_google', 'chery', 'geely'];
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12h
@@ -55,6 +63,20 @@ async function verifyToken(secret, token){
   }catch(e){ return null; }
 }
 function cap(u){ return u.charAt(0).toUpperCase() + u.slice(1); }
+function maskEmail(e){ const [a, d] = String(e || '').split('@'); if(!d) return ''; const u = a.length <= 2 ? a[0] + '*' : a[0] + '***' + a[a.length - 1]; return u + '@' + d; }
+// Envio de e-mail via Resend. Precisa do secret RESEND_API_KEY e da var MAIL_FROM (remetente verificado).
+async function sendMail(env, to, subject, html){
+  const key = env.RESEND_API_KEY;
+  if(!key) throw new Error('RESEND_API_KEY ausente');
+  const from = env.MAIL_FROM || 'Upgrade Lab <onboarding@resend.dev>';
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from, to: [to], subject, html })
+  });
+  if(!r.ok){ const t = await r.text().catch(() => ''); throw new Error('resend ' + r.status + ' ' + t.slice(0, 200)); }
+  return true;
+}
 
 /* ---------- util ---------- */
 function json(obj, status){ return new Response(JSON.stringify(obj), {status: status||200, headers:{'content-type':'application/json; charset=utf-8'}}); }
@@ -237,6 +259,60 @@ async function handle(request, env){
       return json({token: token, user: cap(user)});
     }
 
+    // --- recuperar senha do painel: código de uso único enviado por E-MAIL (nunca aparece no painel) ---
+    if(p === '/api/forgot-request' && request.method === 'POST'){
+      const b = await request.json().catch(()=>({}));
+      const user = String(b.user||'').trim().toLowerCase();
+      // resposta sempre "ok" para não revelar se o usuário existe
+      if(USERS.indexOf(user) >= 0 && ADMIN_EMAILS[user]){
+        const prev = await env.KV.get('areset:'+user, {type:'json'});
+        if(!prev || Date.now() - (prev.at||0) > 10*60*1000){  // não gera código novo a cada toque
+          const rnd = new Uint32Array(1); crypto.getRandomValues(rnd);
+          const code = String(100000 + (rnd[0] % 900000));    // 6 dígitos
+          await env.KV.put('areset:'+user, JSON.stringify({code, at: Date.now(), tries: 0}), {expirationTtl: ARESET_TTL_S});
+          const html = '<div style="font-family:system-ui,Arial,sans-serif;font-size:15px;color:#0d1b17;line-height:1.5">'
+            + '<p>Olá, '+cap(user)+'.</p>'
+            + '<p>Seu código para redefinir a senha do Painel de Ativação da Upgrade Lab é:</p>'
+            + '<p style="font-size:30px;font-weight:700;letter-spacing:5px;margin:16px 0;color:#0b7a5f">'+code+'</p>'
+            + '<p>Ele vale por 24 horas e só pode ser usado uma vez. Se você não pediu isso, ignore este e-mail — sua senha continua a mesma.</p>'
+            + '</div>';
+          try{ await sendMail(env, ADMIN_EMAILS[user], 'Código para redefinir sua senha — Upgrade Lab', html); }
+          catch(e){ await env.KV.delete('areset:'+user); return json({error:'Não consegui enviar o e-mail agora. Tente de novo em instantes.'}, 502); }
+        }
+      }
+      return json({ok:true, hint: (USERS.indexOf(user)>=0 && ADMIN_EMAILS[user]) ? maskEmail(ADMIN_EMAILS[user]) : ''});
+    }
+    if(p === '/api/forgot-verify' && request.method === 'POST'){
+      const b = await request.json().catch(()=>({}));
+      const user = String(b.user||'').trim().toLowerCase();
+      const code = String(b.code||'').replace(/\D/g,'');
+      const r = (USERS.indexOf(user)>=0) ? await env.KV.get('areset:'+user, {type:'json'}) : null;
+      if(!r) return json({error:'Código inválido ou expirado. Peça um novo.'}, 400);
+      if(r.code !== code){
+        r.tries = (r.tries||0)+1;
+        if(r.tries >= ARESET_MAX_TRIES){ await env.KV.delete('areset:'+user); return json({error:'Código errado muitas vezes. Peça um novo.'}, 400); }
+        await env.KV.put('areset:'+user, JSON.stringify(r), {expirationTtl: ARESET_TTL_S});
+        return json({error:'Código incorreto. Restam '+(ARESET_MAX_TRIES-r.tries)+' tentativas.'}, 400);
+      }
+      const exp = Date.now() + 15*60*1000;
+      const body = 'ar|'+user+'|'+r.code+'|'+exp;
+      return json({rt: btoa(body)+'.'+(await hmacHex(env.SECRET, body))});
+    }
+    if(p === '/api/forgot-set' && request.method === 'POST'){
+      const b = await request.json().catch(()=>({}));
+      const pass = String(b.pass||'');
+      let user=null, code=null;
+      try{ const parts=String(b.rt||'').split('.'); const body=atob(parts[0]);
+        if(parts.length===2 && parts[1]===await hmacHex(env.SECRET, body)){ const f=body.split('|'); if(f[0]==='ar' && Number(f[3])>Date.now()){ user=f[1]; code=f[2]; } } }catch(e){}
+      if(!user) return json({error:'O tempo para trocar a senha acabou. Comece de novo.'}, 400);
+      const r = await env.KV.get('areset:'+user, {type:'json'});
+      if(!r || r.code!==code) return json({error:'Este código já foi usado. Peça um novo.'}, 400);
+      if(pass.length < 8) return json({error:'A senha precisa ter pelo menos 8 caracteres'}, 400);
+      await env.KV.put('user:'+user, JSON.stringify({hash: await hashPw(env.SECRET, user, pass)}));
+      await env.KV.delete('areset:'+user);
+      return json({ok:true});
+    }
+
     // --- registro / heartbeat do carro (sem login) ---
     if(p === '/api/register' && request.method === 'POST'){
       const b = await request.json().catch(()=>({}));
@@ -404,6 +480,19 @@ async function handle(request, env){
     // --- endpoints do painel (exigem login) ---
     const user = await authUser(env, request);
     { const mres = await handleMonitorStaff(request, env, p, user, H); if(mres) return mres; }
+
+    // --- trocar a própria senha (logado) ---
+    if(p === '/api/change-pass' && request.method === 'POST'){
+      if(!user) return json({error:'unauth'}, 401);
+      const lu = String(user).toLowerCase();
+      const b = await request.json().catch(()=>({}));
+      const cur = String(b.cur||''), nw = String(b.new||'');
+      if(nw.length < 8) return json({error:'A nova senha precisa ter pelo menos 8 caracteres'}, 400);
+      const rec = await env.KV.get('user:'+lu, {type:'json'});
+      if(!rec || rec.hash !== await hashPw(env.SECRET, lu, cur)) return json({error:'Senha atual incorreta'}, 401);
+      await env.KV.put('user:'+lu, JSON.stringify({hash: await hashPw(env.SECRET, lu, nw)}));
+      return json({ok:true});
+    }
 
     // v176: ACESSO REMOTO — o admin troca o código de uso único (gerado pelo cliente) por uma sessão
     if(p === '/api/remote/start' && request.method === 'POST'){
@@ -781,17 +870,29 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 .btn-login:hover{background:#2fd79a}
 @media(max-width:620px){.stats{grid-template-columns:repeat(2,1fr)}.car{flex-wrap:wrap}.car .info{flex-basis:calc(100% - 56px)}.actions{flex-basis:100%;margin-left:0;margin-top:8px;width:100%}.actions .btn{flex:1}.topbar .logo h1{font-size:14px}.frow{flex-wrap:wrap}.frow .fk{flex-basis:100%}}
 </style></head><body>
-<div id="login"><form class="card-login" onsubmit="doLogin(event)">
+<div id="login"><form class="card-login" id="form-login" onsubmit="doLogin(event)">
 <div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04201d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
 <h2>Upgrade Lab</h2><p>Painel de ativação de veículos</p>
 <div class="field"><label>Usuário</label><input id="lu" type="text" placeholder="Digite aqui o seu usuário" autocomplete="off"></div>
 <div class="field"><label>Senha</label><input id="lp" type="password" placeholder="Digite a sua senha" autocomplete="current-password"></div>
 <div id="login-err"></div><button class="btn-login" type="submit">Entrar</button>
+<button type="button" class="btn-ghost" style="margin-top:10px" onclick="showForgot()">Esqueci minha senha</button>
+</form>
+<form class="card-login" id="form-forgot" style="display:none" onsubmit="return forgotSubmit(event)">
+<div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04201d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
+<h2>Recuperar senha</h2>
+<div id="fg-a"><p>Digite seu usuário. Enviaremos um código de uso único para o e-mail cadastrado.</p>
+<div class="field"><label>Usuário</label><input id="fu" type="text" autocomplete="off" autocapitalize="none"></div></div>
+<div id="fg-b" style="display:none"><p id="fg-hint"></p>
+<div class="field"><label>Código recebido por e-mail</label><input id="fc" type="text" inputmode="numeric" autocomplete="one-time-code"></div>
+<div class="field"><label>Nova senha (mín. 8)</label><input id="fp" type="password" autocomplete="new-password"></div></div>
+<div id="fg-err"></div><button class="btn-login" type="submit" id="fg-btn">Enviar código</button>
+<button type="button" class="btn-ghost" style="margin-top:10px" onclick="backToLogin()">Voltar ao login</button>
 </form></div>
 <div class="wrap">
 <div class="topbar"><div class="logo"><div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04201d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
 <div><h1>Painel de Ativação</h1><span>Upgrade Lab</span></div></div><div class="spacer"></div>
-<div class="userbox"><button class="btn-ghost" id="cat-btn" style="display:none" onclick="openCat()">Loja</button><button class="btn-ghost" id="files-btn" style="display:none" onclick="openFiles()">Armazenamento</button><div class="av" id="whoav"></div><div class="nm" id="whoami"></div><button class="btn-ghost" onclick="logout()">Sair</button></div></div>
+<div class="userbox"><button class="btn-ghost" id="cat-btn" style="display:none" onclick="openCat()">Loja</button><button class="btn-ghost" id="files-btn" style="display:none" onclick="openFiles()">Armazenamento</button><div class="av" id="whoav"></div><div class="nm" id="whoami"></div><button class="btn-ghost" onclick="trocarSenha()">Trocar senha</button><button class="btn-ghost" onclick="logout()">Sair</button></div></div>
 <div class="stats"><div class="stat"><div class="n" id="s-total">0</div><div class="l">Veículos</div></div>
 <div class="stat pend"><div class="n" id="s-pend">0</div><div class="l">Pendentes</div></div>
 <div class="stat act"><div class="n" id="s-act">0</div><div class="l">Ativos</div></div>
@@ -1457,6 +1558,32 @@ function doLogin(e){e.preventDefault();var u=(document.getElementById('lu').valu
 function doLogout(){TOKEN=null;currentUser=null;try{localStorage.removeItem('ubyd_token');localStorage.removeItem('ubyd_user');}catch(e){}
  document.getElementById('lu').value='';document.getElementById('lp').value='';document.getElementById('login-err').textContent='';document.getElementById('login').style.display='flex';}
 function logout(){doLogout();}
+function showForgot(){document.getElementById('form-login').style.display='none';document.getElementById('form-forgot').style.display='';document.getElementById('fg-a').style.display='';document.getElementById('fg-b').style.display='none';document.getElementById('fg-btn').textContent='Enviar código';document.getElementById('fg-err').textContent='';document.getElementById('fu').value='';document.getElementById('fc').value='';document.getElementById('fp').value='';window._fgPhase='a';}
+function backToLogin(){document.getElementById('form-forgot').style.display='none';document.getElementById('form-login').style.display='';}
+function forgotSubmit(e){e.preventDefault();var err=document.getElementById('fg-err');err.style.color='';err.textContent='';var btn=document.getElementById('fg-btn');
+ if(window._fgPhase!=='b'){var u=(document.getElementById('fu').value||'').trim();if(!u){err.textContent='Digite o usuário.';return false;}
+  btn.textContent='Enviando…';
+  fetch('/api/forgot-request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:u})}).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});}).then(function(res){
+   if(!res.ok){err.textContent=(res.j&&res.j.error)||'Falha. Tente de novo.';btn.textContent='Enviar código';return;}
+   window._fgUser=u;window._fgPhase='b';document.getElementById('fg-a').style.display='none';document.getElementById('fg-b').style.display='';
+   document.getElementById('fg-hint').textContent='Enviamos um código para '+((res.j&&res.j.hint)||'o e-mail cadastrado')+'. Ele vale 24 h e só pode ser usado uma vez.';
+   btn.textContent='Salvar nova senha';
+  }).catch(function(){err.textContent='Falha de conexão.';btn.textContent='Enviar código';});
+  return false;}
+ var code=(document.getElementById('fc').value||'').replace(/\\D/g,'');var pass=document.getElementById('fp').value||'';
+ if(code.length<4){err.textContent='Digite o código recebido.';return false;}
+ if(pass.length<8){err.textContent='A nova senha precisa ter pelo menos 8 caracteres.';return false;}
+ btn.textContent='Salvando…';
+ fetch('/api/forgot-verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({user:window._fgUser,code:code})}).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});}).then(function(res){
+  if(!res.ok){err.textContent=(res.j&&res.j.error)||'Código inválido.';btn.textContent='Salvar nova senha';return;}
+  fetch('/api/forgot-set',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({rt:res.j.rt,pass:pass})}).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});}).then(function(res2){
+   if(!res2.ok){err.textContent=(res2.j&&res2.j.error)||'Não consegui salvar.';btn.textContent='Salvar nova senha';return;}
+   backToLogin();var le=document.getElementById('login-err');le.style.color='#2bd67b';le.textContent='Senha alterada! Entre com a nova senha.';document.getElementById('lu').value=window._fgUser;
+  }).catch(function(){err.textContent='Falha de conexão.';btn.textContent='Salvar nova senha';});
+ }).catch(function(){err.textContent='Falha de conexão.';btn.textContent='Salvar nova senha';});
+ return false;}
+function trocarSenha(){var cur=prompt('Senha atual:');if(cur==null)return;var nw=prompt('Nova senha (mín. 8 caracteres):');if(nw==null)return;if((nw||'').length<8){toast('A nova senha precisa ter 8+ caracteres.');return;}
+ api('/api/change-pass',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cur:cur,new:nw})}).then(function(r){return r.json().then(function(j){return{ok:r.ok,j:j};});}).then(function(res){toast(res.ok?'Senha alterada ✓':((res.j&&res.j.error)||'Falha'));}).catch(function(){toast('Falha de conexão.');});}
 if(TOKEN){setWho();document.getElementById('login').style.display='none';loadCars();}
 render();
 </script><script>${TELE_UI_JS}</script></body></html>`;
