@@ -68,7 +68,7 @@ function maskEmail(e){ const [a, d] = String(e || '').split('@'); if(!d) return 
 async function sendMail(env, to, subject, html){
   const key = env.RESEND_API_KEY;
   if(!key) throw new Error('RESEND_API_KEY ausente');
-  const from = env.MAIL_FROM || 'Upgrade Lab <onboarding@resend.dev>';
+  const from = env.MAIL_FROM || 'Upgrade Lab <nao-responda@upgradelab.com.br>';
   const r = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { 'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json' },
