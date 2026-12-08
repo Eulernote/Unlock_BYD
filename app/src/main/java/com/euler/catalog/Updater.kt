@@ -154,7 +154,15 @@ object Updater {
         }
     }
 
+    // Modo Técnico (v187): tenta baixar do celular do técnico (rewrite) e cai no R2 se não achar.
     private fun download(urlStr: String, dest: File): Boolean {
+        val primary = TecMode.rewrite(urlStr)
+        if (downloadRaw(primary, dest)) return true
+        if (primary != urlStr) return downloadRaw(urlStr, dest)
+        return false
+    }
+
+    private fun downloadRaw(urlStr: String, dest: File): Boolean {
         var url = urlStr; var redirects = 0
         while (redirects < 6) {
             val c = (URL(url).openConnection() as HttpURLConnection).apply { instanceFollowRedirects = false; connectTimeout = 15000; readTimeout = 300000 }

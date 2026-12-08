@@ -154,6 +154,20 @@
                 android:value="Gravação das câmeras do veículo, a pedido do proprietário" />
         </service>
 
+        <!-- Modo Técnico (v187): tela e servidor local que manda os apps pro carro pela rede do hotspot. -->
+        <activity
+            android:name=".TecActivity"
+            android:exported="false"
+            android:label="Modo Técnico" />
+        <service
+            android:name=".TecServerService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Servidor local para enviar os apps ao veículo pela rede do técnico" />
+        </service>
+
         <!-- Teste de câmeras (menu escondido): só descoberta, sem transmissão. -->
         <activity
             android:name=".CameraTestActivity"

@@ -26,6 +26,14 @@ object Store {
     const val CATALOG_URL = "$SERVER/catalog.json"
     const val SELF_VERSION_URL = "$SERVER/app_version.json"
 
+    /** Catálogo: no Modo Técnico (v187) tenta o celular do técnico e cai no R2 se não achar. */
+    fun catalogJson(): String? {
+        val r = TecMode.rewrite(CATALOG_URL)
+        val j = httpGet(r)
+        if (j != null) return j
+        return if (r != CATALOG_URL) httpGet(CATALOG_URL) else null
+    }
+
     /** versionCode instalado deste app (enviado no heartbeat pro painel). */
     fun ownVersionCode(ctx: Context): Int = try {
         val pi = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
@@ -92,7 +100,7 @@ object Store {
     fun catalogApps(): List<CatApp> {
         val out = ArrayList<CatApp>()
         try {
-            val arr = JSONObject(httpGet(CATALOG_URL) ?: return out).optJSONArray("apps") ?: return out
+            val arr = JSONObject(catalogJson() ?: return out).optJSONArray("apps") ?: return out
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val p = o.optString("package").trim(); val u = o.optString("url").trim()
@@ -253,7 +261,7 @@ object Store {
     /** Pacotes listados no catálogo (os apps da loja). Não inclui o instalador do Android (entrada com lock_url). */
     fun catalogPackages(): List<String> {
         return try {
-            val json = httpGet(CATALOG_URL) ?: return emptyList()
+            val json = catalogJson() ?: return emptyList()
             val arr = JSONObject(json).optJSONArray("apps") ?: return emptyList()
             val out = ArrayList<String>()
             for (i in 0 until arr.length()) {
@@ -270,7 +278,7 @@ object Store {
     data class InstallerSwap(val pkg: String, val unlockUrl: String, val lockUrl: String)
     fun installerSwap(): InstallerSwap? {
         return try {
-            val arr = JSONObject(httpGet(CATALOG_URL) ?: return null).optJSONArray("apps") ?: return null
+            val arr = JSONObject(catalogJson() ?: return null).optJSONArray("apps") ?: return null
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
                 val lock = o.optString("lock_url").trim()

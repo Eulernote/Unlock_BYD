@@ -573,6 +573,7 @@ class MainActivity : Activity() {
             },
             "ADAS: testar códigos p/ esconder (Shark)" to { showAdasTestMenu() },
             "Liberar ADB (menu de depuração BYD)" to { openBydDevTools() },
+            "📲 Modo Técnico (mandar apps pelo celular)" to { startActivity(Intent(this, TecActivity::class.java)); Unit },
             "Início automático (religar / diagnóstico)" to { showAutostart() },
             "Diagnóstico do cluster" to {
                 toast("Rodando diagnóstico…")
@@ -993,7 +994,7 @@ class MainActivity : Activity() {
         container.addView(headerView("Loja do veículo"))
         container.addView(tv("Carregando apps…", 14f, MUTED).apply { setPadding(0, dp(12), 0, 0) })
         Thread {
-            val entries = try { parseCatalog(Store.httpGet(Store.CATALOG_URL) ?: "") } catch (e: Exception) { null }
+            val entries = try { parseCatalog(Store.catalogJson() ?: "") } catch (e: Exception) { null }
             val sv = Store.selfVersion()
             runOnUiThread {
                 selfLatestVc = sv.first; selfUrl = sv.second; renderCatalog(entries)
@@ -1449,7 +1450,16 @@ class MainActivity : Activity() {
         processNext()
     }
 
+    // Modo Técnico (v187): tenta baixar do celular do técnico (rewrite) e cai no R2 se não achar.
     private fun download(urlStr: String, dest: File, cancel: () -> Boolean = { false }, onProgress: (Int, Long) -> Unit): Boolean {
+        val primary = TecMode.rewrite(urlStr)
+        if (downloadRaw(primary, dest, cancel, onProgress)) return true
+        if (cancel()) return false
+        if (primary != urlStr) return downloadRaw(urlStr, dest, cancel, onProgress)
+        return false
+    }
+
+    private fun downloadRaw(urlStr: String, dest: File, cancel: () -> Boolean = { false }, onProgress: (Int, Long) -> Unit): Boolean {
         var url = urlStr; var redirects = 0
         while (redirects < 6) {
             if (cancel()) return false
@@ -1479,6 +1489,13 @@ class MainActivity : Activity() {
     }
 
     private fun downloadBytes(urlStr: String): ByteArray? {
+        val primary = TecMode.rewrite(urlStr)
+        downloadBytesRaw(primary)?.let { return it }
+        if (primary != urlStr) return downloadBytesRaw(urlStr)
+        return null
+    }
+
+    private fun downloadBytesRaw(urlStr: String): ByteArray? {
         var url = urlStr; var redirects = 0
         while (redirects < 6) {
             val c = (URL(url).openConnection() as HttpURLConnection).apply { instanceFollowRedirects = false; connectTimeout = 12000; readTimeout = 20000 }

@@ -13,6 +13,8 @@ class UbydApp : Application() {
         super.onCreate()
         // Relatório de falhas: grava o erro antes do app morrer e manda ao painel na próxima abertura.
         CrashReport.install(this)
+        // Modo Técnico (v187): restaura a base ativa (celular do técnico) se estiver ligado neste carro.
+        try { TecMode.init(this) } catch (_: Throwable) {}
         try { KeepAliveJob.schedule(this) } catch (_: Throwable) {}
     }
 }
