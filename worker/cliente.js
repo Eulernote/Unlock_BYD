@@ -774,7 +774,17 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
       '<div class="chips" id="cams-'+i+'"></div>'+
       '<button class="cb mic" id="mic-'+i+'" onclick="toggleMic('+i+')">🎤 Ouvir o carro</button>'+
       (DIAG?'<div class="dot" style="margin-top:8px">Resolução (teste): <select id="sz-'+i+'" onchange="pickCam('+i+',null)"><option value="auto">Padrão (720x576)</option><option>1280x720</option><option>1920x1080</option><option>1280x960</option><option>720x576</option><option>720x480</option><option>5120x960</option></select> Codec: <select id="cd-'+i+'" onchange="restartLive('+i+')"><option value="auto">H264 (padrão)</option><option>VP8</option></select></div>':'')+
-      '<button class="btn btn-p" id="pb-'+i+'" onclick="toggleLive('+i+')">▶ Ver ao vivo</button>')
+      '<button class="btn btn-p" id="pb-'+i+'" onclick="toggleLive('+i+')">▶ Ver ao vivo</button>'+
+      '<div id="rec-'+i+'" style="margin-top:16px;border-top:1px solid var(--bd);padding-top:14px">'+
+        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px"><b style="font-size:14px">Gravações</b><span id="recst-'+i+'" style="font-size:12px;color:var(--mu)">—</span></div>'+
+        '<label style="display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--s2);border:1px solid var(--bd);border-radius:10px;padding:11px 12px"><span style="font-size:13px">Gravar com o carro ligado<br><span style="color:var(--mu);font-size:11.5px">contínuo, estilo dashcam</span></span><input type="checkbox" id="recon-'+i+'" onchange="recToggle('+i+',this.checked)" style="width:20px;height:20px;flex:0 0 auto"></label>'+
+        '<div style="font-size:12px;color:var(--mu);margin:12px 0 6px">Qualidade</div>'+
+        '<div id="recq-'+i+'" style="display:flex;gap:5px"><button type="button" onclick="recQ('+i+',0)">Econômica</button><button type="button" onclick="recQ('+i+',1)">Alta</button><button type="button" onclick="recQ('+i+',2)">Máxima</button></div>'+
+        '<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--mu);margin:14px 0 6px"><span>Armazenamento no carro</span><span id="recgbv-'+i+'">16 GB</span></div>'+
+        '<input type="range" min="2" max="128" step="2" value="16" id="recgb-'+i+'" style="width:100%" oninput="recGbLbl('+i+',this.value)" onchange="recGb('+i+',this.value)">'+
+        '<div style="font-size:11.5px;color:var(--mu);margin-top:10px;line-height:1.5">Ao encher, apaga o clipe mais antigo. Assistir e baixar as gravações aqui pelo painel chega na próxima atualização.</div>'+
+        '<div id="recmsg-'+i+'" style="min-height:14px;margin-top:6px;font-size:12.5px"></div>'+
+      '</div>')
      :'<div class="live"><div class="ov">📷 As câmeras não estão liberadas para este carro.</div></div>';
 
    var painel = (c.bat?teleAlert(c.bat,c.bat.vig):'')+
@@ -916,6 +926,7 @@ function tab(i,name){var ns=['pa','cam','ct','pc','rv'];var tb=$('tb-'+i);if(tb)
  ns.forEach(function(n){var p=$('pn-'+i+'-'+n);if(p)p.classList.toggle('hide',n!==name);});
  if(name!=='cam'&&LIVE&&LIVE.i===i)stopLive('Transmissão encerrada.');
  if(name==='pa'){ensureHist(i);var M=LMAPS[i];if(M&&M.map)setTimeout(function(){try{M.map.invalidateSize();}catch(e){}},120);}
+ if(name==='cam'){try{recRefresh(i);}catch(e){}}
  if(name==='pc')loadTrips(i);}
 function ensureHist(i){var el=$('bat-'+i),c=CARS[i];if(!el||!c||el._w)return;
  el._w=teleWidget(el,function(h){return api('/c/api/tele?car='+encodeURIComponent(c.id)+'&h='+h);},{noAlert:true});}
@@ -1127,15 +1138,29 @@ function openConsumo(i){var c=CARS[i];if(!c)return;try{closeConsumo();}catch(e){
  ws.onerror=function(){if(CONSUMO===L&&b)b.innerHTML='<div style="color:var(--am);font-size:13px;margin:8px 0">Sem conexão com o servidor.</div>';};
  L.timer=setInterval(ask,2000);}
 function closeConsumo(){var L=CONSUMO;if(!L)return;CONSUMO=null;clearInterval(L.timer);try{L.ws.close();}catch(e){}var b=$('consumo-'+L.i);if(b)b.innerHTML='';}
-function sendCarCmd(i,cmd,elId,okMsg){var c=CARS[i];if(!c)return;var st=elId?$(elId):null;if(st){st.innerHTML='<div style="color:var(--mu);font-size:13px;margin-bottom:10px">⏳ Enviando ao carro…</div>';}
+function sendCarCmd(i,cmd,elId,okMsg,n){var c=CARS[i];if(!c)return;var st=elId?$(elId):null;if(st){st.innerHTML='<div style="color:var(--mu);font-size:13px;margin-bottom:10px">⏳ Enviando ao carro…</div>';}
  var done=false,ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));
  var end=function(t,ok){if(done)return;done=true;clearTimeout(to);if(st)st.innerHTML='<div style="color:'+(ok?'var(--gr)':'var(--am)')+';font-size:13px;margin-bottom:10px">'+t+'</div>';try{ws.close();}catch(e){}};
  var to=setTimeout(function(){end('✕ O carro não respondeu. Tente de novo.',false);},30000);
  ws.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
-  if(m.t==='hello'){if(!m.online)end('✕ O carro está desligado da internet agora.',false);else ws.send(JSON.stringify({t:'ctl',cmd:cmd,n:0}));}
+  if(m.t==='hello'){if(!m.online)end('✕ O carro está desligado da internet agora.',false);else ws.send(JSON.stringify({t:'ctl',cmd:cmd,n:n||0}));}
   else if(m.t==='ctlres')end(m.ok?('✓ '+(okMsg||'Feito')):('✕ '+(m.msg||'Não funcionou neste carro')),m.ok);
   else if(m.t==='offline')end('✕ O carro está desligado da internet agora.',false);};
  ws.onerror=function(){end('✕ Sem conexão com o servidor.',false);};}
+/* Gravações (v189): controla o RecCam no carro pelo painel. */
+function recGbLbl(i,v){var e=$('recgbv-'+i);if(e)e.textContent=Math.round(v)+' GB';}
+function recActiveQ(i,n){var box=$('recq-'+i);if(!box)return;var bs=box.getElementsByTagName('button');for(var k=0;k<bs.length;k++){bs[k].style.cssText='flex:1;padding:7px;border-radius:7px;font-size:12px;cursor:pointer;'+(k===n?'background:var(--ac);color:#04201D;font-weight:600;border:1px solid var(--ac)':'background:transparent;color:var(--mu);border:1px solid var(--bd)');}}
+function recToggle(i,on){sendCarCmd(i,on?'rec_on':'rec_off','recmsg-'+i,on?'Gravação ligada.':'Gravação desligada.');}
+function recQ(i,n){recActiveQ(i,n);sendCarCmd(i,'rec_q','recmsg-'+i,'Qualidade atualizada.',n);}
+function recGb(i,v){sendCarCmd(i,'rec_gb','recmsg-'+i,'Armazenamento atualizado.',Math.round(v));}
+function recRefresh(i){var c=CARS[i];if(!c)return;recActiveQ(i,0);var s=$('recst-'+i);if(s)s.textContent='carregando…';
+ var ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));var done=false;
+ var to=setTimeout(function(){if(!done&&s)s.textContent='';try{ws.close();}catch(e){}},12000);
+ ws.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
+  if(m.t==='hello'){if(!m.online){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}return;}ws.send(JSON.stringify({t:'ctl',cmd:'rec_get',n:0}));}
+  else if(m.t==='ctlres'){done=true;clearTimeout(to);try{var j=JSON.parse(m.msg);var cb=$('recon-'+i);if(cb)cb.checked=!!j.on;recActiveQ(i,j.q==='MAXIMA'?2:(j.q==='ALTA'?1:0));var gb=$('recgb-'+i);if(gb)gb.value=j.gb;recGbLbl(i,j.gb);if(s)s.textContent=j.running?('gravando · '+(j.clips||0)+' clipes · '+(j.mb||0)+' MB'):'parada';}catch(x){if(s)s.textContent='';}try{ws.close();}catch(e){}}
+  else if(m.t==='offline'){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}}};
+ ws.onerror=function(){if(s)s.textContent='';try{ws.close();}catch(e){}};}
 function enterReview(i){if(!confirm('Entrar no modo revisão? Os seus apps somem da central e o papel de parede volta ao padrão da BYD até você encerrar.'))return;sendCarCmd(i,'review_on','revst-'+i,'Modo revisão ligado no carro.');}
 function exitReview(i){sendCarCmd(i,'review_off','revst-'+i,'Modo revisão desligado — apps e papel de parede de volta.');}
 function openAdv(i){askBox('⚠️ Atenção','Esse menu altera funções vitais do aplicativo. Use com cuidado para não desconfigurar o app do seu carro.','Entendi, abrir','Voltar',function(){$('revm-'+i).classList.add('hide');$('reva-'+i).classList.remove('hide');});}

@@ -227,16 +227,17 @@ export class CarHub {
     if(a.role === 'viewer'){
       const car = this.car();
       if(m.t === 'ctl'){
-        // Controles do carro: só se liberados no painel, e só comandos conhecidos.
-        if(!a.ctl) return send(ws, {t: 'ctlres', ok: false, msg: 'Controles não liberados para este carro'});
-        if(!car) return send(ws, {t: 'offline'});
         const cmd = String(m.cmd || ''), n = Math.round(Number(m.n));
+        // Gravação das câmeras (rec_*): liberada com permissão de CÂMERA; o resto exige Controles.
+        const isRec = cmd.indexOf('rec_') === 0;
+        if(!a.ctl && !(isRec && a.cam)) return send(ws, {t: 'ctlres', ok: false, msg: isRec ? 'Câmeras não liberadas para este carro' : 'Controles não liberados para este carro'});
+        if(!car) return send(ws, {t: 'offline'});
         const ok = {lock:1, unlock:1, flash:1, find:1, ac_on:1, ac_off:1, car_on:1, car_off:1, mic_reset:1, reboot_unit:1,
                     review_on:1, review_off:1, wallpaper:1, wallpaper_reset:1, perms_repair:1, loc_fix:1,
-                    stats:1,
-                    win_open:1, win_close:1, win_stop:1, win_vent:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3);
+                    stats:1, rec_on:1, rec_off:1, rec_get:1,
+                    win_open:1, win_close:1, win_stop:1, win_vent:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3) || (cmd === 'rec_q' && n >= 0 && n <= 2) || (cmd === 'rec_gb' && n >= 1 && n <= 512);
         if(!ok) return send(ws, {t: 'ctlres', ok: false, msg: 'comando inválido'});
-        return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win') ? n : 0});
+        return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win' || cmd === 'rec_q' || cmd === 'rec_gb') ? n : 0});
       }
       // v176: ACESSO REMOTO (só sessões abertas pelo painel de administrador com o código do cliente)
       if(a.remote){
