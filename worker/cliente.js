@@ -1123,6 +1123,7 @@ function closeTripDet(){var o=$('tripdet');if(o)o.remove();}
 /* envia um comando ao carro pelo canal ao vivo (mesma via dos controles) e mostra o resultado */
 var CONSUMO=null;
 var RECX=null;
+var RECCLIPS={};
 function bar(label,val,txt,pct,col){return '<div style="margin-bottom:11px"><div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:5px"><span>'+label+'</span><span style="color:var(--mu)">'+txt+'</span></div><div style="height:6px;background:var(--s2);border-radius:20px;overflow:hidden"><div style="width:'+pct+'%;height:100%;background:'+col+';border-radius:20px"></div></div></div>';}
 function renderStats(i,d){var b=$('consumo-'+i);if(!b)return;var h='<div class="card" style="margin:8px 0 0"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><b style="font-size:14px">Consumo do veículo</b><button class="link" style="margin:0" onclick="closeConsumo()">Fechar</button></div>';
  if(d.cpu!=null)h+=bar('🧠 Processador',d.cpu,d.cpu+'%',Math.min(100,d.cpu),d.cpu>85?'#e05555':'#2bd67b');
@@ -1174,15 +1175,15 @@ function recLoadList(i){var c=CARS[i];if(!c)return;var box=$('reclist-'+i);if(bo
  ws.onerror=function(){if(!done&&box)box.innerHTML='<div style="color:var(--am)">✕ Sem conexão.</div>';try{ws.close();}catch(e){}};}
 function recRenderList(i,m){var box=$('reclist-'+i);if(!box)return;if(m.err){box.innerHTML='<div style="color:var(--am)">✕ '+esc(m.err)+'</div>';return;}
  var days=m.days||[];if(!days.length){box.innerHTML='<div style="color:var(--mu)">Nenhuma gravação ainda. Ligue a gravação acima e deixe o carro ligado.</div>';return;}
- var h='';for(var d=0;d<days.length;d++){var day=days[d];h+='<div style="margin:10px 0 2px;color:var(--tx);font-weight:600">'+esc(day.day)+'</div>';
-  var cl=day.clips||[];for(var k=0;k<cl.length;k++){var f=cl[k];
+ RECCLIPS[i]=[];var h='';for(var d=0;d<days.length;d++){var day=days[d];h+='<div style="margin:10px 0 2px;color:var(--tx);font-weight:600">'+esc(day.day)+'</div>';
+  var cl=day.clips||[];for(var k=0;k<cl.length;k++){var f=cl[k];var idx=RECCLIPS[i].length;RECCLIPS[i].push(f.f);
    h+='<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--bd)">'+
      '<span style="flex:1">'+esc(f.t)+' · '+f.mb+' MB</span>'+
-     '<button title="Assistir" style="background:none;border:none;color:var(--ac);cursor:pointer;font-size:17px" onclick="recGet('+i+',\''+esc(f.f)+'\',\'play\')">▶</button>'+
-     '<button title="Baixar" style="background:none;border:none;color:var(--ac);cursor:pointer;font-size:17px" onclick="recGet('+i+',\''+esc(f.f)+'\',\'down\')">⭳</button>'+
+     '<button title="Assistir" style="background:none;border:none;color:var(--ac);cursor:pointer;font-size:17px" onclick="recGet('+i+','+idx+',0)">▶</button>'+
+     '<button title="Baixar" style="background:none;border:none;color:var(--ac);cursor:pointer;font-size:17px" onclick="recGet('+i+','+idx+',1)">⭳</button>'+
     '</div>';}}
  box.innerHTML=h;}
-function recGet(i,f,mode){var c=CARS[i];if(!c)return;recModalClose();recModal('<div style="color:var(--mu)">⏳ Preparando… 0%</div>');
+function recGet(i,idx,mode){var c=CARS[i];if(!c)return;var f=(RECCLIPS[i]||[])[idx];if(!f)return;var down=(mode===1||mode==='down');recModalClose();recModal('<div style="color:var(--mu)">⏳ Preparando… 0%</div>');
  var ws=recWS(c);RECX={ws:ws};var chunks=null,name='gravacao.mp4',nchunks=0,got=0,done=false;
  var fail=function(t){if(done)return;done=true;recModal('<div style="color:var(--am)">✕ '+esc(t)+'</div>');try{ws.close();}catch(e){}if(RECX&&RECX.ws===ws)RECX=null;};
  var to=setTimeout(function(){fail('O carro não respondeu.');},30000);
@@ -1190,14 +1191,14 @@ function recGet(i,f,mode){var c=CARS[i];if(!c)return;recModalClose();recModal('<
   if(m.t==='hello'){if(!m.online){fail('O carro está offline.');return;}ws.send(JSON.stringify({t:'recfetch',f:f}));}
   else if(m.t==='recmeta'){clearTimeout(to);if(m.err){fail(m.err);return;}name=m.name||name;nchunks=m.chunks||0;chunks=new Array(nchunks);}
   else if(m.t==='recchunk'){if(!chunks)return;chunks[m.seq]=m.d;got++;try{ws.send(JSON.stringify({t:'recack',seq:m.seq}));}catch(e){}
-    recModal('<div style="color:var(--mu)">⏳ '+(mode==='down'?'Baixando':'Carregando')+'… '+Math.round(got*100/(nchunks||1))+'%</div>');
-    if(m.last||got>=nchunks){done=true;try{ws.close();}catch(e){}if(RECX&&RECX.ws===ws)RECX=null;recAssemble(chunks,name,mode);}}
+    recModal('<div style="color:var(--mu)">⏳ '+(down?'Baixando':'Carregando')+'… '+Math.round(got*100/(nchunks||1))+'%</div>');
+    if(m.last||got>=nchunks){done=true;try{ws.close();}catch(e){}if(RECX&&RECX.ws===ws)RECX=null;recAssemble(chunks,name,down);}}
   else if(m.t==='offline'){fail('O carro está offline.');}};
  ws.onerror=function(){fail('Sem conexão.');};}
-function recAssemble(chunks,name,mode){try{
+function recAssemble(chunks,name,down){try{
   var parts=[];for(var k=0;k<chunks.length;k++){var s=chunks[k]||'';var b=atob(s);var u=new Uint8Array(b.length);for(var j=0;j<b.length;j++)u[j]=b.charCodeAt(j);parts.push(u);}
   var blob=new Blob(parts,{type:'video/mp4'});var url=URL.createObjectURL(blob);
-  if(mode==='down'){var a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},60000);recModal('<div style="color:var(--gr)">✓ Baixado: '+esc(name)+'</div>');setTimeout(recModalClose,2500);}
+  if(down){var a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(url);},60000);recModal('<div style="color:var(--gr)">✓ Baixado: '+esc(name)+'</div>');setTimeout(recModalClose,2500);}
   else{recModal('<video src="'+url+'" controls autoplay playsinline style="width:100%;border-radius:10px;background:#000;max-height:70vh"></video>');}
  }catch(e){recModal('<div style="color:var(--am)">✕ Falha ao montar o vídeo.</div>');}}
 function recModal(html){var m=$('recmodal');if(!m){m=document.createElement('div');m.id='recmodal';m.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;z-index:9999;padding:16px';m.onclick=function(e){if(e.target===m)recModalClose();};document.body.appendChild(m);}
