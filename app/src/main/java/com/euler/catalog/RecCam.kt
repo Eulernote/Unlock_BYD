@@ -85,6 +85,7 @@ object RecCam {
     private data class Quad(val fonte: Int, val u0: Float, val u1: Float, val slot: Slot)
 
     @Volatile private var running = false
+    @Volatile private var solo = false   // 1 câmera só → tela cheia (sem 2x2 com quadrantes pretos)
     @Volatile var status = "parado"; private set
     @Volatile var lastError = ""; private set
     @Volatile private var clips = 0
@@ -126,7 +127,14 @@ object RecCam {
 
     /** Status compacto para o painel do cliente (rec_get). */
     fun statusJson(ctx: Context): String {
-        val mb = try { dirSize(recRoot(ctx, "ligado")) / (1024 * 1024) } catch (_: Throwable) { 0L }
+        val root = recRoot(ctx, "ligado")
+        val mb = try { dirSize(root) / (1024 * 1024) } catch (_: Throwable) { 0L }
+        var freeMb = 0L; var totalMb = 0L
+        try {
+            val sf = android.os.StatFs(root.absolutePath)
+            freeMb = sf.availableBytes / (1024 * 1024)
+            totalMb = sf.totalBytes / (1024 * 1024)
+        } catch (_: Throwable) {}
         return org.json.JSONObject()
             .put("on", Store.recOn(ctx))
             .put("running", running)
@@ -134,6 +142,8 @@ object RecCam {
             .put("gb", Store.recBudgetGb(ctx))
             .put("clips", clips)
             .put("mb", mb)
+            .put("freeMb", freeMb)
+            .put("totalMb", totalMb)
             .put("fonte", modoFonte)
             .toString()
     }
@@ -225,7 +235,7 @@ object RecCam {
     // ---------------- descoberta das fontes ----------------
 
     private fun descobrirFontes() {
-        fontes.clear(); quads.clear()
+        fontes.clear(); quads.clear(); solo = false
         val cls = bydClass("android.hardware.AVMCamera") ?: throw IllegalStateException("este carro não tem a câmera da BYD (AVMCamera)")
         avmCls = cls
         val pano = PANO_ORDER.firstOrNull { cameraId(it) >= 0 }
@@ -290,6 +300,14 @@ object RecCam {
             } catch (_: Throwable) {}
         }
         if (abertas == 0) throw IllegalStateException("não consegui abrir nenhuma câmera (fonte: $modoFonte)")
+        // 1 câmera só (ex.: Dolphin Mini GL): grava a câmera inteira, não num canto com 3 quadrantes pretos.
+        val abertasIdx = fontes.withIndex().filter { it.value.avm != null }.map { it.index }
+        if (modoFonte.startsWith("4 câmeras") && abertasIdx.size == 1) {
+            val idx = abertasIdx[0]
+            quads.clear(); quads.add(Quad(idx, 0f, 1f, SLOTS[0]))
+            solo = true
+            modoFonte = "1 câmera [" + fontes[idx].tag + "#" + fontes[idx].id + "] (tela cheia)"
+        }
     }
 
     private fun fecharAvm(o: Any) {
@@ -361,7 +379,8 @@ object RecCam {
             val f = fontes.getOrNull(q.fonte) ?: continue
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, f.oesTex)
             GLES20.glUniformMatrix4fv(uST, 1, false, f.mtx, 0)
-            GLES20.glViewport(q.slot.qx * halfW, (1 - q.slot.qy) * halfH, halfW, halfH)
+            if (solo) GLES20.glViewport(0, 0, OUT_W, OUT_H)
+            else GLES20.glViewport(q.slot.qx * halfW, (1 - q.slot.qy) * halfH, halfW, halfH)
             val tb = texBufCache[q.slot.nome]!!; tb.position(0)
             GLES20.glEnableVertexAttribArray(aTex)
             GLES20.glVertexAttribPointer(aTex, 4, GLES20.GL_FLOAT, false, 0, tb)
@@ -521,12 +540,7 @@ object RecCam {
 
     // ---------------- reflexão BYD ----------------
 
-    private fun bydClass(name: String): Class<*>? {
-        try { return Class.forName(name) } catch (_: Throwable) {}
-        val jar = File("/system/framework/bmmcamera.jar")
-        if (!jar.exists()) return null
-        return try { Class.forName(name, true, dalvik.system.PathClassLoader(jar.absolutePath, RecCam::class.java.classLoader)) } catch (_: Throwable) { null }
-    }
+    private fun bydClass(name: String): Class<*>? = BydCam.klass(name)
 
     private fun method(cls: Class<*>, name: String, argc: Int): Method? =
         (cls.methods + cls.declaredMethods).firstOrNull { it.name == name && it.parameterTypes.size == argc }?.also { it.isAccessible = true }
@@ -540,7 +554,8 @@ object RecCam {
 
     private fun instanciarAvm(cls: Class<*>, id: Int): Any? {
         val ctx = appCtx
-        val tentativas: List<Pair<Array<Class<*>>, Array<Any?>>> = buildList {
+        // 1) assinaturas conhecidas, na ordem que já funciona no DiLink3/DiLink5 (não mexe nos carros atuais)
+        val conhecidas: List<Pair<Array<Class<*>>, Array<Any?>>> = buildList {
             add(arrayOf<Class<*>>(Int::class.javaPrimitiveType!!) to arrayOf<Any?>(id))
             add(arrayOf<Class<*>>() to arrayOf<Any?>())
             add(arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!) to arrayOf<Any?>(id, 0))
@@ -549,9 +564,29 @@ object RecCam {
                 add(arrayOf<Class<*>>(Context::class.java, Int::class.javaPrimitiveType!!) to arrayOf<Any?>(ctx, id))
             }
         }
-        for ((tipos, args) in tentativas) {
+        for ((tipos, args) in conhecidas) {
             try { val ctor = cls.getDeclaredConstructor(*tipos); ctor.isAccessible = true; return ctor.newInstance(*args) }
             catch (_: NoSuchMethodException) {} catch (_: Throwable) {}
+        }
+        // 2) fallback: tenta QUALQUER construtor declarado, montando os argumentos pelo tipo.
+        //    Cobre bases novas (ex.: Dolphin Mini GL) cuja assinatura não estava na lista acima.
+        for (ctor in cls.declaredConstructors.sortedBy { it.parameterTypes.size }) {
+            try {
+                ctor.isAccessible = true
+                var ok = true
+                val args = ctor.parameterTypes.map { t ->
+                    when {
+                        t == Int::class.javaPrimitiveType || t == Integer::class.java -> id
+                        t == Long::class.javaPrimitiveType || t == java.lang.Long::class.java -> id.toLong()
+                        t == Boolean::class.javaPrimitiveType || t == java.lang.Boolean::class.java -> false
+                        t == Context::class.java -> ctx
+                        !t.isPrimitive -> null            // listener/handler/etc.: tenta null
+                        else -> { ok = false; null }      // primitivo desconhecido: pula esse construtor
+                    }
+                }.toTypedArray()
+                if (!ok) continue
+                return ctor.newInstance(*args)
+            } catch (_: Throwable) {}
         }
         return null
     }

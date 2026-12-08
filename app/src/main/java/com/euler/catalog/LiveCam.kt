@@ -459,7 +459,7 @@ object LiveCam {
     /** Cria a AVMCamera tentando os construtores que existem em cada base (DiLink3 e DiLink5). */
     private fun instanciarAvm(cls: Class<*>, id: Int): Any? {
         val ctx = appCtx
-        val tentativas: List<Pair<Array<Class<*>>, Array<Any?>>> = buildList {
+        val conhecidas: List<Pair<Array<Class<*>>, Array<Any?>>> = buildList {
             add(arrayOf<Class<*>>(Int::class.javaPrimitiveType!!) to arrayOf<Any?>(id))
             add(arrayOf<Class<*>>() to arrayOf<Any?>())
             add(arrayOf<Class<*>>(Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!) to arrayOf<Any?>(id, 0))
@@ -468,27 +468,35 @@ object LiveCam {
                 add(arrayOf<Class<*>>(Context::class.java, Int::class.javaPrimitiveType!!) to arrayOf<Any?>(ctx, id))
             }
         }
-        for ((tipos, args) in tentativas) {
+        for ((tipos, args) in conhecidas) {
             try {
                 val ctor = cls.getDeclaredConstructor(*tipos); ctor.isAccessible = true
                 return ctor.newInstance(*args)
             } catch (_: NoSuchMethodException) { } catch (_: Throwable) { }
         }
+        // Fallback: tenta QUALQUER construtor declarado (bases novas, ex.: Dolphin Mini GL).
+        for (ctor in cls.declaredConstructors.sortedBy { it.parameterTypes.size }) {
+            try {
+                ctor.isAccessible = true
+                var ok = true
+                val args = ctor.parameterTypes.map { t ->
+                    when {
+                        t == Int::class.javaPrimitiveType || t == Integer::class.java -> id
+                        t == Long::class.javaPrimitiveType || t == java.lang.Long::class.java -> id.toLong()
+                        t == Boolean::class.javaPrimitiveType || t == java.lang.Boolean::class.java -> false
+                        t == Context::class.java -> ctx
+                        !t.isPrimitive -> null
+                        else -> { ok = false; null }
+                    }
+                }.toTypedArray()
+                if (!ok) continue
+                return ctor.newInstance(*args)
+            } catch (_: Throwable) { }
+        }
         return null
     }
 
-    private fun bydClass(name: String): Class<*>? {
-        try { return Class.forName(name) } catch (_: Throwable) {}
-        val jar = File("/system/framework/bmmcamera.jar")
-        if (!jar.exists()) return null
-        try {
-            val cl = LiveCam::class.java.classLoader!!
-            val m = cl.javaClass.getMethod("addDexPath", String::class.java); m.isAccessible = true
-            m.invoke(cl, jar.absolutePath)
-            return Class.forName(name)
-        } catch (_: Throwable) {}
-        return try { Class.forName(name, true, dalvik.system.PathClassLoader(jar.absolutePath, LiveCam::class.java.classLoader)) } catch (_: Throwable) { null }
-    }
+    private fun bydClass(name: String): Class<*>? = BydCam.klass(name)
 
     private fun method(cls: Class<*>, name: String, argc: Int): Method? =
         (cls.methods + cls.declaredMethods).firstOrNull { it.name == name && it.parameterTypes.size == argc }?.also { it.isAccessible = true }

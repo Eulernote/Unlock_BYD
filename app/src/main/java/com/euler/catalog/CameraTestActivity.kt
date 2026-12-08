@@ -170,23 +170,7 @@ class CameraTestActivity : Activity() {
 
     // ---------------- reflexão ----------------
     /** Garante que as classes da BYD estejam visíveis (alguns firmwares exigem carregar o bmmcamera.jar). */
-    private fun bydClass(name: String): Class<*>? {
-        try { return Class.forName(name) } catch (_: Throwable) {}
-        val jar = File("/system/framework/bmmcamera.jar")
-        if (jar.exists()) {
-            try {
-                val cl = classLoader
-                val m = cl.javaClass.getMethod("addDexPath", String::class.java); m.isAccessible = true
-                m.invoke(cl, jar.absolutePath)
-                return Class.forName(name)
-            } catch (_: Throwable) {}
-            try {
-                val dcl = dalvik.system.PathClassLoader(jar.absolutePath, classLoader)
-                return Class.forName(name, true, dcl)
-            } catch (_: Throwable) {}
-        }
-        return null
-    }
+    private fun bydClass(name: String): Class<*>? = BydCam.klass(name)
 
     private fun findMethod(cls: Class<*>, name: String, argc: Int): Method? {
         (cls.methods + cls.declaredMethods).firstOrNull { it.name == name && it.parameterTypes.size == argc }?.let { it.isAccessible = true; return it }
