@@ -782,7 +782,8 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
         '<div id="recq-'+i+'" style="display:flex;gap:5px"><button type="button" onclick="recQ('+i+',0)">Econômica</button><button type="button" onclick="recQ('+i+',1)">Alta</button><button type="button" onclick="recQ('+i+',2)">Máxima</button></div>'+
         '<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--mu);margin:14px 0 6px"><span>Armazenamento no carro</span><span id="recgbv-'+i+'">16 GB</span></div>'+
         '<input type="range" min="2" max="128" step="2" value="16" id="recgb-'+i+'" style="width:100%" oninput="recGbLbl('+i+',this.value)" onchange="recGb('+i+',this.value)">'+
-        '<div style="font-size:11.5px;color:var(--mu);margin-top:10px;line-height:1.5">Ao encher, apaga o clipe mais antigo. Assistir não gasta a memória do carro; baixar salva no seu aparelho.</div>'+
+        '<div id="recest-'+i+'" style="font-size:12px;color:var(--ac);margin-top:8px;font-weight:600">—</div>'+
+        '<div style="font-size:11.5px;color:var(--mu);margin-top:8px;line-height:1.5">Ao encher, apaga o clipe mais antigo. Assistir não gasta a memória do carro; baixar salva no seu aparelho.</div>'+
         '<div id="recmsg-'+i+'" style="min-height:14px;margin-top:6px;font-size:12.5px"></div>'+
         '<div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 6px"><b style="font-size:13px">Clipes gravados</b><button style="color:var(--ac);font-size:12.5px;background:none;border:none;cursor:pointer" onclick="recLoadList('+i+')">Atualizar</button></div>'+
         '<div id="reclist-'+i+'" style="font-size:12.5px;color:var(--mu)">Toque em “Atualizar” para carregar as gravações do carro.</div>'+
@@ -1124,6 +1125,20 @@ function closeTripDet(){var o=$('tripdet');if(o)o.remove();}
 var CONSUMO=null;
 var RECX=null;
 var RECCLIPS={};
+var RECQ={};            // qualidade ativa por carro (0=Econômica,1=Alta,2=Máxima)
+var RECFREE={};         // {free,total} em MB, do status do carro
+var REC_BPS=[2500000,5000000,10000000];  // bitrate de cada qualidade (igual ao RecCam.Qual)
+function recFmtGb(mb){if(mb==null)return'—';return (mb>=1024?(mb/1024).toFixed(mb<10240?1:0)+' GB':Math.round(mb)+' MB');}
+function recEst(i){
+  var e=$('recest-'+i);if(!e)return;
+  var gb=parseFloat(($('recgb-'+i)||{}).value||0);
+  var bps=REC_BPS[RECQ[i]||0];
+  var horas=gb>0?(gb*8e9)/(bps*3600):0;        // GB → horas na qualidade atual
+  var dur=horas>=1?horas.toFixed(horas<10?1:0)+' h':Math.round(horas*60)+' min';
+  var f=RECFREE[i];
+  var livre=f?(' · livre no carro: '+recFmtGb(f.free)+(f.total?' de '+recFmtGb(f.total):'')):'';
+  e.textContent='≈ '+dur+' de gravação'+livre;
+}
 function bar(label,val,txt,pct,col){return '<div style="margin-bottom:11px"><div style="display:flex;justify-content:space-between;font-size:12.5px;margin-bottom:5px"><span>'+label+'</span><span style="color:var(--mu)">'+txt+'</span></div><div style="height:6px;background:var(--s2);border-radius:20px;overflow:hidden"><div style="width:'+pct+'%;height:100%;background:'+col+';border-radius:20px"></div></div></div>';}
 function renderStats(i,d){var b=$('consumo-'+i);if(!b)return;var h='<div class="card" style="margin:8px 0 0"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px"><b style="font-size:14px">Consumo do veículo</b><button class="link" style="margin:0" onclick="closeConsumo()">Fechar</button></div>';
  if(d.cpu!=null)h+=bar('🧠 Processador',d.cpu,d.cpu+'%',Math.min(100,d.cpu),d.cpu>85?'#e05555':'#2bd67b');
@@ -1152,8 +1167,8 @@ function sendCarCmd(i,cmd,elId,okMsg,n){var c=CARS[i];if(!c)return;var st=elId?$
   else if(m.t==='offline')end('✕ O carro está desligado da internet agora.',false);};
  ws.onerror=function(){end('✕ Sem conexão com o servidor.',false);};}
 /* Gravações (v189): controla o RecCam no carro pelo painel. */
-function recGbLbl(i,v){var e=$('recgbv-'+i);if(e)e.textContent=Math.round(v)+' GB';}
-function recActiveQ(i,n){var box=$('recq-'+i);if(!box)return;var bs=box.getElementsByTagName('button');for(var k=0;k<bs.length;k++){bs[k].style.cssText='flex:1;padding:7px;border-radius:7px;font-size:12px;cursor:pointer;'+(k===n?'background:var(--ac);color:#04201D;font-weight:600;border:1px solid var(--ac)':'background:transparent;color:var(--mu);border:1px solid var(--bd)');}}
+function recGbLbl(i,v){var e=$('recgbv-'+i);if(e)e.textContent=Math.round(v)+' GB';recEst(i);}
+function recActiveQ(i,n){RECQ[i]=n;var box=$('recq-'+i);if(!box)return;var bs=box.getElementsByTagName('button');for(var k=0;k<bs.length;k++){bs[k].style.cssText='flex:1;padding:7px;border-radius:7px;font-size:12px;cursor:pointer;'+(k===n?'background:var(--ac);color:#04201D;font-weight:600;border:1px solid var(--ac)':'background:transparent;color:var(--mu);border:1px solid var(--bd)');}recEst(i);}
 function recToggle(i,on){sendCarCmd(i,on?'rec_on':'rec_off','recmsg-'+i,on?'Gravação ligada.':'Gravação desligada.');}
 function recQ(i,n){recActiveQ(i,n);sendCarCmd(i,'rec_q','recmsg-'+i,'Qualidade atualizada.',n);}
 function recGb(i,v){sendCarCmd(i,'rec_gb','recmsg-'+i,'Armazenamento atualizado.',Math.round(v));}
@@ -1162,7 +1177,7 @@ function recRefresh(i){var c=CARS[i];if(!c)return;recActiveQ(i,0);var s=$('recst
  var to=setTimeout(function(){if(!done&&s)s.textContent='';try{ws.close();}catch(e){}},12000);
  ws.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
   if(m.t==='hello'){if(!m.online){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}return;}ws.send(JSON.stringify({t:'ctl',cmd:'rec_get',n:0}));}
-  else if(m.t==='ctlres'){done=true;clearTimeout(to);try{var j=JSON.parse(m.msg);var cb=$('recon-'+i);if(cb)cb.checked=!!j.on;recActiveQ(i,j.q==='MAXIMA'?2:(j.q==='ALTA'?1:0));var gb=$('recgb-'+i);if(gb)gb.value=j.gb;recGbLbl(i,j.gb);if(s)s.textContent=j.running?('gravando · '+(j.clips||0)+' clipes · '+(j.mb||0)+' MB'):'parada';}catch(x){if(s)s.textContent='';}try{ws.close();}catch(e){}}
+  else if(m.t==='ctlres'){done=true;clearTimeout(to);try{var j=JSON.parse(m.msg);var cb=$('recon-'+i);if(cb)cb.checked=!!j.on;if(j.freeMb!=null||j.totalMb!=null)RECFREE[i]={free:j.freeMb,total:j.totalMb};recActiveQ(i,j.q==='MAXIMA'?2:(j.q==='ALTA'?1:0));var gb=$('recgb-'+i);if(gb)gb.value=j.gb;recGbLbl(i,j.gb);if(s)s.textContent=j.running?('gravando · '+(j.clips||0)+' clipes · '+(j.mb||0)+' MB'):'parada';}catch(x){if(s)s.textContent='';}try{ws.close();}catch(e){}}
   else if(m.t==='offline'){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}}};
  ws.onerror=function(){if(s)s.textContent='';try{ws.close();}catch(e){}};}
 function recWS(c){return new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));}
