@@ -515,6 +515,23 @@ class MainActivity : Activity() {
                     .setNegativeButton("Cancelar", null).show()
                 Unit
             },
+            "🚘 VARREDURA COMPLETA DENZA (ar, vidros, telemetria)" to {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Varredura completa Denza")
+                    .setMessage("Para o ar-condicionado, os vidros e a telemetria (bateria, odômetro, autonomia, saúde da bateria), testa o caminho do app e o do SHELL, o serviço novo de ar da BYD (com.byd.ac) e os provedores de dados do carro, e diz qual funcionou e o valor lido. O relatório vai em partes para a aba Diagnóstico.\n\n\"Varrer e testar\" ACIONA o carro: liga e desliga o ar (volta como estava) e mexe ~1 s no vidro do motorista. Fique dentro do carro. Leva 2–3 min.")
+                    .setPositiveButton("Varrer e testar") { _, _ ->
+                        toast("Varredura Denza iniciada — aguarde 2–3 min…")
+                        DenzaScan.rodarEEnviar(applicationContext, atuar = true,
+                            aoFim = { t -> runOnUiThread { toast("Varredura Denza enviada ao painel ✓"); showDiagnostic(t) } })
+                    }
+                    .setNeutralButton("Só ler (não aciona)") { _, _ ->
+                        toast("Varredura Denza (leitura) iniciada…")
+                        DenzaScan.rodarEEnviar(applicationContext, atuar = false,
+                            aoFim = { t -> runOnUiThread { toast("Varredura Denza enviada ao painel ✓"); showDiagnostic(t) } })
+                    }
+                    .setNegativeButton("Cancelar", null).show()
+                Unit
+            },
             "🖼 Testar papel de parede (prova + manda ao painel)" to {
                 toast("Testando papel de parede…")
                 Thread {

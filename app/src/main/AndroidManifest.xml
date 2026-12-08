@@ -48,6 +48,10 @@
     <uses-permission android:name="android.permission.BYDAUTO_VEHICLE_DATA_GET" />
     <uses-permission android:name="android.permission.BYDAUTO_VEHICLE_DATA_SET" />
     <!-- v134: localização (posição do veículo ao vivo no painel). -->
+    <!-- v186: provedores de dados da BYD com permissão "normal" (varredura Denza / telemetria) -->
+    <uses-permission android:name="com.byd.yqzx.vehiclesystem.shared.vehicle.data" />
+    <uses-permission android:name="com.byd.permission.carsettings.READ_CARSETTINGS_PROVIDER" />
+    <uses-permission android:name="com.byd.car.server.PROVIDER" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />

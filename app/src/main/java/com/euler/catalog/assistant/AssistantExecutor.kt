@@ -92,18 +92,23 @@ class AssistantExecutor(private val ctx: Context) {
         ctx.startActivity(Intent(Intent.ACTION_VIEW, resultados).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
+    // v186: se o carro negar ao app (ex.: Denza), repete o mesmo comando pelo shell (CarCtl).
+    private fun viaShell(args: String) { Thread { try { com.euler.catalog.AdbShell.carCtl(ctx, args) } catch (_: Throwable) {} }.start() }
+    private fun shellPrimeiro() = try { com.euler.catalog.AdbShell.ctlViaShell(ctx) } catch (_: Throwable) { false }
+
     private fun runAc(a: Action) {
         when (a.method) {
-            "start" -> BydControl.acStart(ctx)
-            "stop" -> BydControl.acStop(ctx)
-            "setAcTemperature" -> if (a.args.size >= 2) BydControl.acTemperature(ctx, a.args[0], a.args[1])
-            "setAcWindLevel" -> if (a.args.size >= 2) BydControl.acWindLevel(ctx, a.args[1])
+            "start" -> if (shellPrimeiro() || !BydControl.acStart(ctx)) viaShell("ac_on")
+            "stop" -> if (shellPrimeiro() || !BydControl.acStop(ctx)) viaShell("ac_off")
+            "setAcTemperature" -> if (a.args.size >= 2) { if (shellPrimeiro() || !BydControl.acTemperature(ctx, a.args[0], a.args[1])) viaShell("temp ${a.args[1]}") }
+            "setAcWindLevel" -> if (a.args.size >= 2) { if (shellPrimeiro() || !BydControl.acWindLevel(ctx, a.args[1])) viaShell("fan ${a.args[1]}") }
         }
     }
 
     private fun runWindows(a: Action) {
         if (a.method == "setAllWindowState" && a.args.size == 4) {
-            BydControl.setWindows(ctx, a.args[0], a.args[1], a.args[2], a.args[3])
+            if (shellPrimeiro() || !BydControl.setWindows(ctx, a.args[0], a.args[1], a.args[2], a.args[3]))
+                viaShell("winall ${a.args[0]} ${a.args[1]} ${a.args[2]} ${a.args[3]}")
         }
         // "setAllWindowState(ventilar)" entra quando confirmarmos o valor de ventilacao por modelo
     }

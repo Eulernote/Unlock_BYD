@@ -86,6 +86,7 @@ object RemoteScreen {
         app = ctx.applicationContext
         if (viewer.isNotEmpty() && viewer != v) encerrar("outra sessão foi aberta")
         viewer = v; admin = adminNome.ifBlank { "A Upgrade Lab" }; ice = iceSrv; send = s
+        a11yFalhas = 0; avisouFalha = false
         // libera a sobreposição e a gravação de tela sem a pergunta do sistema (Android 10 + shell)
         Thread {
             try { AdbShell.run(ctx, "appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow; appops set ${ctx.packageName} PROJECT_MEDIA allow; echo UBYD_OK", 12000) } catch (_: Throwable) {}
@@ -281,21 +282,52 @@ object RemoteScreen {
         }
     }
 
+    /**
+     * v186: toque remoto com confirmação. Antes, se o serviço de acessibilidade aceitasse o gesto e o
+     * sistema o cancelasse depois (visto num Dolphin Mini GS), o toque sumia sem cair no ADB. Agora:
+     * espera o retorno do gesto (concluído/cancelado) por até ~1 s além da duração; se não concluir,
+     * repete pelo shell (input tap/swipe). Se nenhum caminho funcionar, avisa o painel.
+     * Depois de 2 cancelamentos seguidos, vai direto pelo shell nesta sessão.
+     */
+    @Volatile private var a11yFalhas = 0
+    @Volatile private var avisouFalha = false
+
     private fun gesto(c: Context, svc: AutostartService?, x: Float, y: Float, x2: Float, y2: Float, ms: Int) {
-        if (svc != null && Build.VERSION.SDK_INT >= 24) {
-            try {
-                val path = Path().apply { moveTo(x, y); lineTo(x2, y2) }
-                val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms.toLong())).build()
-                if (svc.dispatchGesture(g, null, null)) return
-            } catch (_: Throwable) {}
-        }
-        // reserva: shell
         val cmd = if (x == x2 && y == y2 && ms < 300) "input tap ${x.toInt()} ${y.toInt()}" else "input swipe ${x.toInt()} ${y.toInt()} ${x2.toInt()} ${y2.toInt()} $ms"
-        Thread { try { AdbShell.run(c, cmd, 6000) } catch (_: Throwable) {} }.start()
+        Thread {
+            var feito = false
+            if (svc != null && Build.VERSION.SDK_INT >= 24 && a11yFalhas < 2) {
+                try {
+                    val fim = java.util.concurrent.CountDownLatch(1)
+                    val ok = booleanArrayOf(false)
+                    val cb = object : AccessibilityService.GestureResultCallback() {
+                        override fun onCompleted(d: GestureDescription?) { ok[0] = true; fim.countDown() }
+                        override fun onCancelled(d: GestureDescription?) { fim.countDown() }
+                    }
+                    val path = Path().apply { moveTo(x, y); lineTo(x2, y2) }
+                    val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms.toLong())).build()
+                    var aceito = false
+                    main.post { aceito = try { svc.dispatchGesture(g, cb, main) } catch (_: Throwable) { false }; if (!aceito) fim.countDown() }
+                    fim.await(ms + 1200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    feito = ok[0]
+                } catch (_: Throwable) {}
+                if (feito) a11yFalhas = 0 else a11yFalhas++
+            }
+            if (!feito) {
+                val r = try { AdbShell.run(c, "$cmd; echo UBYD_OK", 6000) } catch (_: Throwable) { null }
+                feito = r?.output?.contains("UBYD_OK") == true
+            }
+            if (!feito && !avisouFalha) {
+                avisouFalha = true
+                val msg = "o toque não foi executado na central (acessibilidade ${if (svc == null) "desligada" else "cancelou o gesto"} e o ADB local não respondeu)"
+                try { CrashReport.teste(c, "Acesso remoto: toque falhou", false, msg) } catch (_: Throwable) {}
+                enviar(JSONObject().put("t", "error").put("msg", msg))
+            }
+        }.start()
     }
 
     private fun tecla(c: Context, svc: AutostartService?, acao: Int, keycode: Int) {
-        if (svc != null) try { if (svc.performGlobalAction(acao)) return } catch (_: Throwable) {}
+        if (svc != null && a11yFalhas < 2) try { if (svc.performGlobalAction(acao)) return } catch (_: Throwable) {}
         Thread { try { AdbShell.run(c, "input keyevent $keycode", 6000) } catch (_: Throwable) {} }.start()
     }
 

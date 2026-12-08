@@ -315,6 +315,9 @@ object AdbShell {
     fun carCtl(ctx: Context, args: String): Result {
         val cmd = args.trim().substringBefore(' ')
         if (cmd !in CarCtl.SHELL_CMDS) {
+            // v186: se este carro já mostrou que o app não tem permissão (ex.: Denza) e o shell tem,
+            // vai direto pelo shell (mais rápido, sem 3 tentativas locais).
+            if (ctlViaShell(ctx)) { val s = carCtlShell(ctx, args); if (s.ok) return s }
             // Ar/janelas: no próprio app. Se faltar permissão, concede pelo ADB e tenta de novo.
             var out = CarCtl.local(ctx, args)
             if (out.contains("aparelho não abriu") || out.contains("Security")) {
@@ -326,13 +329,33 @@ object AdbShell {
                 out = CarCtl.local(ctx, args)
             }
             val bad = out.startsWith("ERRO") || out.contains("aparelho não abriu") || out.contains("não existe") || out.contains("Exception")
-            return Result(!bad, out)
+            if (!bad) return Result(true, out)
+            // v186: o app não tem a permissão da BYD (Denza/DiLink novos) → mesmo comando pelo SHELL,
+            // que tem mais privilégio (igual trava/SOH). Se funcionar, lembra para as próximas vezes.
+            if (out.contains("Security") || out.contains("permission", true) || out.contains("aparelho não abriu")) {
+                val s = carCtlShell(ctx, args)
+                if (s.ok) { setCtlViaShell(ctx, true); return Result(true, s.output + " (via shell)") }
+                return Result(false, "$out | shell: ${s.output.take(160)}")
+            }
+            return Result(false, out)
         }
+        return carCtlShell(ctx, args)
+    }
+
+    /** v186: roda o CarCtl como processo do shell (app_process), com mais privilégio que o app. */
+    fun carCtlShell(ctx: Context, args: String): Result {
         val apk = ctx.applicationInfo.sourceDir
         val r = run(ctx, "CLASSPATH=$apk app_process /system/bin com.euler.catalog.CarCtl $args 2>&1 | tail -15", 25000)
         val line = r.output.lines().firstOrNull { it.startsWith("UBYD_RES ") }?.removePrefix("UBYD_RES ")
-        return if (line != null) Result(!line.startsWith("ERRO"), line) else Result(false, r.output.trim(), r.reason)
+        if (line == null) return Result(false, r.output.trim(), r.reason)
+        val bad = line.startsWith("ERRO") || line.contains("aparelho não abriu") || line.contains("não existe") || line.contains("Security") || line.contains("Exception")
+        return Result(!bad, line)
     }
+
+    /** v186: carro em que os comandos da BYD só funcionam pelo shell (aprendido sozinho; Denza já começa assim). */
+    fun ctlViaShell(ctx: Context): Boolean =
+        ctx.getSharedPreferences("ubyd", Context.MODE_PRIVATE).getBoolean("ctl_shell", false) || Store.isDenza(ctx)
+    fun setCtlViaShell(ctx: Context, v: Boolean) { ctx.getSharedPreferences("ubyd", Context.MODE_PRIVATE).edit().putBoolean("ctl_shell", v).apply() }
 
     /** true = processo da vigia vivo; null = não deu pra perguntar (sem ADB). */
     fun vigiaRunning(ctx: Context): Boolean? {

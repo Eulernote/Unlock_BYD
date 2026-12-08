@@ -169,6 +169,10 @@ object Store {
     /** Início automático é só pra BYD simples. Carros Google/Chery/Geely ficam de fora. */
     fun autostartAllowed(ctx: Context): Boolean = grupo(ctx) == "byd_simples"
 
+    /** v186: Denza (ex.: B5, DiLink5/6 Android 12 "não Automotive"): o app não tem as permissões da BYD,
+     *  então ar, vidros e telemetria vão pelo shell desde o início. Pelo modelo escolhido no cadastro. */
+    fun isDenza(ctx: Context): Boolean = (prefs(ctx).getString("model", "") ?: "").contains("denza", true)
+
     /** Carro marcado como BYD Google (DiLink5) no painel. */
     fun isGoogle(ctx: Context): Boolean = grupo(ctx) == "byd_google"
 

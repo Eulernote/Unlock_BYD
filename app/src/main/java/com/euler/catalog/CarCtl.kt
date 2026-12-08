@@ -39,7 +39,19 @@ object CarCtl {
         "light" to "android.hardware.bydauto.light.BYDAutoLightDevice",
         "special" to "android.hardware.bydauto.special.BYDAutoSpecialDevice",
         "stat" to "android.hardware.bydauto.statistic.BYDAutoStatisticDevice",
+        // v186: aparelhos extras (varredura Denza / telemetria pelo shell)
+        "charging" to "android.hardware.bydauto.charging.BYDAutoChargingDevice",
+        "energy" to "android.hardware.bydauto.energy.BYDAutoEnergyDevice",
+        "bms" to "android.hardware.bydauto.bms.BYDAutoBmsDevice",
+        "ota" to "android.hardware.bydauto.ota.BYDAutoOtaDevice",
+        "instrument" to "android.hardware.bydauto.instrument.BYDAutoInstrumentDevice",
+        "speed" to "android.hardware.bydauto.speed.BYDAutoSpeedDevice",
+        "gearbox" to "android.hardware.bydauto.gearbox.BYDAutoGearboxDevice",
+        "engine" to "android.hardware.bydauto.engine.BYDAutoEngineDevice",
+        "tyre" to "android.hardware.bydauto.tyre.BYDAutoTyreDevice",
+        "setting" to "android.hardware.bydauto.setting.BYDAutoSettingDevice",
     )
+    val DEV_KEYS: List<String> get() = DEV.keys.toList()
 
     @JvmStatic
     fun main(args: Array<String>) {
@@ -48,7 +60,7 @@ object CarCtl {
             val ctx = context()
             exec(ctx, args.getOrNull(0) ?: "help", args.drop(1))
         } catch (t: Throwable) { val c = t.cause ?: t; "ERRO ${c.javaClass.simpleName}: ${c.message}" }
-        println("UBYD_RES $out")
+        println("UBYD_RES " + out.replace("\n", " ⏎ "))
         System.out.flush()
         System.exit(0)
     }
@@ -135,7 +147,26 @@ object CarCtl {
 
     /** Estado atual do ar: {t:'ac', on, temp, fan} ou null se não conseguir ler. Usado pelo painel em tempo real. */
     fun acState(ctx: Context): org.json.JSONObject? {
-        val c = BydUnlock.BypassCtx(ctx.applicationContext)
+        val local = try { acJson(BydUnlock.BypassCtx(ctx.applicationContext)) } catch (_: Throwable) { null }
+        if (local != null) return local
+        // v186: carros onde o app não tem permissão (ex.: Denza) — lê pelo shell, se já aprendeu que funciona.
+        if (!AdbShell.ctlViaShell(ctx)) return null
+        // pelo shell custa ~1–2 s: no máximo a cada 30 s (o painel pergunta a cada 5 s)
+        val agora = System.currentTimeMillis()
+        if (agora - acShellTs < 30_000L) return acShellCache
+        acShellTs = agora
+        acShellCache = try {
+            val r = AdbShell.carCtlShell(ctx, "acjson")
+            if (r.ok && r.output.trim().startsWith("{")) org.json.JSONObject(r.output.trim()) else null
+        } catch (_: Throwable) { null }
+        return acShellCache
+    }
+    @Volatile private var acShellTs = 0L
+    @Volatile private var acShellCache: org.json.JSONObject? = null
+    /** v186: depois de um comando de ar, força a próxima leitura (o painel confirma na hora). */
+    fun acStateInvalidar() { acShellTs = 0L }
+
+    private fun acJson(c: Context): org.json.JSONObject? {
         val ac = dev(c, "ac") ?: return null
         val on = numCall(ac, "getAcStartState")
         val temp = numCall(ac, "getAcTemperature", 1) ?: numCall(ac, "getAcTemperature")
@@ -165,6 +196,51 @@ object CarCtl {
         obj ?: return null
         val m = obj.javaClass.methods.firstOrNull { it.name == name && it.parameterTypes.size == a.size && it.parameterTypes.all { p -> p == Int::class.javaPrimitiveType } } ?: return null
         return try { (m.invoke(obj, *a.map { it as Any }.toTypedArray()) as? Number)?.toDouble() } catch (_: Throwable) { null }
+    }
+
+    /** v186: todos os get*() sem argumento de um aparelho, com o valor (ou o erro resumido). */
+    private fun dump(ctx: Context, key: String): String {
+        val o = dev(ctx, key) ?: return "ERRO aparelho $key não abriu ($lastDevErr)"
+        val ok = StringBuilder(); val erros = LinkedHashMap<String, Int>()
+        for (m in o.javaClass.methods.filter { it.parameterTypes.isEmpty() && (it.name.startsWith("get") || it.name.startsWith("is")) && it.name !in setOf("getClass", "getInstance", "getFeatureList") }.sortedBy { it.name }) {
+            try {
+                val v = m.invoke(o)
+                if (v is Number || v is Boolean || v is String) ok.append(m.name.removePrefix("get")).append('=').append(v).append(' ')
+            } catch (t: Throwable) { val c = t.cause ?: t; val k = c.javaClass.simpleName + (if (c.message?.contains("permission", true) == true) "(permissão)" else ""); erros[k] = (erros[k] ?: 0) + 1 }
+        }
+        return "OK[" + ok.toString().trim().take(2400) + "] ERROS" + erros.entries.joinToString(",", "{", "}") { it.key + "×" + it.value }
+    }
+
+    private fun sentinela(v: Double): Boolean { val x = Math.abs(v); return v == -1.0 || x == 65535.0 || x == 1048575.0 || x == 16777215.0 || x == 2147483647.0 || x == 4294967295.0 || x == 2.147482645E9 }
+    private fun primeiro(o: Any?, vararg nomes: String): Double? { for (n in nomes) numCall(o, n)?.let { if (!it.isNaN() && !sentinela(it)) return it }; return null }
+
+    /** v186: telemetria lida pelo processo onde rodar (no shell, onde o app não tem permissão — ex.: Denza). */
+    private fun teleJson(ctx: Context): org.json.JSONObject {
+        val o = org.json.JSONObject().put("t", "tele").put("via", "shell")
+        val stat = dev(ctx, "stat"); val body = dev(ctx, "body")
+        primeiro(stat, "getElecPercentageValue")?.let { if (it > 0 && it <= 100) o.put("soc", Math.round(it * 10) / 10.0) }
+        (primeiro(stat, "getTotalMileageValue", "getMileageValue", "getEVMileageValue", "getStatisticTotalMileage")
+            ?: featId("STATISTIC_TOTAL_MILEAGE")?.let { f -> stat?.let { featGetD(it, 1014, f) } }?.takeIf { !sentinela(it) })
+            ?.let { if (it >= 1 && it < 1_000_000) o.put("odo", Math.round(it * 10) / 10.0) }
+        primeiro(stat, "getElecDrivingRangeValue", "getEVDrivingRangeValue", "getDrivingRangeValue", "getStatisticElecDrivingRange")?.let { if (it >= 0 && it < 2000) o.put("range", it.toInt()) }
+        primeiro(stat, "getTotalElecConValue", "getTotalElecConsumptionValue")?.let { if (it >= 0 && it < 1_000_000) o.put("kwh", Math.round(it * 10) / 10.0) }
+        primeiro(stat, "getAverageBatteryTempValue", "getBatteryTempValue", "getStatisticAverageBatteryTemp")?.let { if (it > 0 && it < 120) o.put("btemp", it.toInt()) }
+        (primeiro(stat, "getBatterySohValue", "getSohValue", "getBatteryHealthValue", "getStatisticBatteryHealthyIndex")
+            ?: featId("STATISTIC_BATTERY_HEALTHY_INDEX")?.let { f -> stat?.let { featGet(it, 1014, f)?.toDouble() } })
+            ?.let { if (it in 1.0..100.0) o.put("soh", it.toInt()) }
+        run {
+            val fpct = primeiro(stat, "getFuelPercentageValue", "getFuelPercentage", "getStatisticFuelPercentage")
+            val frange = primeiro(stat, "getFuelDrivingRangeValue", "getFuelDrivingRange", "getStatisticFuelDrivingRange")
+            if (fpct != null && fpct in 0.0..100.0 && frange != null && frange in 0.0..2000.0) { o.put("gas", Math.round(fpct * 10) / 10.0); o.put("grange", frange.toInt()) }
+        }
+        primeiro(dev(ctx, "charging"), "getChargingPower", "getChargePower", "getChargingPowerValue")?.let { o.put("chg", if (it > 0.05) 1 else 0) }
+        primeiro(body, "getBatteryVoltage", "getBatteryPowerVoltage")?.let { raw ->
+            val v = when { raw > 100 -> raw / 100.0; raw > 20 -> raw / 10.0; else -> raw }
+            if (v in 5.0..20.0) o.put("v12", Math.round(v * 100) / 100.0)
+        }
+        primeiro(body, "getAutoSystemState")?.let { o.put("sys", it.toInt()) }
+        if (!o.has("soc") && lastDevErr.isNotEmpty()) o.put("err", lastDevErr.take(160))
+        return o
     }
 
     private fun exec(ctx: Context, cmd: String, a: List<String>): String {
@@ -207,6 +283,14 @@ object CarCtl {
             "wake" -> { val pw = dev(ctx, "power"); call(pw, "wakeUpMcu") + " · " + call(pw, "getBatteryRemainPowerEV").substringAfter("=") + " restante" }
             "call" -> call(dev(ctx, a.getOrNull(0) ?: ""), a.getOrNull(1) ?: "", *a.drop(2).mapNotNull { it.toIntOrNull() }.toIntArray())
             "buf" -> buf(ctx, ints.firstOrNull() ?: 22)
+            // v186: vidros pelo mesmo método do BydControl (setAllWindowState), para rodar também pelo shell.
+            "winall" -> { val body = dev(ctx, "body"); val v = (0..3).map { ints.getOrNull(it) ?: 3 }; call(body, "setAllWindowState", *v.toIntArray()) }
+            "acjson" -> acJson(ctx)?.toString() ?: "ERRO sem leitura do ar ($lastDevErr)"
+            "tele" -> teleJson(ctx).toString()
+            "perm" -> { val o = dev(ctx, a.getOrNull(0) ?: "ac") ?: return "ERRO aparelho não abriu ($lastDevErr)"
+                "get=" + (try { o.javaClass.getMethod("getGetPermission").invoke(o) } catch (t: Throwable) { "?" }) + " set=" + (try { o.javaClass.getMethod("getSetPermission").invoke(o) } catch (t: Throwable) { "?" }) }
+            "dump" -> dump(ctx, a.getOrNull(0) ?: "stat")
+            "bydac" -> BydAcProbe.probe(ctx, when (ints.firstOrNull()) { 1 -> true; 0 -> false; else -> null })
             // v175: SAÚDE DA BATERIA (SOH) — mesmo caminho do SentryEV: StatisticDevice.get(1014, fid)
             // pelo shell (o app sozinho não tem a BYDAUTO_STATISTIC_GET). Também lê pelo getDouble.
             "soh" -> {

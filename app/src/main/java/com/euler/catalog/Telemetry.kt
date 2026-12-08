@@ -127,7 +127,50 @@ object Telemetry {
         num(body, "getAutoSystemState")?.let { o.put("sys", it.toInt()) }
         // Este modelo não informa a tensão da 12V; só um aviso de "12V baixa" (registrado para análise).
         num(device(ctx, "android.hardware.bydauto.power.BYDAutoPowerDevice"), "getBatteryLowVoltageState")?.let { o.put("lv12", it.toInt()) }
+        // v186: o app não conseguiu ler (Denza e DiLink novos negam BYDAUTO_*_GET ao app) → completa
+        // com a leitura feita pelo SHELL (CarCtl "tele"), que tem a permissão. Cache de 60 s.
+        if (!o.has("soc") || !o.has("odo")) try { shellFill(ctx, o) } catch (_: Throwable) {}
         if (!o.has("soc") && !o.has("v12") && lastErr.isNotEmpty()) o.put("err", lastErr)
+        return o
+    }
+
+    @Volatile private var shellCache: JSONObject? = null
+    @Volatile private var shellTs = 0L
+    @Volatile private var shellTentativa = 0L
+
+    private fun shellFill(ctx: Context, o: JSONObject) {
+        val pr = ctx.getSharedPreferences("ubyd", Context.MODE_PRIVATE)
+        val aprendido = pr.getBoolean("tele_shell", false) || Store.isDenza(ctx)
+        val agora = System.currentTimeMillis()
+        // Sem ter aprendido que o shell funciona: tenta no máximo a cada 10 min (não pesa nos BYD simples).
+        if (!aprendido && agora - shellTentativa < 10 * 60_000L) return
+        var j = shellCache
+        if (j == null || agora - shellTs > 60_000L) {
+            shellTentativa = agora
+            val r = AdbShell.carCtlShell(ctx, "tele")
+            j = try { if (r.output.trim().startsWith("{")) JSONObject(r.output.trim()) else null } catch (_: Throwable) { null }
+            if (j != null) { shellCache = j; shellTs = agora }
+            if (j?.has("soc") == true && !pr.getBoolean("tele_shell", false)) pr.edit().putBoolean("tele_shell", true).apply()
+        }
+        j ?: return
+        var usou = false
+        for (k in listOf("soc", "odo", "range", "kwh", "btemp", "soh", "gas", "grange", "chg", "v12", "sys")) {
+            if (!o.has(k) && j.has(k)) { o.put(k, j.get(k)); usou = true }
+        }
+        if (usou) { o.put("via", "shell"); o.remove("err") }
+    }
+
+    /** v186: só o caminho do app (sem o shell) — para a varredura Denza comparar os dois. */
+    fun readLocal(ctx: Context): JSONObject {
+        val pr = ctx.getSharedPreferences("ubyd", Context.MODE_PRIVATE)
+        val antes = shellTentativa
+        shellTentativa = System.currentTimeMillis()  // impede o shellFill nesta leitura (se não aprendido)
+        val o = try {
+            if (pr.getBoolean("tele_shell", false) || Store.isDenza(ctx)) {
+                val c = shellCache; shellCache = JSONObject(); val t = shellTs; shellTs = System.currentTimeMillis()
+                try { read(ctx) } finally { shellCache = c; shellTs = t }
+            } else read(ctx)
+        } finally { shellTentativa = antes }
         return o
     }
 

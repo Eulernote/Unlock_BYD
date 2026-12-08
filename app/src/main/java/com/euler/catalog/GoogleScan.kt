@@ -337,6 +337,7 @@ object GoogleScan {
         var cpm: Any? = null
         var bydSvc: Any? = null
         val caminhosLeitura = LinkedHashMap<String, Boolean>()
+        var carSvc = false   // v186: só usa "shell car_service" se o serviço existir (senão marcava OK falso)
         val log = StringBuilder()
 
         fun descobrir(r: Rel, varredura: Boolean) {
@@ -387,6 +388,7 @@ object GoogleScan {
             if (shellOk) {
                 val help = sh(app, "cmd car_service help | grep -iE 'property' | head -8", 9000)
                 if (help.contains("property", true)) {
+                    carSvc = true
                     r.ok("Propriedades", "shell: cmd car_service", "disponível")
                     r.l(help)
                     if (varredura) {
@@ -491,14 +493,14 @@ object GoogleScan {
                     "shell car_service" -> {
                         val dado = when (valor) { is Boolean -> if (valor) "true" else "false"; else -> valor.toString() }
                         val o = sh(app, "cmd car_service set-property-value $id $area $dado", 9000)
-                        if (o.contains("exception", true) || o.contains("error", true) || o.contains("denied", true) || o.contains("unknown", true)) "ERRO " + o.take(160) else "OK " + o.take(80).ifBlank { "sem erro" }
+                        if (o.contains("exception", true) || o.contains("error", true) || o.contains("denied", true) || o.contains("unknown", true) || o.contains("can't find", true) || o.contains("not found", true) || o.startsWith("ERRO")) "ERRO " + o.take(160) else "OK " + o.take(80).ifBlank { "sem erro" }
                     }
                     else -> "ERRO caminho desconhecido"
                 }
             } catch (t: Throwable) { "ERRO " + err(t) }
         }
 
-        fun caminhosEscrita(): List<String> = buildList { if (cpm != null) add("android.car"); if (bydSvc != null) add("serviço BYD"); if (shellOk) add("shell car_service") }
+        fun caminhosEscrita(): List<String> = buildList { if (cpm != null) add("android.car"); if (bydSvc != null) add("serviço BYD"); if (shellOk && carSvc) add("shell car_service") }
 
         private fun valorStr(v: Any?): String = when (v) {
             null -> "null"

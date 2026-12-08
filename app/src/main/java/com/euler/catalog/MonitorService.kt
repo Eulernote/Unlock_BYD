@@ -398,6 +398,14 @@ class MonitorService : Service() {
         })
     }
 
+    /** v186: vidros (1=abrir 2=fechar 3=parar). No app (BydControl) e, se o carro negar ao app
+     *  (ex.: Denza), pelo shell com o mesmo setAllWindowState. */
+    private fun vidros(st: Int): Boolean {
+        val app = applicationContext
+        if (!AdbShell.ctlViaShell(app) && com.euler.catalog.assistant.BydControl.setWindows(app, st, st, st, st)) return true
+        return try { AdbShell.carCtl(app, "winall $st $st $st $st").ok } catch (_: Throwable) { false }
+    }
+
     /** Controles do carro pedidos pelo app do cliente (liberados no painel). Roda pelo ADB (CarCtl). */
     private fun runCtl(cmd: String, n: Int, reply0: (Boolean, String) -> Unit) {
         // v133: todo comando vai para a aba Diagnóstico com o resultado (certo ou errado).
@@ -438,10 +446,10 @@ class MonitorService : Service() {
             "win_open", "win_close", "win_stop", "win_vent" -> {
                 Thread {
                     val ok = when (cmd) {
-                        "win_open" -> byd.setWindows(applicationContext, 1, 1, 1, 1)
-                        "win_close" -> byd.setWindows(applicationContext, 2, 2, 2, 2)
-                        "win_stop" -> byd.setWindows(applicationContext, 3, 3, 3, 3)
-                        else -> byd.setWindowsVent(applicationContext) // ~10% (abre e para)
+                        "win_open" -> vidros(1)
+                        "win_close" -> vidros(2)
+                        "win_stop" -> vidros(3)
+                        else -> { val a = vidros(1); try { Thread.sleep(600) } catch (_: InterruptedException) {}; a && vidros(3) } // ~10% (abre e para)
                     }
                     reply(ok, if (ok) "ok" else "Não consegui mexer nos vidros")
                 }.start(); return
@@ -450,7 +458,7 @@ class MonitorService : Service() {
         // compatibilidade: "win" numérico (1=abrir, 2=fechar, 3=parar) vindo do painel antigo
         if (cmd == "win") {
             val st = n.coerceIn(1, 3)
-            Thread { val ok = byd.setWindows(applicationContext, st, st, st, st); reply(ok, if (ok) "ok" else "Não consegui mexer nos vidros") }.start(); return
+            Thread { val ok = vidros(st); reply(ok, if (ok) "ok" else "Não consegui mexer nos vidros") }.start(); return
         }
         val args = when (cmd) {
             "lock", "unlock", "flash", "find", "ac_on", "ac_off" -> cmd
@@ -466,7 +474,7 @@ class MonitorService : Service() {
             reply(r.ok, if (r.ok) r.output.take(200) else (r.output.ifBlank { r.reason }).take(200))
             // v134: logo após um comando de ar, manda o estado novo (o cliente confirma e não "volta sozinho").
             if (cmd == "ac_on" || cmd == "ac_off" || cmd == "temp" || cmd == "fan") {
-                try { Thread.sleep(500); val a = CarCtl.acState(applicationContext)
+                try { Thread.sleep(500); CarCtl.acStateInvalidar(); val a = CarCtl.acState(applicationContext)
                     if (a != null) { lastAc = a.optBoolean("on").toString() + "/" + a.optInt("temp", -1) + "/" + a.optInt("fan", -1); ws?.send(a.toString()) } } catch (_: Throwable) {}
             }
         }.start()
