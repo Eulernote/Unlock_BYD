@@ -1029,7 +1029,7 @@ class MainActivity : Activity() {
         val all = Button(this); all.text = "Instalar todos os que faltam"; styleBtn(all, SURFACE2, TEXT)
         all.background = rounded(SURFACE2, 10, 1, BORDER); all.setTextColor(TEXT)
         val alp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); alp.topMargin = dp(4); all.layoutParams = alp
-        all.setOnClickListener { enqueueAll(visible) }
+        all.setOnClickListener { askInstallSource(visible) }
         container.addView(all)
 
         // Carros com sistema Google: botão pra liberar a instalação de apps pelo próprio Upgrade Lab.
@@ -1265,6 +1265,31 @@ class MainActivity : Activity() {
     }
 
     // ---------- fila de download/instalação (um por vez) ----------
+    /** Modo Técnico (v188): pergunta de onde instalar — Loja (internet) ou Celular do técnico (rede local). */
+    private fun askInstallSource(entries: List<AppEntry>) {
+        val faltam = entries.count { !isInstalled(it.pkg) || lockedInstaller.contains(it.pkg) }
+        if (faltam == 0) { toast("Nada faltando pra instalar."); return }
+        val opts = arrayOf("Loja (internet)", "Celular do técnico (rede local)")
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Instalar $faltam app(s) — de onde?")
+            .setItems(opts) { _, which ->
+                if (which == 1) {
+                    TecMode.setSessionSource(applicationContext, true)
+                    val ip = TecMode.resolvedIp(applicationContext)
+                    if (ip == null) {
+                        TecMode.setSessionSource(applicationContext, false)
+                        toast("Celular do técnico não encontrado. Conecte o carro no hotspot do celular.")
+                        return@setItems
+                    }
+                    toast("Baixando pela rede local ($ip)…")
+                } else {
+                    TecMode.setSessionSource(applicationContext, false)
+                }
+                enqueueAll(entries)
+            }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
     private fun enqueueAll(entries: List<AppEntry>) {
         // Garante o FIFA 26 antes do GTA na fila (evita o bug de gráficos) e não interrompe o "Instalar todos" com aviso.
         entries.filter { !isInstalled(it.pkg) || lockedInstaller.contains(it.pkg) }

@@ -632,7 +632,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <div class="wrap">
 <div class="topbar"><div class="logo"><div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04201d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
 <div><h1>Painel de Ativação</h1><span>Unlock BYD</span></div></div><div class="spacer"></div>
-<div class="userbox"><button class="btn-ghost" id="cat-btn" style="display:none" onclick="openCat()">Loja</button><button class="btn-ghost" id="files-btn" style="display:none" onclick="openFiles()">Armazenamento</button><div class="av" id="whoav"></div><div class="nm" id="whoami"></div><button class="btn-ghost" onclick="logout()">Sair</button></div></div>
+<div class="userbox"><button class="btn-ghost" id="cat-btn" style="display:none" onclick="openCat()">Loja</button><button class="btn-ghost" id="files-btn" style="display:none" onclick="openFiles()">Armazenamento</button><button class="btn-ghost" id="tec-btn" style="display:none" onclick="abrirModoTecnico()">Modo Técnico</button><div class="av" id="whoav"></div><div class="nm" id="whoami"></div><button class="btn-ghost" onclick="logout()">Sair</button></div></div>
 <div class="stats"><div class="stat"><div class="n" id="s-total">0</div><div class="l">Veículos</div></div>
 <div class="stat pend"><div class="n" id="s-pend">0</div><div class="l">Pendentes</div></div>
 <div class="stat act"><div class="n" id="s-act">0</div><div class="l">Ativos</div></div>
@@ -720,7 +720,7 @@ function render(){var q=(document.getElementById('q').value||"").toLowerCase();
  var old=cars.filter(isOld).length;document.getElementById('s-old').textContent=latest?old:'—';
  document.getElementById('s-old-l').textContent=latest?('Abaixo da v'+latest):'Desatualizados';
  document.getElementById('s-old-box').className='stat old'+(latest&&!old?' ok':'');}
-function loadCars(){api('/api/cars').then(function(res){cars=res.cars||[];latest=res.latest||0;testLatest=res.testLatest||0;canFiles=!!res.files;document.getElementById('files-btn').style.display=canFiles?'':'none';document.getElementById('cat-btn').style.display=canFiles?'':'none';if(res.me){currentUser=res.me;setWho();}render();}).catch(function(){});}
+function loadCars(){api('/api/cars').then(function(res){cars=res.cars||[];latest=res.latest||0;testLatest=res.testLatest||0;canFiles=!!res.files;document.getElementById('files-btn').style.display=canFiles?'':'none';document.getElementById('cat-btn').style.display=canFiles?'':'none';document.getElementById('tec-btn').style.display='';if(res.me){currentUser=res.me;setWho();}render();}).catch(function(){});}
 function approve(id){api('/api/approve',{method:'POST',body:{id:id}}).then(function(){toast("✓ Ativado");loadCars();}).catch(function(){});}
 function openRevoke(id){revokeTarget=id;var c=cars.filter(function(x){return x.id===id;})[0];
  document.getElementById('modal-sub').textContent='Veículo: '+c.nome+'  ('+c.id+')';
@@ -852,6 +852,7 @@ function setFTab(t){fTab=t;document.getElementById('f-q').value='';renderFiles()
 function fmtSize(n){if(n>=1073741824)return (n/1073741824).toFixed(2)+' GB';if(n>=1048576)return (n/1048576).toFixed(1)+' MB';return Math.max(1,Math.round(n/1024))+' KB';}
 function esc(s){return String(s).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch];});}
 function fileUrl(k){return location.origin+'/f/'+k.split('/').map(encodeURIComponent).join('/');}
+function abrirModoTecnico(){var started=Date.now();var t=setTimeout(function(){if(Date.now()-started<2000){alert('Abra no celular do técnico, com o app Upgrade Lab instalado. Se não abrir, instale o app e tente de novo.');}},700);window.addEventListener('blur',function(){clearTimeout(t);},{once:true});location.href='upgradelab://tec';}
 function openFiles(){document.getElementById('files').style.display='flex';loadFiles();}
 function closeFiles(){if(uploading&&!confirm('Há um envio em andamento. Fechar mesmo assim? (o envio continua enquanto esta aba estiver aberta)'))return;document.getElementById('files').style.display='none';}
 function loadFiles(){usedKeys=null;api('/api/files').then(function(r){files=r.files||[];renderFiles();return loadUsed();}).then(function(){renderFiles();}).catch(function(){document.getElementById('f-list').innerHTML='<div class="empty">Não consegui listar os arquivos.</div>';});}

@@ -53,6 +53,12 @@ object TecMode {
         activeBase = if (on) resolveBase(ctx) else null
     }
 
+    /** Define a fonte da PRÓXIMA instalação sem persistir (usado pela escolha no botão "Instalar todos").
+     *  true = celular do técnico (resolve o IP agora); false = loja/R2. */
+    fun setSessionSource(ctx: Context, useTec: Boolean) {
+        activeBase = if (useTec) resolveBase(ctx) else null
+    }
+
     /** Recalcula a base (ex.: depois de conectar no hotspot). Retorna a base ou null. */
     fun refresh(ctx: Context): String? {
         activeBase = if (isOn(ctx)) resolveBase(ctx) else null

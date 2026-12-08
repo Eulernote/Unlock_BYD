@@ -157,8 +157,16 @@
         <!-- Modo Técnico (v187): tela e servidor local que manda os apps pro carro pela rede do hotspot. -->
         <activity
             android:name=".TecActivity"
-            android:exported="false"
-            android:label="Modo Técnico" />
+            android:exported="true"
+            android:label="Modo Técnico">
+            <!-- Aberto pelo painel admin no celular do técnico: upgradelab://tec -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="upgradelab" android:host="tec" />
+            </intent-filter>
+        </activity>
         <service
             android:name=".TecServerService"
             android:exported="false"
