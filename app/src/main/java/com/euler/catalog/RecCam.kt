@@ -124,6 +124,20 @@ object RecCam {
 
     fun isRunning() = running
 
+    /** Status compacto para o painel do cliente (rec_get). */
+    fun statusJson(ctx: Context): String {
+        val mb = try { dirSize(recRoot(ctx, "ligado")) / (1024 * 1024) } catch (_: Throwable) { 0L }
+        return org.json.JSONObject()
+            .put("on", Store.recOn(ctx))
+            .put("running", running)
+            .put("q", Store.recQuality(ctx).name)
+            .put("gb", Store.recBudgetGb(ctx))
+            .put("clips", clips)
+            .put("mb", mb)
+            .put("fonte", modoFonte)
+            .toString()
+    }
+
     fun resumo(): String {
         if (!running) {
             return if (lastError.isNotEmpty()) "Parada. Último erro: $lastError" else "Gravação parada. $status"
@@ -360,6 +374,8 @@ object RecCam {
     // ---------------- encoder / segmento ----------------
 
     private fun abrirSegmento() {
+        // relê qualidade/armazenamento a cada clipe, pra mudança do painel valer sem reiniciar
+        appCtx?.let { budget = Store.recBudgetBytes(it); bitrate = Store.recQuality(it).bitrate }
         val root = rootDir ?: recRoot(appCtx!!, "ligado").also { rootDir = it }
         ensureSpace(root, budget)
         val now = Date()

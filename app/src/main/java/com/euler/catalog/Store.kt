@@ -123,6 +123,9 @@ object Store {
     fun recBudgetGb(ctx: Context): Int = prefs(ctx).getInt("rec_gb", 16)
     fun setRecBudgetGb(ctx: Context, gb: Int) { prefs(ctx).edit().putInt("rec_gb", gb.coerceIn(1, 512)).apply() }
     fun recBudgetBytes(ctx: Context): Long = recBudgetGb(ctx).toLong() * 1024L * 1024L * 1024L
+    /** Gravação com o carro ligado (contínua) habilitada pelo cliente no painel. v189. */
+    fun recOn(ctx: Context): Boolean = prefs(ctx).getBoolean("rec_on", false)
+    fun setRecOn(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("rec_on", on).apply() }
     fun getTries(ctx: Context, pkg: String, build: Int): Int = prefs(ctx).getInt("t_${pkg}_$build", 0)
     fun setTries(ctx: Context, pkg: String, build: Int, n: Int) { prefs(ctx).edit().putInt("t_${pkg}_$build", n).apply() }
 

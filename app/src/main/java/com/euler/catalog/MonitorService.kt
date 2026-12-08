@@ -111,6 +111,21 @@ class MonitorService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    // v189: gravação com o carro ligado — enquanto o serviço está vivo (carro ligado), honra a flag do cliente.
+    private fun aplicaGravacao() {
+        try {
+            val on = Store.recOn(applicationContext)
+            if (on && !RecCam.isRunning()) RecordingService.ligar(applicationContext)
+            else if (!on && RecCam.isRunning()) RecordingService.desligar(applicationContext)
+        } catch (_: Throwable) {}
+    }
+    private val gravTick = object : Runnable {
+        override fun run() {
+            try { aplicaGravacao() } catch (_: Throwable) {}
+            if (running) ui.postDelayed(this, 60_000)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         startForegroundSafe()
@@ -155,6 +170,8 @@ class MonitorService : Service() {
         try { wakeLock = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "UnlockBYD:vigia").apply { setReferenceCounted(false) } } catch (_: Exception) {}
         ui.postDelayed(wakeTick, 8_000)
         ui.postDelayed(acTick, 6_000)
+        try { aplicaGravacao() } catch (_: Throwable) {}
+        ui.postDelayed(gravTick, 12_000)
         // As permissões de leitura da BYD podem precisar ser concedidas (best-effort, pelo ADB do carro).
         Thread {
             // v131: o app caiu da última vez? Manda o relatório (etapa + pilha) para o painel.
@@ -427,6 +444,11 @@ class MonitorService : Service() {
             "loc_fix" -> { Thread { val r = try { LocFix.autocura(applicationContext) } catch (t: Throwable) { "erro: ${t.message}" }; reply(r.contains("grant_ok") || r.contains("loc_on"), r) }.start(); return }
             "car_off" -> { Thread { val ok = byd.powerOff(applicationContext); reply(ok, if (ok) "Desligando o veículo" else "Não consegui desligar o veículo") }.start(); return }
             "stats" -> { Thread { val j = try { VehicleStats.read(applicationContext).toString() } catch (_: Throwable) { "{}" }; reply0(true, j) }.start(); return }
+            "rec_get" -> { reply0(true, try { RecCam.statusJson(applicationContext) } catch (_: Throwable) { "{}" }); return }
+            "rec_on" -> { Store.setRecOn(applicationContext, true); aplicaGravacao(); reply(true, "Gravação (carro ligado) ligada"); return }
+            "rec_off" -> { Store.setRecOn(applicationContext, false); aplicaGravacao(); reply(true, "Gravação desligada"); return }
+            "rec_q" -> { val q = when (n) { 2 -> RecCam.Qual.MAXIMA; 1 -> RecCam.Qual.ALTA; else -> RecCam.Qual.ECONOMICA }; Store.setRecQuality(applicationContext, q); reply(true, "Qualidade: ${q.label}"); return }
+            "rec_gb" -> { Store.setRecBudgetGb(applicationContext, n); reply(true, "Armazenamento: ${Store.recBudgetGb(applicationContext)} GB"); return }
             "car_on" -> {
                 if (Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar"); return }
                 Thread { val ok = byd.powerOn(applicationContext); reply(ok, if (ok) "Ligando o veículo" else "Não consegui ligar o veículo") }.start(); return
