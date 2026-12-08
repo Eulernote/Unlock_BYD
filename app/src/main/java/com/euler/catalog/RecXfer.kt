@@ -1,0 +1,96 @@
+package com.euler.catalog
+
+import android.content.Context
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Transferência das gravações para o painel do cliente (v190):
+ *  - rec_list  → lista os clipes por dia.
+ *  - recfetch  → envia um clipe em pedaços base64 (recmeta + recchunk), com confirmação (recack) a cada
+ *                pedaço para não inundar a conexão/o navegador. O hub repassa tudo ao cliente (msg com "v").
+ * Os pedaços vão de 256 KB (≈342 KB em base64), bem abaixo do limite de 1 MiB por mensagem.
+ */
+object RecXfer {
+    private const val CH = 256 * 1024
+    private val senders = ConcurrentHashMap<String, Sender>()
+
+    fun list(ctx: Context, v: String, send: (JSONObject) -> Unit) {
+        Thread {
+            try {
+                val root = RecCam.recRoot(ctx, "ligado")
+                val days = root.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.name } ?: emptyList()
+                val arr = JSONArray(); var count = 0
+                for (d in days) {
+                    val clips = d.listFiles()?.filter { it.isFile && it.name.endsWith(".mp4") }?.sortedByDescending { it.name } ?: continue
+                    val cj = JSONArray()
+                    for (c in clips) {
+                        val t = c.name.substringAfterLast('_').removeSuffix(".mp4").replace('-', ':')
+                        cj.put(JSONObject().put("f", d.name + "/" + c.name).put("t", t).put("mb", c.length() / 1048576))
+                        count++; if (count >= 400) break
+                    }
+                    if (cj.length() > 0) arr.put(JSONObject().put("day", d.name).put("clips", cj))
+                    if (count >= 400) break
+                }
+                send(JSONObject().put("t", "reclist").put("v", v).put("days", arr))
+            } catch (e: Throwable) {
+                send(JSONObject().put("t", "reclist").put("v", v).put("err", e.message ?: "erro"))
+            }
+        }.start()
+    }
+
+    fun fetch(ctx: Context, v: String, rel: String, send: (JSONObject) -> Unit) {
+        try {
+            val root = RecCam.recRoot(ctx, "ligado")
+            val f = File(root, rel)
+            // segurança: só arquivos .mp4 realmente dentro da pasta de gravações
+            if (!f.canonicalPath.startsWith(root.canonicalPath + File.separator) || !f.isFile || !f.name.endsWith(".mp4")) {
+                send(JSONObject().put("t", "recmeta").put("v", v).put("err", "arquivo não encontrado")); return
+            }
+            cancel(v)
+            val s = Sender(v, f, send); senders[v] = s; s.begin()
+        } catch (e: Throwable) {
+            send(JSONObject().put("t", "recmeta").put("v", v).put("err", e.message ?: "erro"))
+        }
+    }
+
+    fun ack(v: String, seq: Int) { senders[v]?.onAck(seq) }
+    fun cancel(v: String) { senders.remove(v)?.stop() }
+
+    private class Sender(val v: String, val f: File, val send: (JSONObject) -> Unit) {
+        @Volatile private var acked = -1
+        @Volatile private var stopped = false
+        private val lock = Object()
+        fun onAck(seq: Int) { synchronized(lock) { if (seq > acked) acked = seq; lock.notifyAll() } }
+        fun stop() { stopped = true; synchronized(lock) { lock.notifyAll() } }
+        fun begin() {
+            Thread {
+                try {
+                    val total = f.length()
+                    val n = ((total + CH - 1) / CH).toInt().coerceAtLeast(1)
+                    send(JSONObject().put("t", "recmeta").put("v", v).put("name", f.name).put("size", total).put("chunks", n))
+                    f.inputStream().use { fis ->
+                        val buf = ByteArray(CH); var seq = 0
+                        while (seq < n && !stopped) {
+                            var off = 0
+                            while (off < CH) { val r = fis.read(buf, off, CH - off); if (r <= 0) break; off += r }
+                            if (off <= 0) break
+                            val b64 = Base64.encodeToString(buf, 0, off, Base64.NO_WRAP)
+                            send(JSONObject().put("t", "recchunk").put("v", v).put("seq", seq).put("d", b64).put("last", seq == n - 1))
+                            synchronized(lock) {
+                                val deadline = System.currentTimeMillis() + 30_000L
+                                while (acked < seq && !stopped && System.currentTimeMillis() < deadline) lock.wait(1000)
+                            }
+                            if (acked < seq) break   // cliente parou de confirmar: aborta
+                            seq++
+                        }
+                    }
+                } catch (_: Throwable) {
+                } finally { senders.remove(v) }
+            }.start()
+        }
+    }
+}

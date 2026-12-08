@@ -402,6 +402,10 @@ class MonitorService : Service() {
                     "rin" -> if (v.isNotEmpty()) RemoteScreen.input(applicationContext, v, m)
                     "rstop" -> if (v.isNotEmpty()) RemoteScreen.stop(v)
                     "ctl" -> if (v.isNotEmpty()) runCtl(m.optString("cmd"), m.optInt("n", 0)) { ok, msg -> send(JSONObject().put("t", "ctlres").put("v", v).put("ok", ok).put("msg", msg)) }
+                    "rec_list" -> if (v.isNotEmpty()) RecXfer.list(applicationContext, v, send)
+                    "recfetch" -> if (v.isNotEmpty()) RecXfer.fetch(applicationContext, v, m.optString("f"), send)
+                    "recack" -> if (v.isNotEmpty()) RecXfer.ack(v, m.optInt("seq", -1))
+                    "recstop" -> if (v.isNotEmpty()) RecXfer.cancel(v)
                 }
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { dropped(webSocket, "fechado $code $reason") }
