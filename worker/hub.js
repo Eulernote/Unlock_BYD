@@ -239,6 +239,16 @@ export class CarHub {
         if(!ok) return send(ws, {t: 'ctlres', ok: false, msg: 'comando inválido'});
         return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win' || cmd === 'rec_q' || cmd === 'rec_gb') ? n : 0});
       }
+      // Gravações (v190): listar/baixar clipes — liberado com permissão de CÂMERA. As respostas do carro
+      // (reclist/recmeta/recchunk) voltam pelo repasse genérico carro→viewer.
+      if(m.t === 'rec_list' || m.t === 'recfetch' || m.t === 'recack' || m.t === 'recstop'){
+        if(!a.cam) return send(ws, {t: 'error', msg: 'Câmeras não liberadas para este carro'});
+        if(!car) return send(ws, {t: 'offline'});
+        const out = {t: m.t, v: a.vid};
+        if(m.t === 'recfetch') out.f = String(m.f || '').slice(0, 80);
+        if(m.t === 'recack') out.seq = Math.round(Number(m.seq));
+        return send(car, out);
+      }
       // v176: ACESSO REMOTO (só sessões abertas pelo painel de administrador com o código do cliente)
       if(a.remote){
         if(!car) return send(ws, {t: 'offline'});
