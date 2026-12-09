@@ -252,6 +252,12 @@ object Store {
                 // v172: registra a tentativa no Diagnóstico (com as contas/administradores que bloquearam)
                 if (!r.ok && r.info.isNotBlank()) try { CrashReport.send(ctx, "info", "DEVICE OWNER — tentativa pelo painel FALHOU\n${r.info}") } catch (_: Throwable) {}
             }
+            "remove-do" -> {
+                // Auto-remoção do Device Owner (clearDeviceOwnerApp). dpm remove-active-admin não serve
+                // num app de release. Útil nos Chery: tira o nosso DO pra instalar o JConfig pelo site deles.
+                val r = DoCtl.clear(ctx)
+                reportCmdResult(ctx, "remove-do", r.startsWith("device owner removido"), if (r.startsWith("device owner removido")) "" else r)
+            }
             "enable-autostart" -> {
                 if (!autostartAllowed(ctx)) {
                     reportCmdResult(ctx, "enable-autostart", false, "não aplicável: ${grupo(ctx)} (só BYD simples)")
