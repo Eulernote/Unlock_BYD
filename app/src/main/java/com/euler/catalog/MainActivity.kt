@@ -532,6 +532,18 @@ class MainActivity : Activity() {
                     .setNegativeButton("Cancelar", null).show()
                 Unit
             },
+            "🟠 VARREDURA CHERY / DesaySV (ar, travas, vidros, android.car, identidade)" to {
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Varredura Chery (DesaySV)")
+                    .setMessage("Para os Chery/Jaecoo/Omoda (DesaySV, Android 11, sem shell). Lê identidade (productID/VIN/props), estado de Device Owner, telemetria pelo android.car (bateria, autonomia, velocidade, ignição, marcha, temp, odômetro, VIN, gasolina), lista e faz BIND nos serviços vendor da DesaySV (pega o descritor AIDL do ar/travas/vidros/engenharia), o gating de localização dos apps da loja, câmeras, cluster e papel de parede. O relatório vai em partes para a aba Diagnóstico.\n\nNão aciona nada do carro nesta versão (só leitura). Leva ~1 min.")
+                    .setPositiveButton("Varrer") { _, _ ->
+                        toast("Varredura Chery iniciada — aguarde ~1 min…")
+                        CheryScan.rodarEEnviar(applicationContext, atuar = false,
+                            aoFim = { t -> runOnUiThread { toast("Varredura Chery enviada ao painel ✓"); showDiagnostic(t) } })
+                    }
+                    .setNegativeButton("Cancelar", null).show()
+                Unit
+            },
             "🖼 Testar papel de parede (prova + manda ao painel)" to {
                 toast("Testando papel de parede…")
                 Thread {

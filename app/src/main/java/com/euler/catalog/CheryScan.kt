@@ -1,0 +1,245 @@
+package com.euler.catalog
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.IBinder
+import android.os.SystemClock
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/**
+ * v192 — VARREDURA CHERY (DesaySV / DiLink3 Android 11).
+ *
+ * Os Chery/Jaecoo/Omoda testados são DesaySV (NÃO têm os BYDAuto*Device; por isso dão ClassNotFound).
+ * Têm android.car (CarPropertyManager) e serviços vendor DesaySV. E NÃO têm shell (ADB só por cabo),
+ * então esta varredura não depende de shell — só reflexão, android.car e bind nos serviços DesaySV.
+ *
+ * Objetivo: descobrir os caminhos para deixar o Chery igual ao BYD simples —
+ *  • IDENTIDADE: productID / VIN / serial / props de projeto (p/ a calculadora de senha de engenharia)
+ *  • DEVICE OWNER: estado atual
+ *  • TELEMETRIA: android.car (bateria, autonomia, velocidade, ignição, marcha, temp, VIN, odômetro, gás)
+ *  • SERVIÇOS DESAYSV: lista + bind (pega o descritor AIDL do ar/travas/vidros/engenharia p/ controlar)
+ *  • LOCALIZAÇÃO: provedores + se o nosso app e os apps da loja têm ACCESS_FINE_LOCATION + se somos DO
+ *  • CÂMERAS (AVMCamera), CLUSTER (telas), PAPEL DE PAREDE (launcher DesaySV)
+ */
+object CheryScan {
+    private class Rel {
+        val sb = StringBuilder()
+        fun sec(t: String) { sb.append("\n──────── ").append(t).append(" ────────\n") }
+        fun l(t: String) { sb.append(t).append('\n') }
+    }
+
+    fun rodarEEnviar(ctx: Context, atuar: Boolean, aoVivo: ((String) -> Unit)? = null, aoFim: ((String) -> Unit)? = null) {
+        val app = ctx.applicationContext
+        Thread {
+            val txt = try { montar(app, atuar) } catch (t: Throwable) { "Falhou: ${t.javaClass.simpleName} ${t.message}" }
+            enviarEmPartes(app, "VARREDURA CHERY", txt)
+            aoFim?.invoke(txt)
+        }.start()
+    }
+
+    private fun enviarEmPartes(app: Context, titulo: String, txt: String) {
+        val max = 8600
+        val partes = ArrayList<String>()
+        var i = 0
+        while (i < txt.length) {
+            var fim = minOf(txt.length, i + max)
+            if (fim < txt.length) { val nl = txt.lastIndexOf('\n', fim); if (nl > i + 2000) fim = nl }
+            partes += txt.substring(i, fim); i = fim
+        }
+        partes.forEachIndexed { k, p ->
+            try { CrashReport.send(app, "completo", "[$titulo — parte ${k + 1}/${partes.size}]\n$p") } catch (_: Throwable) {}
+            SystemClock.sleep(400)
+        }
+    }
+
+    private fun err(t: Throwable) = "${t.javaClass.simpleName}: ${t.message}"
+
+    private fun montar(app: Context, atuar: Boolean): String {
+        val r = Rel()
+        r.l("================ VARREDURA CHERY (DesaySV) ================")
+        r.l("Carro ${Store.carId(app)} · v${Store.ownVersionCode(app)} · " + (if (atuar) "com acionamento" else "só leitura"))
+
+        // ───── SISTEMA / IDENTIDADE ─────
+        r.sec("SISTEMA / IDENTIDADE")
+        r.l("Plataforma: ${Platform.prop("ro.product.device")} · Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT})")
+        r.l("Fabricante/modelo: ${Platform.prop("ro.product.manufacturer")} / ${Platform.prop("ro.product.model")} · ${Platform.prop("ro.build.product")}")
+        r.l("Firmware: ${Platform.prop("ro.build.display.id")}")
+        // productID / VIN / serial / props de projeto — candidatos (p/ a calculadora de senha de engenharia)
+        val props = listOf(
+            "ro.serialno","ro.boot.serialno","persist.sys.product.id","ro.product.id","sys.product.id",
+            "persist.sys.productid","ro.vendor.product.id","persist.vendor.product.id",
+            "vehicle.persist.hardware.serial.number","persist.sys.vehicle.vin","persist.sys.vin","ro.vehicle.vin",
+            "persist.sys.navi.activation.code","vehicle.persist.project.ext.configs","vehicle.persist.project.ext.configs2",
+            "vehicle.persist.project.ext.configs3","persist.sys.gbClientVersion","ro.svaudio.product",
+            "persist.sys.desaysv.vin","persist.desaysv.vin","ro.desaysv.product","persist.sys.engmode"
+        )
+        r.l("Props de identidade (só as não-vazias):")
+        var achouProp = false
+        for (p in props) { val v = Platform.prop(p); if (v.isNotBlank()) { r.l("  $p = $v"); achouProp = true } }
+        if (!achouProp) r.l("  (nenhuma das candidatas tinha valor — productID/VIN provavelmente só via android.car INFO_VIN ou menu de engenharia)")
+
+        // ───── DEVICE OWNER ─────
+        r.sec("DEVICE OWNER")
+        try {
+            val dpm = app.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+            r.l("isDeviceOwnerApp(${app.packageName}): ${dpm.isDeviceOwnerApp(app.packageName)}")
+            r.l("isAdminActive: " + try { dpm.isAdminActive(ComponentName(app, CatalogAdminReceiver::class.java)) } catch (_: Throwable) { "?" })
+        } catch (t: Throwable) { r.l("DevicePolicyManager: ${err(t)}") }
+
+        // ───── TELEMETRIA via android.car ─────
+        r.sec("TELEMETRIA (android.car)")
+        lerAndroidCar(app, r)
+
+        // ───── SERVIÇOS DESAYSV (ServiceManager) ─────
+        r.sec("SERVIÇOS NO ServiceManager (filtro desaysv/hvac/car/vehicle/engineering)")
+        try {
+            val sm = Class.forName("android.os.ServiceManager")
+            @Suppress("UNCHECKED_CAST")
+            val nomes = (sm.getMethod("listServices").invoke(null) as? Array<String>)?.toList() ?: emptyList()
+            val get = sm.getMethod("getService", String::class.java)
+            val alvo = nomes.filter { n -> listOf("desaysv","hvac","car","vehicle","engineer","vds","sdvc","cluster","meter","sv_").any { n.lowercase().contains(it) } }
+            r.l("serviços de interesse: ${alvo.size} (de ${nomes.size})")
+            for (n in alvo.take(40)) {
+                val desc = try { (get.invoke(null, n) as? IBinder)?.interfaceDescriptor ?: "—" } catch (t: Throwable) { "err ${t.javaClass.simpleName}" }
+                r.l("  • $n  →  $desc")
+            }
+        } catch (t: Throwable) { r.l("ServiceManager: ${err(t)}") }
+
+        // ───── BIND nos serviços vendor DesaySV (pega o AIDL p/ ar/travas/vidros/engenharia) ─────
+        r.sec("BIND DOS SERVIÇOS VENDOR DESAYSV (descritor AIDL p/ controlar)")
+        val pacotesVendor = listOf(
+            "com.desaysv.svhvac","com.desaysv.ivi.adapterservice","com.desaysv.ivi.vds.carstate",
+            "com.desaysv.ivi.vds.carinfo","com.desaysv.ivi.vds.engineering","com.desaysv.ivi.vds.vehicle",
+            "com.android.car"
+        )
+        for (pkg in pacotesVendor) bindarEServicos(app, pkg, r)
+
+        // ───── LOCALIZAÇÃO (gating Waze) ─────
+        r.sec("LOCALIZAÇÃO — gating dos apps da loja")
+        try {
+            val lm = app.getSystemService(Context.LOCATION_SERVICE) as android.location.LocationManager
+            r.l("provedores: ${lm.allProviders.joinToString(", ")}")
+            r.l("sistema ligado: " + try { lm.isLocationEnabled } catch (_: Throwable) { "?" })
+        } catch (t: Throwable) { r.l("LocationManager: ${err(t)}") }
+        val pm = app.packageManager
+        fun grant(pkg: String): String = try {
+            if (pm.getPackageInfo(pkg, 0) == null) "não instalado"
+            else when (pm.checkPermission("android.permission.ACCESS_FINE_LOCATION", pkg)) {
+                PackageManager.PERMISSION_GRANTED -> "CONCEDIDA"; else -> "NEGADA" }
+        } catch (_: PackageManager.NameNotFoundException) { "não instalado" } catch (t: Throwable) { "err ${t.javaClass.simpleName}" }
+        r.l("ACCESS_FINE_LOCATION por app:")
+        for (p in listOf(app.packageName, "com.waze", "com.google.android.apps.maps", "br.com.radarbot", "com.google.android.apps.mapslite")) r.l("  $p: ${grant(p)}")
+        r.l("→ como Device Owner, setPermissionGrantState(FINE_LOCATION, GRANTED) resolve o bloqueio (nosso app + apps da loja).")
+
+        // ───── CÂMERAS ─────
+        r.sec("CÂMERAS (AVMCamera)")
+        try {
+            val cls = BydCam.klass("android.hardware.AVMCamera")
+            if (cls == null) r.l("AVMCamera: ausente (ClassNotFound)")
+            else {
+                val ids = ArrayList<String>()
+                for (id in 0..5) { ids += "id:$id" }
+                r.l("AVMCamera presente — ids candidatos: ${ids.joinToString(", ")} (confirmar abertura pela Sonda de gravação)")
+            }
+        } catch (t: Throwable) { r.l("AVMCamera: ${err(t)}") }
+
+        // ───── CLUSTER / TELAS ─────
+        r.sec("CLUSTER / TELAS")
+        try {
+            val dm = app.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+            for (d in dm.displays) {
+                val pt = android.graphics.Point(); @Suppress("DEPRECATION") d.getRealSize(pt)
+                r.l("  tela #${d.displayId} '${d.name}' ${pt.x}x${pt.y}")
+            }
+        } catch (t: Throwable) { r.l("DisplayManager: ${err(t)}") }
+
+        // ───── PAPEL DE PAREDE ─────
+        r.sec("PAPEL DE PAREDE")
+        try {
+            val wm = android.app.WallpaperManager.getInstance(app)
+            r.l("WallpaperManager: suportado=${wm.isWallpaperSupported} · permitido=${wm.isSetWallpaperAllowed}")
+        } catch (t: Throwable) { r.l("WallpaperManager: ${err(t)}") }
+        try {
+            val lp = pm.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+            r.l("launcher: ${lp?.activityInfo?.packageName ?: "?"}")
+        } catch (t: Throwable) { r.l("launcher: ${err(t)}") }
+
+        r.l("\n================ FIM ================")
+        return r.sb.toString()
+    }
+
+    /** Lê as propriedades do carro pelo android.car (CarPropertyManager), uma a uma. */
+    private fun lerAndroidCar(app: Context, r: Rel) {
+        var car: Any? = null
+        try {
+            val carCls = Class.forName("android.car.Car")
+            val create = carCls.methods.firstOrNull { it.name == "createCar" && it.parameterTypes.size == 1 && it.parameterTypes[0] == Context::class.java }
+            car = create?.invoke(null, app)
+            val cpm = carCls.getMethod("getCarManager", String::class.java).invoke(car, "property")
+            if (cpm == null) { r.l("CarPropertyManager: null"); return }
+            val getPropM = cpm.javaClass.methods.firstOrNull { it.name == "getProperty" && it.parameterTypes.size == 2 && it.parameterTypes.all { p -> p == Int::class.javaPrimitiveType } }
+            val vpi = Class.forName("android.car.VehiclePropertyIds")
+            fun pid(name: String): Int? = try { vpi.getField(name).getInt(null) } catch (_: Throwable) { null }
+            val alvos = listOf(
+                "EV_BATTERY_LEVEL","INFO_EV_BATTERY_CAPACITY","RANGE_REMAINING","PERF_VEHICLE_SPEED",
+                "IGNITION_STATE","GEAR_SELECTION","ENV_OUTSIDE_TEMPERATURE","PERF_ODOMETER","INFO_VIN",
+                "FUEL_LEVEL","INFO_FUEL_CAPACITY","HVAC_POWER_ON","HVAC_TEMPERATURE_SET","DOOR_LOCK","WINDOW_POS"
+            )
+            for (nome in alvos) {
+                val id = pid(nome) ?: run { r.l("  $nome: (id desconhecido nesta versão)"); continue }
+                try {
+                    val cv = getPropM!!.invoke(cpm, id, 0)
+                    val v = cv?.javaClass?.getMethod("getValue")?.invoke(cv)
+                    r.l("  $nome: OK ${v}")
+                } catch (t: Throwable) {
+                    val msg = (t.cause ?: t).let { "${it.javaClass.simpleName}: ${it.message}" }
+                    r.l("  $nome: $msg")
+                }
+            }
+        } catch (t: Throwable) {
+            r.l("android.car indisponível: ${err(t)}")
+        } finally {
+            try { car?.javaClass?.getMethod("disconnect")?.invoke(car) } catch (_: Throwable) {}
+        }
+    }
+
+    /** Faz bind em cada serviço exportado do pacote e reporta o descritor AIDL (a interface p/ controlar). */
+    private fun bindarEServicos(app: Context, pkg: String, r: Rel) {
+        val pm = app.packageManager
+        val servicos = try {
+            pm.getPackageInfo(pkg, PackageManager.GET_SERVICES).services?.toList() ?: emptyList()
+        } catch (_: PackageManager.NameNotFoundException) { r.l("• $pkg: não instalado"); return } catch (t: Throwable) { r.l("• $pkg: ${err(t)}"); return }
+        if (servicos.isEmpty()) { r.l("• $pkg: sem serviços"); return }
+        r.l("• $pkg (${servicos.size} serviço(s)):")
+        for (si in servicos.take(10)) {
+            val cls = si.name
+            val latch = CountDownLatch(1)
+            var binder: IBinder? = null
+            val conn = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName?, service: IBinder?) { binder = service; latch.countDown() }
+                override fun onServiceDisconnected(name: ComponentName?) {}
+            }
+            var bindOk = false
+            try {
+                val intent = Intent().setComponent(ComponentName(pkg, cls))
+                bindOk = app.bindService(intent, conn, Context.BIND_AUTO_CREATE)
+                if (bindOk) latch.await(1500, TimeUnit.MILLISECONDS)
+                val desc = try { binder?.interfaceDescriptor } catch (_: Throwable) { null }
+                val linha = when {
+                    !bindOk -> "bind negado (exported=false ou permissão)"
+                    binder == null -> "bind aceito, sem binder em 1,5 s"
+                    else -> "AIDL: ${desc ?: "sem descritor"}"
+                }
+                r.l("   - ${cls.substringAfterLast('.')}: $linha")
+            } catch (t: Throwable) {
+                r.l("   - ${cls.substringAfterLast('.')}: ${err(t)}")
+            } finally {
+                if (bindOk) try { app.unbindService(conn) } catch (_: Throwable) {}
+            }
+        }
+    }
+}
