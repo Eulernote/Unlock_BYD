@@ -126,13 +126,26 @@ async function run(){
   if(!Mgr){throw new Error('WebUSB indisponível neste navegador.');}
 
   // 1) conectar + autenticar
-  setStep('conn','run','escolha a central e aceite "Permitir depuração" na tela do carro');
+  $('log').classList.remove('hide');
+  setStep('conn','run','selecione a central na janela do navegador');
+  logln('> pedindo dispositivo USB...');
   var dev=await Mgr.requestDevice();
   if(!dev){throw new Error('Nenhuma central selecionada.');}
-  var conn=await dev.connect();
+  logln('> central: '+(dev.name||'?')+'  serial='+(dev.serial||'?'));
+  logln('> reivindicando o cabo (connect)...');
+  var conn;
+  try{conn=await dev.connect();}
+  catch(ce){throw new Error('Não consegui reivindicar o cabo ('+((ce&&ce.name)||'')+': '+((ce&&ce.message)||ce)+'). Se houver ADB instalado neste PC, rode "adb kill-server" (ele rouba o cabo) — ou faça por um celular Android.');}
+  logln('> cabo ok; autenticando ADB...');
   var cred=new L.Cred('UpgradeLab');
-  transport=await L.Transport.authenticate({serial:dev.serial,connection:conn,credentialStore:cred});
+  var authP=L.Transport.authenticate({serial:dev.serial,connection:conn,credentialStore:cred});
+  var TO=28000;
+  transport=await Promise.race([authP,new Promise(function(_,rej){setTimeout(function(){rej(new Error('TIMEOUT_AUTH'));},TO);})]).catch(function(ae){
+   if(ae&&ae.message==='TIMEOUT_AUTH'){throw new Error('A autenticação ADB não respondeu em '+(TO/1000)+'s. Neste carro o ADB não mostra o pop-up e provavelmente só aceita chaves já conhecidas — a chave nova do navegador foi ignorada em silêncio (é o mesmo motivo de o JConfig conectar e a gente não). Me avisa que eu troco o método de conexão.');}
+   throw ae;
+  });
   adb=new L.Adb(transport);
+  logln('> ADB autenticado.');
   setStep('conn','ok',(dev.name||dev.serial||'central')+' conectada');
 
   // 2) baixar APK
