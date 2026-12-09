@@ -190,7 +190,8 @@ object CheryScan {
                 "FUEL_LEVEL","INFO_FUEL_CAPACITY","HVAC_POWER_ON","HVAC_TEMPERATURE_SET","DOOR_LOCK","WINDOW_POS"
             )
             for (nome in alvos) {
-                val id = pid(nome) ?: run { r.l("  $nome: (id desconhecido nesta versão)"); continue }
+                val id = pid(nome)
+                if (id == null) { r.l("  $nome: (id desconhecido nesta versão)"); continue }
                 try {
                     val cv = getPropM!!.invoke(cpm, id, 0)
                     val v = cv?.javaClass?.getMethod("getValue")?.invoke(cv)
