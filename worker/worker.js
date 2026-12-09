@@ -472,6 +472,10 @@ async function handle(request, env){
         c.log.push({acao: ok ? 'Device Owner definido' : ('Falha ao setar Device Owner' + (detail?(': '+detail):'')),
                     by: 'carro', when: fmt(Date.now()), cls: ok ? 'a-act' : 'a-rev'});
         await putCar(env, c);
+      } else if(type === 'remove-do'){
+        c.log.push({acao: ok ? 'Device Owner removido' : ('Falha ao remover Device Owner' + (detail?(': '+detail):'')),
+                    by: 'carro', when: fmt(Date.now()), cls: ok ? 'a-rev' : 'a-react'});
+        await putCar(env, c);
       } else if(type === 'enable-autostart'){
         c.log.push({acao: ok ? 'Início automático reativado' : ('Falha ao reativar início automático' + (detail?(': '+detail):'')),
                     by: 'carro', when: fmt(Date.now()), cls: ok ? 'a-act' : 'a-rev'});
@@ -641,6 +645,17 @@ async function handle(request, env){
       if(!c) return json({error:'not found'}, 404);
       await putCmd(env, c.id, 'set-do', cap(user));
       c.log.push({acao:'Device Owner solicitado', by:cap(user), when:fmt(Date.now()), cls:'a-react'});
+      await putCar(env, c);
+      return json({ok:true});
+    }
+    // Remoção do Device Owner iniciada pelo painel (o carro se auto-remove via clearDeviceOwnerApp).
+    if(p === '/api/remove-do' && request.method === 'POST'){
+      if(!user) return json({error:'unauth'}, 401);
+      const b = await request.json().catch(()=>({}));
+      const c = await getCar(env, String(b.id||''));
+      if(!c) return json({error:'not found'}, 404);
+      await putCmd(env, c.id, 'remove-do', cap(user));
+      c.log.push({acao:'Remoção de Device Owner solicitada', by:cap(user), when:fmt(Date.now()), cls:'a-react'});
       await putCar(env, c);
       return json({ok:true});
     }
@@ -1100,6 +1115,8 @@ function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(
  if(c.deviceOwner!==true&&c.doInfo) h+='<div style="font-size:11.5px;background:var(--surface2);border:1px solid var(--border);border-radius:10px;padding:9px 11px;margin-bottom:10px;white-space:pre-wrap;line-height:1.45;max-height:260px;overflow:auto"><b style="color:#f2c25b">Por que não setou (última tentativa)</b>\\n'+esc(c.doInfo)+'</div>';
  if(c.cmdPending==='set-do') h+='<div style="color:#f2c25b;font-size:12.5px;background:var(--amber-bg);border:1px solid #5a470f;border-radius:10px;padding:10px 12px">Comando enviado — aguardando o carro aplicar. Abra o Upgrade Lab no carro; se pedir, toque em "Sempre permitir".</div>';
  else if(c.deviceOwner!==true) h+='<button class="btn btn-approve" style="width:100%" onclick="setDo(\\''+c.id+'\\')">Setar Device Owner</button>';
+ if(c.cmdPending==='remove-do') h+='<div style="color:#f2c25b;font-size:12.5px;background:var(--amber-bg);border:1px solid #5a470f;border-radius:10px;padding:10px 12px;margin-top:10px">Removendo Device Owner — aguardando o carro aplicar (até ~30s).</div>';
+ else if(c.deviceOwner===true) h+='<button class="btn" style="width:100%;margin-top:10px;background:var(--surface2);color:#f2c25b;border:1px solid #5a470f" onclick="removeDo(\\''+c.id+'\\')">Remover Device Owner</button>';
  h+='<div class="sec-title" style="margin:20px 0 6px">Início automático <span style="color:var(--faint);font-weight:400">· via acessibilidade</span></div>';
  h+='<div style="font-size:12.5px;margin-bottom:8px;color:var(--faint)">Religa o início automático do app (abre a tela da BYD e liga o botão sozinho). Só funciona em carro já na versão nova.</div>';
  if(c.cmdPending==='enable-autostart') h+='<div style="color:#f2c25b;font-size:12.5px;background:var(--amber-bg);border:1px solid #5a470f;border-radius:10px;padding:10px 12px">Comando enviado — aguardando o carro religar o início automático.</div>';
@@ -1188,6 +1205,19 @@ function allowRemoval(id){api('/api/allow-removal',{method:'POST',body:{id:id}})
 function setTest(id,on){api('/api/set-test',{method:'POST',body:{id:id,on:on}}).then(function(){toast(on?'Canal de teste ativado — o carro atualiza no próximo ping':'Canal de teste desativado');loadCars();var d=document.getElementById('detail');if(d&&d.style.display==='flex')setTimeout(function(){openDetail(id);},500);}).catch(function(){toast('Falha ao alterar o canal');});}
 var doWatch=null,doTicks=0;
 function setDo(id){api('/api/set-do',{method:'POST',body:{id:id}}).then(function(){toast('Comando enviado — aguardando o carro');watchDo(id);}).catch(function(){toast('Falha ao enviar o comando');});}
+function removeDo(id){
+ if(!confirm('Remover o Device Owner do Upgrade Lab neste carro?\\n\\nIsso tira os poderes do nosso app (instalação silenciosa, permissões). Use quando for passar o carro pro JConfig.'))return;
+ api('/api/remove-do',{method:'POST',body:{id:id}}).then(function(){toast('Comando enviado — aguardando o carro');
+  var n=0;var iv=setInterval(function(){n++;
+   api('/api/cars').then(function(res){cars=res.cars||[];latest=res.latest||0;testLatest=res.testLatest||0;render();
+    var c=cars.filter(function(x){return x.id===id;})[0];
+    if(document.getElementById('detail').style.display==='flex')openDetail(id);
+    if(!c||c.deviceOwner===false||(c.cmdPending!=='remove-do'&&n>2)||n>45){clearInterval(iv);
+     if(c&&c.deviceOwner===false)toast('Device Owner removido ✓');}
+   }).catch(function(){});
+  },4000);
+ }).catch(function(){toast('Falha ao enviar o comando');});
+}
 function enableAutostart(id){api('/api/enable-autostart',{method:'POST',body:{id:id}}).then(function(){toast('Comando enviado — o carro vai religar o início automático');loadCars();var d=document.getElementById('detail');if(d&&d.style.display==='flex')setTimeout(function(){openDetail(id);},500);}).catch(function(){toast('Falha ao enviar o comando');});}
 /* Acompanha em tempo real até o carro aplicar (ou o comando expirar). O carro pega no próximo ping (até ~30s). */
 function watchDo(id){ if(doWatch){clearInterval(doWatch);} doTicks=0;
