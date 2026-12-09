@@ -941,9 +941,15 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  setTxt('soh-'+i,b.soh!=null?('Saúde: '+b.soh+'%'):'');
  setTxt('gas-'+i,b.gas!=null?('\u26fd '+Math.round(b.gas)+'%'):'');
  (function(){var el=$('st-'+i);if(!el)return;var h='';
-  if(b.chg===1){h='<span style="color:#2bd67b">\u26a1 Carregando</span>';}
-  else if(b.mov===1){h='<span style="color:var(--ac)">\ud83d\ude97 Dirigindo</span>';}
-  else if(c.online){h='<span style="color:var(--mu)">\u23f8 Parado</span>';}
+  if(c.online){
+   var ign=(b.acc===1)?'Ligado':(b.acc===0?'Desligado':null);
+   var act,acol;
+   if(b.chg===1){act='\u26a1 Carregando';acol='#2bd67b';}
+   else if(b.mov===1){act='\ud83d\ude97 Dirigindo';acol='var(--ac)';}
+   else{act='\u23f8 Parado';acol='var(--mu)';}
+   if(ign!=null){h='<span style="color:var(--tx);font-weight:600">'+ign+'</span><span style="color:var(--mu)"> \u00b7 </span><span style="color:'+acol+'">'+act+'</span>';}
+   else{h='<span style="color:'+acol+'">'+act+'</span>';}
+  }
   el.innerHTML=h;})();
  // Autonomia estimada pelo consumo real dos últimos 50 km rodados (até juntar 50 km, mistura com a do carro)
  var e=b.est;
@@ -1010,7 +1016,7 @@ function tripModeBar(i){var md=(CARS[i]&&CARS[i].tripMode==='acc')?'acc':'move';
  var mk=function(m,lbl){var on=md===m;return '<button onclick="setTripMode('+i+',\\''+m+'\\')" style="flex:1;padding:8px;border:1px solid '+(on?'var(--ac)':'var(--bd)')+';border-radius:9px;background:'+(on?'var(--ac)':'var(--s2)')+';color:'+(on?'#04201D':'var(--tx)')+';font-weight:'+(on?700:500)+';font-size:12px;cursor:pointer">'+lbl+'</button>';};
  return '<div style="display:flex;gap:6px;margin:2px 0 6px">'+mk('move','Por viagem')+mk('acc','Por ignição')+'</div>'+
   '<div class="mut" style="font-size:11px;margin-bottom:12px;line-height:1.4">'+(md==='acc'?'Um percurso a cada vez que o carro liga até desligar.':'Um percurso a cada vez que o carro anda e para (paradas curtas não cortam).')+' O carro grava os dois modos ao mesmo tempo; aqui você escolhe qual ver.'+'</div>';}
-function setTripMode(i,md){var c=CARS[i];if(!c)return;c.tripMode=md;renderTrips(i);api('/c/api/trip-mode',{car:c.id,mode:md}).catch(function(x){alert(x.message||'Não consegui salvar o modo agora.');});}
+function setTripMode(i,md){var c=CARS[i];if(!c)return;c.tripMode=md;var f=TFILT[i]||{};f.page=1;TFILT[i]=f;renderTrips(i);api('/c/api/trip-mode',{car:c.id,mode:md}).catch(function(x){alert(x.message||'Não consegui salvar o modo agora.');});}
 function tripFilterBar(i){var f=TFILT[i]||{mode:'all'};
  var mk=function(mode,lbl){var on=(f.mode||'all')===mode;return '<button onclick="setTripFilterMode('+i+',\\''+mode+'\\')" style="flex:1;padding:7px;border:1px solid '+(on?'var(--ac)':'var(--bd)')+';border-radius:9px;background:'+(on?'var(--ac)':'var(--s2)')+';color:'+(on?'#04201D':'var(--tx)')+';font-weight:'+(on?700:500)+';font-size:12px;cursor:pointer">'+lbl+'</button>';};
  var h='<div style="display:flex;gap:6px;margin:0 0 8px">'+mk('all','Todos')+mk('day','Por dia')+'</div>';
@@ -1022,10 +1028,10 @@ function tripFilterBar(i){var f=TFILT[i]||{mode:'all'};
    '<input type="time" value="'+(f.to||'23:59')+'" onchange="tripSetFilter('+i+',{to:this.value})" style="'+inp+'">'+
    '</div>';}
  return h;}
-function setTripFilterMode(i,mode){var f=TFILT[i]||{};f.mode=mode;f.expanded=false;
+function setTripFilterMode(i,mode){var f=TFILT[i]||{};f.mode=mode;f.expanded=false;f.page=1;
  if(mode==='day'&&!f.day){var ts=TRIPS[i]||[];var d=new Date(ts.length?ts[0].start:Date.now());f.day=d.getFullYear()+'-'+tz2(d.getMonth()+1)+'-'+tz2(d.getDate());f.from=f.from||'00:00';f.to=f.to||'23:59';}
  TFILT[i]=f;renderTrips(i);}
-function tripSetFilter(i,patch){var f=TFILT[i]||{mode:'day'};for(var k in patch)f[k]=patch[k];f.expanded=false;TFILT[i]=f;renderTrips(i);}
+function tripSetFilter(i,patch){var f=TFILT[i]||{mode:'day'};for(var k in patch)f[k]=patch[k];f.expanded=false;f.page=1;TFILT[i]=f;renderTrips(i);}
 function tripExpand(i,v){var f=TFILT[i]||{};f.expanded=v;TFILT[i]=f;renderTrips(i);}
 function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];var bar=tripModeBar(i)+tripFilterBar(i);
  if(!ts.length){tripMapClear(i);el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso registrado ainda.<br>Os trajetos aparecem aqui depois que o carro andar.</div>';return;}
@@ -1035,8 +1041,9 @@ function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];v
  var selMode=(CARS[i]&&CARS[i].tripMode==='acc')?'acc':'move';
  var idx=[];for(var k=0;k<ts.length;k++){var t=ts[k];if((t.mode||'move')!==selMode)continue;if(ws!=null){if(!(t.start<we&&t.end>ws))continue;}idx.push(k);}
  if(!idx.length){tripMapClear(i);el.innerHTML=bar+'<div class="mut" style="padding:10px;font-size:13px;text-align:center;line-height:1.5">Nenhum percurso '+(selMode==='acc'?'por ignição':'por viagem')+(f.mode==='day'?' nesse período':'')+'.</div>';return;}
- var expanded=!!f.expanded;var showN=expanded?idx.length:Math.min(5,idx.length);var h=bar;
- for(var z=0;z<showN;z++){var k=idx[z];var t=ts[k];
+ var PER=5;var total=Math.max(1,Math.ceil(idx.length/PER));var cur=Math.min(f.page||1,total);f.page=cur;TFILT[i]=f;
+ var startN=(cur-1)*PER;var pageIdx=idx.slice(startN,startN+PER);var h=bar;
+ for(var z=0;z<pageIdx.length;z++){var k=pageIdx[z];var t=ts[k];
   var km=(t.km!=null?t.km:(t.distKm!=null?t.distKm:null));
   var cons=(km!=null&&t.kwh!=null&&km>0.5)?(t.kwh/km*100):null;
   h+='<div class="trow" data-tk="'+k+'" onclick="showTrip('+i+','+k+')" style="padding:11px 12px;border:1px solid var(--bd);border-radius:12px;margin-bottom:8px;cursor:pointer;background:var(--s2)">'+
@@ -1048,7 +1055,7 @@ function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];v
     (t.socUsed!=null&&t.socUsed>0?'<span>🔋 '+nb(t.socUsed,0)+'%</span>':'')+
     (t.kwh!=null?'<span>⚡ '+nb(t.kwh,1)+' kWh</span>':'')+
     (cons!=null?'<span>📊 '+nb(cons,1)+' kWh/100km</span>':'')+'</div></div>';}
- if(idx.length>5)h+=(expanded?'<button class="btn btn-g" onclick="tripExpand('+i+',false)">ver menos</button>':'<button class="btn btn-g" onclick="tripExpand('+i+',true)">ver mais ('+(idx.length-5)+')</button>');
+ h+=pgr(i,cur,total,'tripPage');
  h+=tripClearBtn(i,selMode);
  el.innerHTML=h;
  // v169: mostra no mapa o percurso selecionado (ou o mais recente da lista), sem precisar tocar
@@ -1124,7 +1131,15 @@ function closeTripDet(){var o=$('tripdet');if(o)o.remove();}
 /* envia um comando ao carro pelo canal ao vivo (mesma via dos controles) e mostra o resultado */
 var CONSUMO=null;
 var RECX=null;
-var RECCLIPS={};
+var RECCLIPS={},RECARR={},RECPAGE={};
+/* paginador: 5 por vez + abas numeradas (1 2 3 … com elipse). Args numéricos sem aspas. */
+function pgr(i,cur,total,fn){if(total<=1)return '';var s={};s[1]=1;s[total]=1;s[cur]=1;if(cur-1>=1)s[cur-1]=1;if(cur+1<=total)s[cur+1]=1;
+ var ks=Object.keys(s).map(Number).sort(function(a,b){return a-b;});var h='<div style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:12px 0 2px">';var prev=0;
+ for(var j=0;j<ks.length;j++){var p=ks[j];if(prev&&p-prev>1)h+='<span style="color:var(--mu);align-self:center;padding:0 2px">…</span>';var on=(p===cur);
+  h+='<button onclick="'+fn+'('+i+','+p+')" style="min-width:34px;height:34px;border-radius:9px;font-size:14px;cursor:pointer;border:1px solid '+(on?'var(--ac)':'var(--bd)')+';background:'+(on?'var(--ac)':'transparent')+';color:'+(on?'#06281c':'var(--mu)')+';font-weight:'+(on?'700':'400')+'">'+p+'</button>';prev=p;}
+ return h+'</div>';}
+function recPage(i,p){RECPAGE[i]=p;recDrawPage(i);}
+function tripPage(i,p){var f=TFILT[i]||{};f.page=p;TFILT[i]=f;renderTrips(i);}
 var RECQ={};            // qualidade ativa por carro (0=Econômica,1=Alta,2=Máxima)
 var RECFREE={};         // {free,total} em MB, do status do carro
 var REC_BPS=[2500000,5000000,10000000];  // bitrate de cada qualidade (igual ao RecCam.Qual)
@@ -1189,14 +1204,21 @@ function recLoadList(i){var c=CARS[i];if(!c)return;var box=$('reclist-'+i);if(bo
   else if(m.t==='offline'){done=true;clearTimeout(to);if(box)box.innerHTML='<div style="color:var(--am)">✕ O carro está offline.</div>';try{ws.close();}catch(e){}}};
  ws.onerror=function(){if(!done&&box)box.innerHTML='<div style="color:var(--am)">✕ Sem conexão.</div>';try{ws.close();}catch(e){}};}
 function recRenderList(i,m){var box=$('reclist-'+i);if(!box)return;if(m.err){box.innerHTML='<div style="color:var(--am)">✕ '+esc(m.err)+'</div>';return;}
- var days=m.days||[];if(!days.length){box.innerHTML='<div style="color:var(--mu)">Nenhuma gravação ainda. Ligue a gravação acima e deixe o carro ligado.</div>';return;}
- RECCLIPS[i]=[];var h='';for(var d=0;d<days.length;d++){var day=days[d];h+='<div style="margin:10px 0 2px;color:var(--tx);font-weight:600">'+esc(day.day)+'</div>';
-  var cl=day.clips||[];for(var k=0;k<cl.length;k++){var f=cl[k];var idx=RECCLIPS[i].length;RECCLIPS[i].push(f.f);
-   h+='<div style="display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--bd)">'+
-     '<span style="flex:1">'+esc(f.t)+' · '+f.mb+' MB</span>'+
-     '<button title="Assistir" style="background:none;border:none;color:var(--ac);cursor:pointer;font-size:17px" onclick="recGet('+i+','+idx+',0)">▶</button>'+
-     '<button title="Baixar" style="background:none;border:none;color:var(--ac);cursor:pointer;font-size:17px" onclick="recGet('+i+','+idx+',1)">⭳</button>'+
-    '</div>';}}
+ var days=m.days||[];if(!days.length){RECCLIPS[i]=[];RECARR[i]=[];box.innerHTML='<div style="color:var(--mu)">Nenhuma gravação ainda. Ligue a gravação acima e deixe o carro ligado.</div>';return;}
+ var arr=[];for(var d=0;d<days.length;d++){var day=days[d];var cl=day.clips||[];for(var k=0;k<cl.length;k++){arr.push({day:day.day,t:cl[k].t,mb:cl[k].mb,f:cl[k].f});}}
+ arr.reverse(); // mais recente primeiro
+ RECARR[i]=arr;RECCLIPS[i]=arr.map(function(x){return x.f;});RECPAGE[i]=1;
+ recDrawPage(i);}
+function recDrawPage(i){var box=$('reclist-'+i);if(!box)return;var arr=RECARR[i]||[];var PER=5;var total=Math.max(1,Math.ceil(arr.length/PER));var cur=Math.min(RECPAGE[i]||1,total);RECPAGE[i]=cur;
+ var start=(cur-1)*PER,slice=arr.slice(start,start+PER),h='',lastDay='';
+ for(var z=0;z<slice.length;z++){var x=slice[z],idx=start+z;
+  if(x.day!==lastDay){h+='<div style="margin:10px 0 2px;color:var(--tx);font-weight:600">'+esc(x.day)+'</div>';lastDay=x.day;}
+  h+='<div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--bd)">'+
+     '<span style="flex:1;font-size:14px">'+esc(x.t)+' · '+x.mb+' MB</span>'+
+     '<button onclick="recGet('+i+','+idx+',0)" style="display:inline-flex;align-items:center;gap:5px;height:32px;padding:0 13px;border-radius:9px;border:1px solid var(--ac);background:transparent;color:var(--ac);font-size:13px;font-weight:600;cursor:pointer">▶ Assistir</button>'+
+     '<button title="Baixar" aria-label="Baixar" onclick="recGet('+i+','+idx+',1)" style="display:inline-flex;align-items:center;justify-content:center;width:34px;height:32px;border-radius:9px;border:1px solid var(--bd);background:transparent;color:var(--tx);font-size:16px;cursor:pointer">⭳</button>'+
+    '</div>';}
+ h+=pgr(i,cur,total,'recPage');
  box.innerHTML=h;}
 function recGet(i,idx,mode){var c=CARS[i];if(!c)return;var f=(RECCLIPS[i]||[])[idx];if(!f)return;var down=(mode===1||mode==='down');recModalClose();recModal('<div style="color:var(--mu)">⏳ Preparando… 0%</div>');
  var ws=recWS(c);RECX={ws:ws};var chunks=null,name='gravacao.mp4',nchunks=0,got=0,done=false;

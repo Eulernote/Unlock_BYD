@@ -71,7 +71,7 @@ export class CarHub {
     try{
       if(!this._batx) this._batx = (await this.ctx.storage.get('batx')) || {};
       const snap = Object.assign({}, this._batx);
-      ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc','gas','grange','kmh','otemp','chg','mov'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
+      ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc','gas','grange','kmh','otemp','chg','mov','acc'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
       snap.ts = now;
       // Acumuladores de VIDA (bateria usada / tempo dirigindo) p/ Trip A/B — contados NO CARRO (mesmo
       // offline) e reportados aqui; o painel guarda a base no "zerar" e mostra o delta. Só guarda.
