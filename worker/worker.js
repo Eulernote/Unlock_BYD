@@ -892,7 +892,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <div class="wrap">
 <div class="topbar"><div class="logo"><div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04201d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
 <div><h1>Painel de Ativação</h1><span>Upgrade Lab</span></div></div><div class="spacer"></div>
-<div class="userbox"><button class="btn-ghost" id="cat-btn" style="display:none" onclick="openCat()">Loja</button><button class="btn-ghost" id="files-btn" style="display:none" onclick="openFiles()">Armazenamento</button><button class="btn-ghost" id="tec-btn" style="display:none" onclick="abrirModoTecnico()">Modo Técnico</button><div class="av" id="whoav"></div><div class="nm" id="whoami"></div><button class="btn-ghost" onclick="trocarSenha()">Trocar senha</button><button class="btn-ghost" onclick="logout()">Sair</button></div></div>
+<div class="userbox"><button class="btn-ghost" id="cat-btn" style="display:none" onclick="openCat()">Loja</button><button class="btn-ghost" id="files-btn" style="display:none" onclick="openFiles()">Armazenamento</button><button class="btn-ghost" id="tec-btn" style="display:none" onclick="abrirModoTecnico()">Modo Técnico</button><button class="btn-ghost" onclick="abrirCalcChery()">Senha Chery</button><div class="av" id="whoav"></div><div class="nm" id="whoami"></div><button class="btn-ghost" onclick="trocarSenha()">Trocar senha</button><button class="btn-ghost" onclick="logout()">Sair</button></div></div>
 <div class="stats"><div class="stat"><div class="n" id="s-total">0</div><div class="l">Veículos</div></div>
 <div class="stat pend"><div class="n" id="s-pend">0</div><div class="l">Pendentes</div></div>
 <div class="stat act"><div class="n" id="s-act">0</div><div class="l">Ativos</div></div>
@@ -991,6 +991,41 @@ function render(){var q=(document.getElementById('q').value||"").toLowerCase();
  document.getElementById('s-old-box').className='stat old'+(latest&&!old?' ok':'');}
 function loadCars(){api('/api/cars').then(function(res){cars=res.cars||[];latest=res.latest||0;testLatest=res.testLatest||0;canFiles=!!res.files;document.getElementById('files-btn').style.display=canFiles?'':'none';document.getElementById('cat-btn').style.display=canFiles?'':'none';document.getElementById('tec-btn').style.display='';if(res.me){currentUser=res.me;setWho();}render();}).catch(function(){});}
 function abrirModoTecnico(){var started=Date.now();var t=setTimeout(function(){if(Date.now()-started<2000){alert('Abra no celular do técnico, com o app Upgrade Lab instalado. Se não abrir, instale o app e tente de novo.');}},700);window.addEventListener('blur',function(){clearTimeout(t);},{once:true});location.href='upgradelab://tec';}
+
+/* Calculadora da senha do menu de engenharia (Chery/Jaecoo/Omoda, DesaySV). Cálculo 100% no navegador.
+   v1: (802018 x productID[7]) mod 1e6 · v2: (566789 x productID[6] x ranNum[4]) mod 1e6
+   v3/v3.1: últimos 6 hex do AES-CMAC(chave fixa, VIN+RAND+salt) · salt v3="0123", v3.1="6789". */
+function ccKey(){return new Uint8Array([49,105,112,96,250,166,180,213,165,173,28,77,154,59,208,122]);}
+function ccZ(){return new Uint8Array(16);}
+function ccXor(a,b){var t=new Uint8Array(16);for(var i=0;i<16;i++)t[i]=(a[i]||0)^(b[i]||0);return t;}
+function ccDbl(e){var r=new Uint8Array(16),t=0;for(var n=15;n>=0;n--){var i=e[n]||0;r[n]=(i<<1&255)|t;t=(128&i)?1:0;}if((e[0]||0)&128)r[15]^=0x87;return r;}
+async function ccAes(key,data){var k=await crypto.subtle.importKey('raw',key,{name:'AES-CBC'},false,['encrypt']);return new Uint8Array(await crypto.subtle.encrypt({name:'AES-CBC',iv:ccZ()},k,data)).slice(0,16);}
+async function ccCmac(key,msg){var L=await ccAes(key,ccZ());var K1=ccDbl(L),K2=ccDbl(K1);var n=Math.max(1,Math.ceil(msg.length/16));var comp=msg.length>0&&msg.length%16===0;var X=ccZ();for(var i=0;i<n-1;i++){X=await ccAes(key,ccXor(X,msg.slice(16*i,16*(i+1))));}var last=msg.slice((n-1)*16);var M;if(comp){M=ccXor(last,K1);}else{var p=new Uint8Array(16);p.set(last);p[last.length]=0x80;M=ccXor(p,K2);}return ccAes(key,ccXor(X,M));}
+async function ccV3(vin,rand,salt){var msg=new TextEncoder().encode(vin+rand+salt);var tag=await ccCmac(ccKey(),msg);var hex='';for(var i=0;i<tag.length;i++){var hh=tag[i].toString(16);if(hh.length<2)hh='0'+hh;hex+=hh;}return hex.slice(-6);}
+function ccPad6(s){while(s.length<6)s='0'+s;return s.slice(-6);}
+function ccV1(pid){return ccPad6(String(802018*Number(pid)));}
+function ccV2(pid,ran){return ccPad6((566789n*BigInt(pid)*BigInt(ran)).toString());}
+function ccClose(){var m=document.getElementById('cc-modal');if(m)m.remove();}
+function ccFields(){var v=document.getElementById('cc-ver').value;var f=document.getElementById('cc-fields');var ip='width:100%;height:42px;border-radius:9px;background:var(--surface);color:var(--text);border:1px solid var(--border2);padding:0 11px;font-family:monospace;font-size:15px;box-sizing:border-box';var h='';
+ if(v==='v1'){h='<div class="sec-title" style="margin:0 0 4px">Últimos 7 dígitos do productID</div><input id="cc-a" inputmode="numeric" maxlength="7" placeholder="1234567" style="'+ip+'">';}
+ else if(v==='v2'){h='<div class="sec-title" style="margin:0 0 4px">Últimos 6 dígitos do productID</div><input id="cc-a" inputmode="numeric" maxlength="6" placeholder="123456" style="'+ip+'"><div class="sec-title" style="margin:12px 0 4px">ranNum (4 dígitos, na tela)</div><input id="cc-b" inputmode="numeric" maxlength="4" placeholder="5941" style="'+ip+'">';}
+ else{h='<div class="sec-title" style="margin:0 0 4px">VIN completo (17)</div><input id="cc-a" maxlength="17" placeholder="LNNBBDEE9SC037568" style="'+ip+'"><div class="sec-title" style="margin:12px 0 4px">RAND (4 dígitos, na tela)</div><input id="cc-b" inputmode="numeric" maxlength="4" placeholder="5941" style="'+ip+'">';}
+ f.innerHTML=h;document.getElementById('cc-out').textContent='••••••';}
+async function ccCalc(){var v=document.getElementById('cc-ver').value;var out=document.getElementById('cc-out');try{var a=(document.getElementById('cc-a').value||'').trim();
+ if(v==='v1'){a=a.replace(/\\D/g,'').slice(0,7);if(a.length!==7){out.textContent='productID: 7 dígitos';return;}out.textContent=ccV1(a);return;}
+ var b=(document.getElementById('cc-b').value||'').trim().replace(/\\D/g,'').slice(0,4);
+ if(v==='v2'){a=a.replace(/\\D/g,'').slice(0,6);if(a.length!==6||b.length!==4){out.textContent='6 díg + 4 díg';return;}out.textContent=ccV2(a,b);return;}
+ a=a.replace(/[^a-z0-9]/gi,'').toUpperCase().slice(0,17);if(a.length!==17||b.length!==4){out.textContent='VIN 17 + RAND 4';return;}
+ out.textContent=await ccV3(a,b,v==='v31'?'6789':'0123');}catch(e){out.textContent='erro';}}
+function abrirCalcChery(){var ov=document.createElement('div');ov.className='modal-ov';ov.id='cc-modal';ov.onclick=function(e){if(e.target===ov)ccClose();};
+ ov.innerHTML='<div class="modal"><div class="mtop"><div style="flex:1"><h3>Senha de engenharia — Chery</h3><p class="sub">Libera o ADB no menu de engenharia (DesaySV). Ajustes → Sistema → toque "Informações da versão" 10x → "Encryption". Escolha a versão que a janela mostra.</p></div><button class="modal-x" onclick="ccClose()">✕</button></div>'
+  +'<div class="sec-title" style="margin:4px 0 4px">Versão da janela</div>'
+  +'<select id="cc-ver" style="width:100%;height:42px;border-radius:9px;background:var(--surface);color:var(--text);border:1px solid var(--border2);padding:0 10px;font-size:14px;box-sizing:border-box"><option value="v1">Versão 1.0</option><option value="v2">Versão 2.0</option><option value="v3" selected>Versão 3.0</option><option value="v31">Versão 3.1</option></select>'
+  +'<div id="cc-fields" style="margin-top:12px"></div>'
+  +'<button class="btn" style="width:100%;margin-top:14px" onclick="ccCalc()">Calcular senha</button>'
+  +'<div style="margin-top:14px;text-align:center"><div class="sec-title" style="margin:0 0 2px">Senha para digitar no carro</div><div id="cc-out" style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:6px">••••••</div></div>'
+  +'<button class="modal-cancel" onclick="ccClose()">Fechar</button></div>';
+ document.body.appendChild(ov);ov.style.display='flex';document.getElementById('cc-ver').addEventListener('change',ccFields);ccFields();}
 function rejectCar(id){if(!confirm('Recusar o acesso deste veículo? Ele sai da lista e a central mostra que o acesso foi recusado pela Upgrade Lab.'))return;
  api('/api/reject',{method:'POST',body:{id:id}}).then(function(){toast('Acesso recusado');closeDetail();loadCars();}).catch(function(){toast('Não consegui recusar agora');});}
 function approve(id){api('/api/approve',{method:'POST',body:{id:id}}).then(function(){toast("✓ Ativado");loadCars();}).catch(function(){});}
