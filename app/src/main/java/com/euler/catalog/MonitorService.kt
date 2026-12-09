@@ -150,8 +150,8 @@ class MonitorService : Service() {
                     VLog.add(c, "sistema: " + a.substringAfterLast('.') + " · rede=${netName()}")
                     // histórico por ignição (modo "acc"): ACC_ON abre o percurso, ACC_OFF/desligar fecha.
                     try {
-                        if (a.endsWith("ACC_ON")) Thread { try { Trips.onAcc(c.applicationContext, true) } catch (_: Throwable) {} }.start()
-                        else if (a.endsWith("ACC_OFF") || a == Intent.ACTION_SHUTDOWN) Thread { try { Trips.onAcc(c.applicationContext, false) } catch (_: Throwable) {} }.start()
+                        if (a.endsWith("ACC_ON")) { Store.setAccOn(c.applicationContext, true); Thread { try { Trips.onAcc(c.applicationContext, true) } catch (_: Throwable) {} }.start() }
+                        else if (a.endsWith("ACC_OFF") || a == Intent.ACTION_SHUTDOWN) { Store.setAccOn(c.applicationContext, false); Thread { try { Trips.onAcc(c.applicationContext, false) } catch (_: Throwable) {} }.start() }
                     } catch (_: Throwable) {}
                 }
             }
@@ -312,6 +312,9 @@ class MonitorService : Service() {
                         if (teleLastSoc >= 0) t.put("chg", if (soc > teleLastSoc + 0.2) 1 else 0)
                     }
                     if (t.has("soc")) teleLastSoc = t.optDouble("soc")
+                    // Ignição (ligado/desligado) p/ o painel: estado ACC persistido; dirigindo ⇒ ligado (segurança).
+                    if (t.optInt("mov", 0) == 1 && !Store.accOn(applicationContext)) Store.setAccOn(applicationContext, true)
+                    t.put("acc", if (Store.accOn(applicationContext) || t.optInt("mov", 0) == 1) 1 else 0)
                     teleUltimoAtivo = t.optInt("chg", 0) == 1 || t.optInt("mov", 0) == 1
                     if (t.has("soc") || t.has("v12") || t.has("lat")) ws?.send(t.toString())
                     if (t.has("lat")) try { LivePos.enviar(applicationContext) } catch (_: Throwable) {}

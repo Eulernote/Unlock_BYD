@@ -122,6 +122,10 @@ object Store {
     /** Teto de armazenamento escolhido pelo cliente (GB); padrão 16 GB. */
     fun recBudgetGb(ctx: Context): Int = prefs(ctx).getInt("rec_gb", 16)
     fun setRecBudgetGb(ctx: Context, gb: Int) { prefs(ctx).edit().putInt("rec_gb", gb.coerceIn(1, 512)).apply() }
+
+    // Ignição do carro (ACC). Persistido pra sobreviver a restart (ex.: central reinicia carregando com o carro desligado).
+    fun accOn(ctx: Context): Boolean = prefs(ctx).getBoolean("acc_on", true)
+    fun setAccOn(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("acc_on", v).apply() }
     fun recBudgetBytes(ctx: Context): Long = recBudgetGb(ctx).toLong() * 1024L * 1024L * 1024L
     /** Gravação com o carro ligado (contínua) habilitada pelo cliente no painel. v189. */
     fun recOn(ctx: Context): Boolean = prefs(ctx).getBoolean("rec_on", false)

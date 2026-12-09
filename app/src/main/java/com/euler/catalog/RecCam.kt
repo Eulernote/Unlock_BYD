@@ -86,6 +86,8 @@ object RecCam {
 
     @Volatile private var running = false
     @Volatile private var solo = false   // 1 câmera só → tela cheia (sem 2x2 com quadrantes pretos)
+    @Volatile private var soloDirect = false // 1 câmera alimentando DIRETO o input surface do encoder (sem GL)
+    private var soloAvm: Any? = null
     @Volatile var status = "parado"; private set
     @Volatile var lastError = ""; private set
     @Volatile private var clips = 0
@@ -235,7 +237,7 @@ object RecCam {
     // ---------------- descoberta das fontes ----------------
 
     private fun descobrirFontes() {
-        fontes.clear(); quads.clear(); solo = false
+        fontes.clear(); quads.clear(); solo = false; soloDirect = false; soloAvm = null
         val cls = bydClass("android.hardware.AVMCamera") ?: throw IllegalStateException("este carro não tem a câmera da BYD (AVMCamera)")
         avmCls = cls
         val pano = PANO_ORDER.firstOrNull { cameraId(it) >= 0 }
@@ -307,7 +309,50 @@ object RecCam {
             quads.clear(); quads.add(Quad(idx, 0f, 1f, SLOTS[0]))
             solo = true
             modoFonte = "1 câmera [" + fontes[idx].tag + "#" + fontes[idx].id + "] (tela cheia)"
+            ligarSoloDireto(idx)
+            if (soloDirect) modoFonte += " [direto]"
         }
+    }
+
+    /** 1 câmera (ex.: Dolphin Mini GL): tira o GL do input surface do encoder e manda a câmera
+     *  renderizar DIRETO nele. No Mini GL o addTexture/SurfaceTexture "aceita" mas não entrega frames
+     *  (mp4 de 0 byte); addPreviewSurface no input surface resolve. Se a API não existir, volta ao GL. */
+    private fun ligarSoloDireto(idx: Int) {
+        val f = fontes.getOrNull(idx) ?: return
+        val obj = f.avm ?: return
+        if (eglSurface != EGL14.EGL_NO_SURFACE) {
+            try { EGL14.eglDestroySurface(eglDisplay, eglSurface) } catch (_: Throwable) {}
+            eglSurface = EGL14.EGL_NO_SURFACE
+        }
+        soloAvm = obj
+        soloDirect = apontarSoloPara(inputSurface)
+        if (!soloDirect) { soloAvm = null; inputSurface?.let { makeWindow(it) } } // fallback: segue no GL
+    }
+
+    /** Aponta a câmera solo para um Surface (o input surface do encoder do segmento atual). */
+    private fun apontarSoloPara(surface: Surface?): Boolean {
+        val cls = avmCls ?: return false
+        val obj = soloAvm ?: return false
+        surface ?: return false
+        try { method(cls, "stopPreview", 0)?.invoke(obj) } catch (_: Throwable) {}
+        for (rm in listOf("rmPreviewSurface", "rmTexture")) {
+            val m = (cls.methods + cls.declaredMethods).firstOrNull { it.name == rm } ?: continue
+            try {
+                m.isAccessible = true
+                when {
+                    m.parameterTypes.size == 1 && m.parameterTypes[0] == Int::class.javaPrimitiveType -> m.invoke(obj, 0)
+                    m.parameterTypes.isEmpty() -> m.invoke(obj)
+                }
+            } catch (_: Throwable) {}
+        }
+        val add = (cls.methods + cls.declaredMethods).firstOrNull {
+            (it.name == "setPreviewSurface" || it.name == "addPreviewSurface") &&
+                it.parameterTypes.size == 2 && it.parameterTypes[0] == Surface::class.java
+        } ?: return false
+        add.isAccessible = true
+        val ok = try { add.invoke(obj, surface, 0); true } catch (_: Throwable) { false }
+        if (ok) try { method(cls, "startPreview", 0)?.invoke(obj) } catch (_: Throwable) {}
+        return ok
     }
 
     private fun fecharAvm(o: Any) {
@@ -419,15 +464,18 @@ object RecCam {
         if (eglContext == EGL14.EGL_NO_CONTEXT) {
             initEglContext(); makeWindow(surf); initProgramAndTextures()
         } else {
-            makeWindow(surf)
+            if (!soloDirect) makeWindow(surf)   // solo direto: a câmera renderiza no surface, sem GL
         }
     }
 
     private fun rotacionarSegmento() {
+        // solo direto: para a câmera antes de encerrar o stream, pra não empurrar frame num surface já liberado
+        if (soloDirect) { val c = avmCls; val o = soloAvm; if (c != null && o != null) try { method(c, "stopPreview", 0)?.invoke(o) } catch (_: Throwable) {} }
         try { encoder?.signalEndOfInputStream(); drenar(true) } catch (_: Throwable) {}
         fecharSegmento()
         if (eglSurface != EGL14.EGL_NO_SURFACE) { EGL14.eglDestroySurface(eglDisplay, eglSurface); eglSurface = EGL14.EGL_NO_SURFACE }
         abrirSegmento()
+        if (soloDirect) apontarSoloPara(inputSurface)   // re-aponta a câmera para o input surface do novo segmento
     }
 
     private fun fecharSegmento() {
@@ -473,6 +521,7 @@ object RecCam {
         fecharSegmento()
         for (f in fontes) { try { f.st?.setOnFrameAvailableListener(null) } catch (_: Throwable) {}; try { f.st?.release() } catch (_: Throwable) {} }
         fontes.clear(); quads.clear(); texBufCache.clear()
+        soloDirect = false; soloAvm = null
         if (eglDisplay != EGL14.EGL_NO_DISPLAY) {
             try { if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(eglDisplay, eglSurface) } catch (_: Throwable) {}
             try { if (eglContext != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(eglDisplay, eglContext) } catch (_: Throwable) {}
