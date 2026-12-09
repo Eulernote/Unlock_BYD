@@ -312,9 +312,12 @@ class MonitorService : Service() {
                         if (teleLastSoc >= 0) t.put("chg", if (soc > teleLastSoc + 0.2) 1 else 0)
                     }
                     if (t.has("soc")) teleLastSoc = t.optDouble("soc")
-                    // Ignição (ligado/desligado) p/ o painel: estado ACC persistido; dirigindo ⇒ ligado (segurança).
-                    if (t.optInt("mov", 0) == 1 && !Store.accOn(applicationContext)) Store.setAccOn(applicationContext, true)
-                    t.put("acc", if (Store.accOn(applicationContext) || t.optInt("mov", 0) == 1) 1 else 0)
+                    // Ignição (ligado/desligado) p/ o painel. No Chery já vem da telemetria (android.car IGNITION_STATE);
+                    // no BYD usa o estado ACC persistido (broadcast). Dirigindo ⇒ ligado (segurança).
+                    if (!t.has("acc")) {
+                        if (t.optInt("mov", 0) == 1 && !Store.accOn(applicationContext)) Store.setAccOn(applicationContext, true)
+                        t.put("acc", if (Store.accOn(applicationContext) || t.optInt("mov", 0) == 1) 1 else 0)
+                    }
                     teleUltimoAtivo = t.optInt("chg", 0) == 1 || t.optInt("mov", 0) == 1
                     if (t.has("soc") || t.has("v12") || t.has("lat")) ws?.send(t.toString())
                     if (t.has("lat")) try { LivePos.enviar(applicationContext) } catch (_: Throwable) {}

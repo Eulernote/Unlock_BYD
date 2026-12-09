@@ -191,6 +191,9 @@ object Store {
     /** Carro marcado como BYD Google (DiLink5) no painel. */
     fun isGoogle(ctx: Context): Boolean = grupo(ctx) == "byd_google"
 
+    /** Chery/Jaecoo/Omoda (DesaySV, Android 11): telemetria pela API android.car (igual ao Google). */
+    fun isChery(ctx: Context): Boolean = grupo(ctx) == "chery"
+
     /** Pede ao servidor permissão pra remover o Device Owner. true se autorizado (uso único). */
     fun requestRemoval(ctx: Context): Boolean {
         return try {

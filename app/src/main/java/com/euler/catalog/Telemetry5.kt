@@ -25,7 +25,8 @@ object Telemetry5 {
         "EV_BATTERY_LEVEL" to 291504905, "INFO_EV_BATTERY_CAPACITY" to 291504390,
         "RANGE_REMAINING" to 291504904, "PERF_VEHICLE_SPEED" to 291504647,
         "ENV_OUTSIDE_TEMPERATURE" to 291505923, "EV_BATTERY_INSTANTANEOUS_CHARGE_RATE" to 291504908,
-        "FUEL_LEVEL" to 291504903, "INFO_FUEL_CAPACITY" to 291504388)
+        "FUEL_LEVEL" to 291504903, "INFO_FUEL_CAPACITY" to 291504388,
+        "IGNITION_STATE" to 289408009)   // 0x11400409 — p/ ligado/desligado no Chery
 
     @Volatile private var car: Any? = null
     @Volatile private var cpm: Any? = null
@@ -80,6 +81,9 @@ object Telemetry5 {
         }
         id["PERF_VEHICLE_SPEED"]?.let { ler(m, it) }?.let { if (it >= 0 && it < 120) o.put("kmh", Math.round(it * 3.6).toInt()) }
         id["ENV_OUTSIDE_TEMPERATURE"]?.let { ler(m, it) }?.let { if (it > -50 && it < 90) o.put("otemp", Math.round(it).toInt()) }
+        // v193: IGNIÇÃO (ligado/desligado) pela android.car — IgnitionState: 0=UNDEF,1=LOCK,2=OFF,3=ACC,4=ON,5=START.
+        // ACC/ON/START (>=3) = ligado; OFF/LOCK = desligado. É o sinal confiável de ignição no Chery (DesaySV).
+        id["IGNITION_STATE"]?.let { ler(m, it) }?.let { if (it in 0.0..5.0) o.put("acc", if (it >= 3.0) 1 else 0) }
         // v181: CARREGANDO — taxa de carga instantânea > 0 = carregando (confiável na android.car).
         id["EV_BATTERY_INSTANTANEOUS_CHARGE_RATE"]?.let { ler(m, it) }?.let { if (it > 0.05) o.put("chg", 1) else o.put("chg", 0) }
         // SOH continua pelo shell (igual ao SentryEV), já guardado em cache

@@ -64,7 +64,8 @@ object Telemetry {
 
     fun read(ctx: Context): JSONObject {
         // v179: carros Google leem pela API android.car (a via BYDAuto é negada neles)
-        if (Store.isGoogle(ctx)) try { Telemetry5.read(ctx)?.let { return it } } catch (_: Throwable) {}
+        // v193: Chery/Jaecoo/Omoda (DesaySV) também — android.car funciona (confirmado na varredura)
+        if (Store.isGoogle(ctx) || Store.isChery(ctx)) try { Telemetry5.read(ctx)?.let { return it } } catch (_: Throwable) {}
         val o = JSONObject().put("t", "tele")
         val stat = device(ctx, "android.hardware.bydauto.statistic.BYDAutoStatisticDevice")
         val body = device(ctx, "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice")
