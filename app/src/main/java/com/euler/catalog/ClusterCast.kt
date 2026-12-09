@@ -1,6 +1,9 @@
 package com.euler.catalog
 
+import android.app.ActivityOptions
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Point
 import android.hardware.display.DisplayManager
 import android.view.Display
@@ -440,6 +443,7 @@ object ClusterCast {
 
     /** Joga o app que está na tela pro cluster: cria a superfície, detecta o perfil, ajusta e relança. */
     fun throwToCluster(ctx: Context): Result {
+        if (Store.isChery(ctx)) return throwToClusterChery(ctx)   // DesaySV: caminho nativo, sem shell/AutoContainer
         val seqOk = openSurface(ctx)
         // O display só aparece depois do 35: o app de referência procura por até ~6s.
         var id = -1
@@ -477,6 +481,7 @@ object ClusterCast {
 
     /** Traz de volta pra tela principal o que foi jogado no cluster, reseta a geometria e libera. */
     fun bringBack(ctx: Context): Result {
+        if (Store.isChery(ctx)) return bringBackChery(ctx)
         var moved = false
         resetGeom(ctx, lastDisplayId)
         if (lastPkg.isNotEmpty()) {
@@ -496,6 +501,58 @@ object ClusterCast {
         releaseSurface(ctx)
         lastPkg = ""; lastComp = ""; lastDisplayId = -1
         return Result(moved, if (moved) "voltou pra tela do carro" else "liberei o cluster")
+    }
+
+    // ---------- Chery / DesaySV: cluster nativo (sem shell, sem AutoContainer) ----------
+    // O BYD projeta via AutoContainer + "am start --display" (shell). O Chery não tem shell nem AutoContainer;
+    // o equivalente nativo é ActivityOptions.setLaunchDisplayId — lança o app no display do cluster.
+    // Se a tela do cluster for privada/da IC, o launch é negado (SecurityException) — aí o caminho certo
+    // passa a ser a API DesaySV (startRearDisplayPresentationSession), que a gente faz com a varredura + teste.
+
+    /** Display do cluster no Chery: a 2ª tela (não-padrão), preferindo a em paisagem (ex.: 1920x720). */
+    private fun clusterDisplayIdChery(ctx: Context): Int {
+        return try {
+            val dm = ctx.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+            val cands = (dm.getDisplays("android.hardware.display.category.PRESENTATION").toList() + dm.displays.toList())
+                .distinctBy { it.displayId }
+                .filter { it.displayId != Display.DEFAULT_DISPLAY }
+            val best = cands.sortedByDescending { d ->
+                val p = Point(); @Suppress("DEPRECATION") d.getRealSize(p); if (p.x >= p.y) 1 else 0
+            }.firstOrNull()
+            best?.displayId ?: -1
+        } catch (_: Throwable) { -1 }
+    }
+
+    /** Lança o componente no display indicado via setLaunchDisplayId. Retorna "" se ok, ou a mensagem de erro. */
+    private fun lancarNoDisplay(ctx: Context, comp: String, displayId: Int): String {
+        val cn = ComponentName.unflattenFromString(comp) ?: return "componente inválido: $comp"
+        return try {
+            val opts = ActivityOptions.makeBasic()
+            try { opts.setLaunchDisplayId(displayId) } catch (_: Throwable) {}
+            val it = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(it, opts.toBundle())
+            ""
+        } catch (e: Throwable) { "${e.javaClass.simpleName}: ${e.message}" }
+    }
+
+    fun throwToClusterChery(ctx: Context): Result {
+        val id = clusterDisplayIdChery(ctx)
+        if (id < 0) return Result(false, "não achei a 2ª tela (cluster) — rode a Varredura Chery e me mande as telas")
+        val pkg = foregroundPackage(ctx) ?: return Result(false, "nenhum app em foco na tela")
+        val comp = resolveLaunchComponent(ctx, pkg) ?: return Result(false, "sem activity pública em $pkg")
+        val err = lancarNoDisplay(ctx, comp, id)
+        if (err.isNotEmpty()) return Result(false, "não lancei no cluster (display $id): $err · se a tela for privada, precisa da API DesaySV")
+        lastPkg = pkg; lastComp = comp; lastDisplayId = id
+        return Result(true, "$pkg → cluster (display $id, nativo)")
+    }
+
+    private fun bringBackChery(ctx: Context): Result {
+        val comp = lastComp.ifEmpty { if (lastPkg.isNotEmpty()) resolveLaunchComponent(ctx, lastPkg) ?: "" else "" }
+        val wasCasting = lastPkg.isNotEmpty()
+        val ok = if (comp.isNotEmpty()) lancarNoDisplay(ctx, comp, Display.DEFAULT_DISPLAY).isEmpty() else false
+        lastPkg = ""; lastComp = ""; lastDisplayId = -1
+        return Result(if (wasCasting) ok else true, if (ok) "voltou pra tela central" else "liberei o cluster")
     }
 
     /** true se há algo jogado no cluster agora (controle do ícone: jogar x voltar). */
