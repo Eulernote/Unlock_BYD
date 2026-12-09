@@ -147,15 +147,43 @@ object CheryScan {
             }
         } catch (t: Throwable) { r.l("AVMCamera: ${err(t)}") }
 
-        // ───── CLUSTER / TELAS ─────
+        // ───── CLUSTER / TELAS (flags, dono — decide nativo × API DesaySV) ─────
         r.sec("CLUSTER / TELAS")
         try {
             val dm = app.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
+            val pres = try { dm.getDisplays("android.hardware.display.category.PRESENTATION").map { it.displayId }.toSet() } catch (_: Throwable) { emptySet<Int>() }
             for (d in dm.displays) {
                 val pt = android.graphics.Point(); @Suppress("DEPRECATION") d.getRealSize(pt)
-                r.l("  tela #${d.displayId} '${d.name}' ${pt.x}x${pt.y}")
+                val f = d.flags
+                val fl = StringBuilder()
+                if (f and 8 != 0) fl.append("PRESENTATION ")
+                if (f and 4 != 0) fl.append("PRIVATE ")
+                if (f and 2 != 0) fl.append("SECURE ")
+                if (f and 1 != 0) fl.append("PROTECTED ")
+                val owner = try { d.javaClass.getMethod("getOwnerPackageName").invoke(d) as? String } catch (_: Throwable) { null }
+                val cat = if (pres.contains(d.displayId)) " [cat PRESENTATION]" else ""
+                r.l("  tela #${d.displayId} '${d.name}' ${pt.x}x${pt.y}${if (pt.x >= pt.y) " paisagem" else " retrato"}$cat")
+                r.l("     flags=0x${Integer.toHexString(f)} ${fl.toString().trim()}${if (owner != null) " · dono=$owner" else ""}")
             }
+            r.l("→ se a 2ª tela (cluster) for PRIVATE e o dono não for ${app.packageName}, o launch nativo (setLaunchDisplayId) é negado → precisa da API DesaySV.")
         } catch (t: Throwable) { r.l("DisplayManager: ${err(t)}") }
+
+        // API de cluster da DesaySV (o caminho do JConfig): as classes da SDK estão no classpath do app?
+        r.sec("API DE CLUSTER DESAYSV")
+        val clsCluster = listOf(
+            "com.desaysv.ivi.vdb.event.id.carlan.bean.VDNaviDisplayCluster",
+            "com.desaysv.ivi.vdb.event.id.cabin.bean.VDCLDisplayRequestInfo",
+            "com.desaysv.ivi.vdb.event.id.cabin.VDValueCabinLan",
+            "com.desaysv.ivi.vds.cluster.ClusterManager",
+            "com.desaysv.ivi.vds.display.DisplayManager",
+            "android.car.cluster.ClusterHomeManager"
+        )
+        var algum = false
+        for (c in clsCluster) {
+            val ok = try { Class.forName(c); true } catch (_: Throwable) { false }
+            r.l((if (ok) "  ✓ " else "  ✗ ") + c); if (ok) algum = true
+        }
+        if (!algum) r.l("→ nenhuma classe DesaySV de cluster acessível: o caminho DesaySV precisaria da SDK deles (vem embutida no APK do JConfig).")
 
         // ───── PAPEL DE PAREDE ─────
         r.sec("PAPEL DE PAREDE")
