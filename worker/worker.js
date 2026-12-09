@@ -8,6 +8,7 @@
  */
 
 import { handleClient, handleMonitorStaff, handleCarWs, handleCarLink } from './cliente.js';
+import { CHERY_HTML } from './chery.js';
 import { TELE_UI_JS } from './tele.js';
 export { CarHub } from './cliente.js';
 
@@ -244,6 +245,8 @@ async function handle(request, env){
 
     // painel
     if(p === '/' || p === '/index.html') return new Response(HTML, {headers:{'content-type':'text/html; charset=utf-8'}});
+    // instalador WebUSB para Chery/Jaecoo/Omoda (gate pelo login da equipe é feito no cliente, via token)
+    if(p === '/chery') return new Response(CHERY_HTML, {headers:{'content-type':'text/html; charset=utf-8'}});
 
     // --- login: primeiro acesso define a senha ---
     if(p === '/api/login' && request.method === 'POST'){
@@ -892,7 +895,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <div class="wrap">
 <div class="topbar"><div class="logo"><div class="mark"><svg viewBox="0 0 24 24" fill="none" stroke="#04201d" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg></div>
 <div><h1>Painel de Ativação</h1><span>Upgrade Lab</span></div></div><div class="spacer"></div>
-<div class="userbox"><button class="btn-ghost" id="cat-btn" style="display:none" onclick="openCat()">Loja</button><button class="btn-ghost" id="files-btn" style="display:none" onclick="openFiles()">Armazenamento</button><button class="btn-ghost" id="tec-btn" style="display:none" onclick="abrirModoTecnico()">Modo Técnico</button><button class="btn-ghost" onclick="abrirCalcChery()">Senha Chery</button><div class="av" id="whoav"></div><div class="nm" id="whoami"></div><button class="btn-ghost" onclick="trocarSenha()">Trocar senha</button><button class="btn-ghost" onclick="logout()">Sair</button></div></div>
+<div class="userbox"><button class="btn-ghost" id="cat-btn" style="display:none" onclick="openCat()">Loja</button><button class="btn-ghost" id="files-btn" style="display:none" onclick="openFiles()">Armazenamento</button><button class="btn-ghost" id="tec-btn" style="display:none" onclick="abrirModoTecnico()">Modo Técnico</button><button class="btn-ghost" onclick="abrirCalcChery()">Senha Chery</button><button class="btn-ghost" onclick="location.href='/chery'">Instalar Chery</button><div class="av" id="whoav"></div><div class="nm" id="whoami"></div><button class="btn-ghost" onclick="trocarSenha()">Trocar senha</button><button class="btn-ghost" onclick="logout()">Sair</button></div></div>
 <div class="stats"><div class="stat"><div class="n" id="s-total">0</div><div class="l">Veículos</div></div>
 <div class="stat pend"><div class="n" id="s-pend">0</div><div class="l">Pendentes</div></div>
 <div class="stat act"><div class="n" id="s-act">0</div><div class="l">Ativos</div></div>
