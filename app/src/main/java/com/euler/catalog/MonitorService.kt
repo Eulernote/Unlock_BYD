@@ -30,6 +30,7 @@ class MonitorService : Service() {
     companion object {
         private const val TAG = "MonitorService"
         @Volatile var connected = false; private set
+        @Volatile private var eqBootFeito = false   // equalizador já aberto 1x neste processo (Google)
 
         /** Chamado a cada /api/register: liga ou desliga conforme o painel. */
         fun sync(ctx: Context, on: Boolean) {
@@ -119,6 +120,21 @@ class MonitorService : Service() {
             else if (!on && RecCam.isRunning()) RecordingService.desligar(applicationContext)
         } catch (_: Throwable) {}
     }
+    /** Google: libera o equalizador pra rodar/boot e o abre uma vez (pisca e volta pra home). */
+    private fun abreEqualizadorGoogle(ctx: Context) {
+        val pkg = "com.jazibkhan.equalizer"
+        val li = try { ctx.packageManager.getLaunchIntentForPackage(pkg) } catch (_: Throwable) { null } ?: return
+        val comp = li.component?.let { "${it.packageName}/${it.className}" } ?: return
+        try { AdbShell.enableAutostartFor(ctx, listOf(pkg)) } catch (_: Throwable) {}   // appops/deviceidle/whitelist
+        val u = Platform.androidUserId(); val us = if (u != 0) " --user $u" else ""
+        try {
+            AdbShell.run(ctx,
+                "am start$us -n $comp 2>&1 | head -1; sleep 2; " +
+                "am start -a android.intent.action.MAIN -c android.intent.category.HOME 2>&1 | head -1; echo UBYD_OK", 15000)
+            try { CrashReport.send(ctx, "info", "EQUALIZADOR (Google) — liberado e aberto 1x no boot.") } catch (_: Throwable) {}
+        } catch (_: Throwable) {}
+    }
+
     private val gravTick = object : Runnable {
         override fun run() {
             try { aplicaGravacao() } catch (_: Throwable) {}
@@ -140,6 +156,15 @@ class MonitorService : Service() {
                     pfa.edit().putLong("as_reapply", System.currentTimeMillis()).apply()
                     Thread { try { AdbShell.enableAutostartFor(applicationContext, listOf(packageName, "app.revanced.android.gms", "com.jazibkhan.equalizer")) } catch (_: Throwable) {} }.start()
                 }
+            }
+        } catch (_: Throwable) {}
+        // v205: no Google o autostart do BYD não existe — o equalizador não sobe sozinho. Nosso app,
+        // ao ligar, libera o equalizador (appops/deviceidle) e o ABRE uma vez (pisca rápido e volta pra
+        // home) pra o efeito de áudio ligar. 1x por processo, sem travar a inicialização.
+        try {
+            if (!eqBootFeito && Store.isGoogle(applicationContext)) {
+                eqBootFeito = true
+                Thread { try { abreEqualizadorGoogle(applicationContext) } catch (_: Throwable) {} }.start()
             }
         } catch (_: Throwable) {}
         VLog.add(this, "serviço iniciado (v${try { packageManager.getPackageInfo(packageName, 0).versionCode } catch (_: Exception) { 0 }}) · rede=${netName()}")
