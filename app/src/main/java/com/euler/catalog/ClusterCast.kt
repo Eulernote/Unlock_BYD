@@ -365,6 +365,9 @@ object ClusterCast {
             val pkg = m.groupValues[1]
             if (pkg != ctx.packageName) return pkg
         }
+        // v200: no Google o app abre em freeform e o mResumedActivity do Display #0 vira o launcher —
+        // o parse acima não acha o app. Cai no último app de verdade visto pela acessibilidade.
+        if (Store.isGoogle(ctx)) AutostartService.ultimoForegroundPkg?.let { if (it != ctx.packageName) return it }
         return null
     }
 

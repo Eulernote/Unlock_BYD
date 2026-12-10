@@ -129,6 +129,7 @@ object GoogleScan {
             etapa("DESCOBERTA: SERVIÇOS DO SISTEMA") { servicos(r, shellOk[0]) }
             etapa("DESCOBERTA: PACOTES E PROVEDORES DA BYD") { pacotes(r) }
             etapa("DESCOBERTA: MENU DESENVOLVEDOR / ADB (caça)") { menuDev(r) }
+            etapa("DESCOBERTA: SONDA DE TRAVA (DiLink5 — OMS/IBydCar)") { sondaTrava(r) }
             etapa("DESCOBERTA: CLASSES DA BYD / AUTOMOTIVE NO SISTEMA") { classes(r) }
         }
         try { car.fechar() } catch (_: Throwable) {}
@@ -926,6 +927,31 @@ object GoogleScan {
             r.l("\nACTION_APPLICATION_DEVELOPMENT_SETTINGS resolve para: " +
                 (ri?.activityInfo?.let { "${it.packageName}/${it.name}" } ?: "nada"))
         } catch (t: Throwable) { r.l("resolve dev settings: ${err(t)}") }
+    }
+
+    /** Sonda de TRAVA no DiLink5: a via antiga (setBuffer/BYDAuto) não atua e android.car pede permissão
+     *  de assinatura. Aqui listamos os serviços candidatos (OMS/IBydCar), seus descritores e, se a interface
+     *  estiver no classpath, os métodos de porta/trava — pra achar a chamada certa. */
+    private fun sondaTrava(r: Rel) {
+        val cand = listOf(
+            "oms_vehicle_service" to "com.byd.oms.aidl.vehicle.IVehicleService",
+            "byd_car_service" to "com.byd.drivingrestrictionlib.IBydCar",
+            "oms_setting_service" to "com.byd.oms.aidl.setting.ISettingService",
+            "full_oms_setting_service" to "com.byd.oms.aidl.setting.IFullSettingService",
+            "crossservice" to "android.gui.BYDCrossServer",
+            "autoservice" to "android.gui.BYDAutoServer")
+        for ((svc, iface) in cand) {
+            val b = try { Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, svc) as? IBinder } catch (_: Throwable) { null }
+            if (b == null) { r.l("• $svc: sem binder"); continue }
+            val desc = try { b.interfaceDescriptor } catch (_: Throwable) { null }
+            r.l("• $svc  vivo=${b.isBinderAlive}  descritor=${desc ?: "?"}")
+            val cls = try { Class.forName(iface) } catch (_: Throwable) { null }
+            if (cls != null) {
+                val ms = cls.methods.filter { Regex("(?i)lock|door|trava|window|vidro|body|set").containsMatchIn(it.name) }
+                    .map { it.name + "(" + it.parameterTypes.joinToString(",") { p -> p.simpleName } + ")" }.distinct().take(24)
+                r.l("    métodos de interesse: " + (if (ms.isEmpty()) "(nenhum)" else ms.joinToString("; ")))
+            } else r.l("    interface $iface não está no nosso classpath — precisa decompilar o app da BYD que tranca (ex.: com.byd.carsettings)")
+        }
     }
 
     /** Vasculha os .jar do sistema atrás de classes da BYD/Automotive e lista os métodos úteis. */

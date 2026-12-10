@@ -65,7 +65,12 @@ object Telemetry {
     fun read(ctx: Context): JSONObject {
         // v179: carros Google leem pela API android.car (a via BYDAuto é negada neles)
         // v193: Chery/Jaecoo/Omoda (DesaySV) também — android.car funciona (confirmado na varredura)
-        if (Store.isGoogle(ctx) || Store.isChery(ctx)) try { Telemetry5.read(ctx)?.let { return it } } catch (_: Throwable) {}
+        // v200: no Google a android.car dá soc/combinada (rangeTot)/gás; o shell (StatisticDevice)
+        // completa a autonomia só da BATERIA ("range"), a de combustível ("grange") e o odômetro.
+        if (Store.isGoogle(ctx)) try {
+            Telemetry5.read(ctx)?.let { o5 -> try { shellFill(ctx, o5) } catch (_: Throwable) {}; return o5 }
+        } catch (_: Throwable) {}
+        if (Store.isChery(ctx)) try { Telemetry5.read(ctx)?.let { return it } } catch (_: Throwable) {}
         val o = JSONObject().put("t", "tele")
         val stat = device(ctx, "android.hardware.bydauto.statistic.BYDAutoStatisticDevice")
         val body = device(ctx, "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice")

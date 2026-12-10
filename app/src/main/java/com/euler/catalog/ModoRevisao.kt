@@ -41,9 +41,62 @@ object ModoRevisao {
         try { if (!ativo(app)) reabilitarIcone(app) } catch (_: Throwable) {}
     }
 
+    /** v200: carros Google (sem Device Owner) — esconde/reexibe os apps de terceiros pelo shell
+     *  (pm disable-user/enable, confirmado na varredura). Os ícones do nosso app continuam por
+     *  setComponentEnabledSetting (não precisa de DO). É reversível pela lista salva em "hidden". */
+    private fun alvosTerceiros(app: Context): LinkedHashSet<String> {
+        val pm = app.packageManager
+        val alvos = LinkedHashSet<String>()
+        try {
+            val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+            for (ri in pm.queryIntentActivities(launcher, 0)) {
+                val pkg = ri.activityInfo?.packageName ?: continue
+                if (pkg == app.packageName) continue
+                val ai = try { pm.getApplicationInfo(pkg, 0) } catch (_: Exception) { continue }
+                if ((ai.flags and (android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) continue
+                alvos.add(pkg)
+            }
+        } catch (_: Throwable) {}
+        return alvos
+    }
+
+    private fun iconesProprios(app: Context, mostrar: Boolean) {
+        val estado = if (mostrar) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        for (cls in arrayOf("com.euler.catalog.MainActivity", "com.euler.catalog.assistant.AssistantTestActivity")) {
+            try { app.packageManager.setComponentEnabledSetting(ComponentName(app, cls), estado, PackageManager.DONT_KILL_APP) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun entrarGoogle(app: Context): String {
+        val u = Platform.androidUserId(); val us = if (u != 0) " --user $u" else ""
+        val jaEscondidos = LinkedHashSet<String>(prefs(app).getString("hidden", "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList())
+        val alvos = alvosTerceiros(app)
+        val sb = StringBuilder()
+        for (pkg in alvos) sb.append("pm disable-user$us $pkg 2>/dev/null; ")
+        if (sb.isNotEmpty()) { sb.append("echo ok"); try { AdbShell.run(app, sb.toString(), 30000) } catch (_: Throwable) {} }
+        iconesProprios(app, false)
+        jaEscondidos.addAll(alvos)
+        prefs(app).edit().putBoolean("on", true).putString("hidden", jaEscondidos.joinToString(",")).apply()
+        return "modo revisão ligado (Google) — ${jaEscondidos.size} app(s) escondido(s)"
+    }
+
+    private fun sairGoogle(app: Context): String {
+        iconesProprios(app, true)   // garante os nossos ícones de volta primeiro
+        val u = Platform.androidUserId(); val us = if (u != 0) " --user $u" else ""
+        val escondidos = prefs(app).getString("hidden", "")?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
+        val sb = StringBuilder()
+        for (pkg in escondidos) sb.append("pm enable$us $pkg 2>/dev/null; ")
+        if (sb.isNotEmpty()) { sb.append("echo ok"); try { AdbShell.run(app, sb.toString(), 30000) } catch (_: Throwable) {} }
+        prefs(app).edit().putBoolean("on", false).remove("hidden").apply()
+        return "modo revisão desligado (Google) — ${escondidos.size} app(s) de volta"
+    }
+
     fun entrar(ctx: Context): String {
         val app = ctx.applicationContext
-        if (!dpm(app).isDeviceOwnerApp(app.packageName)) return "sem Device Owner — não dá para esconder os apps neste carro"
+        if (!dpm(app).isDeviceOwnerApp(app.packageName)) {
+            if (Store.isGoogle(app)) return entrarGoogle(app)   // Google não aceita DO → esconde por pm disable-user
+            return "sem Device Owner — não dá para esconder os apps neste carro"
+        }
         val d = dpm(app); val ad = admin(app)
         // IDEMPOTENTE: se já está em revisão (ex.: apertaram 2x), NÃO recalcula do zero — senão a 2ª
         // chamada acha 0 apps (já escondidos) e sobrescreveria a lista salva, perdendo tudo ao sair.
@@ -100,6 +153,7 @@ object ModoRevisao {
 
     fun sair(ctx: Context): String {
         val app = ctx.applicationContext
+        if (!dpm(app).isDeviceOwnerApp(app.packageName) && Store.isGoogle(app)) return sairGoogle(app)
         val d = dpm(app); val ad = admin(app)
         // v181: GARANTE o ícone do nosso app de volta ANTES de tudo. Se o resto do "sair" falhar
         // (exceção, processo morto, etc.), o Upgrade Lab e o Hey Up nunca somem da tela do carro.
@@ -192,7 +246,10 @@ object ModoRevisao {
     /** Recuperação manual: reexibe TODOS os apps ocultos e sai do modo revisão. Mesmos passos do sair(). */
     fun reexibirTodos(ctx: Context): String {
         val app = ctx.applicationContext
-        if (!dpm(app).isDeviceOwnerApp(app.packageName)) return "sem Device Owner — não dá para reexibir neste carro"
+        if (!dpm(app).isDeviceOwnerApp(app.packageName)) {
+            if (Store.isGoogle(app)) return sairGoogle(app)
+            return "sem Device Owner — não dá para reexibir neste carro"
+        }
         prefs(app).edit().remove("hidden").apply()   // força o sair() a varrer todos os ocultos
         return sair(app)
     }

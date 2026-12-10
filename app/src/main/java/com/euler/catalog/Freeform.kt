@@ -144,6 +144,15 @@ object Freeform {
                 val inst = AdbShell.grantInstallPermission(ctx, ctx.packageName)   // libera a loja a instalar
                 val ff = enableSupport(ctx)                                        // os comandos de freeform
                 val ffOk = !ff.startsWith("falhou") && !ff.startsWith("não é")
+                // v200: no Google o appop de localização/mic nasce "foreground only" (silencia Hey Up e trips
+                // com o app fora da tela). Tenta liberar em SEGUNDO PLANO pelo shell (best-effort).
+                try {
+                    val u = Platform.androidUserId(); val us = if (u != 0) " --user $u" else ""
+                    val pk = ctx.packageName
+                    AdbShell.run(ctx, "appops set$us $pk FINE_LOCATION allow 2>&1; appops set$us $pk COARSE_LOCATION allow 2>&1; " +
+                        "appops set$us $pk RECORD_AUDIO allow 2>&1; appops set$us $pk MONITOR_LOCATION allow 2>&1; " +
+                        "appops set$us $pk MONITOR_HIGH_POWER_LOCATION allow 2>&1; echo ok", 15000)
+                } catch (_: Throwable) {}
                 if (inst.ok && ffOk) {
                     p.edit().putBoolean("autoLiberado", true).apply()
                     try { CrashReport.send(ctx, "info", "LIBERAÇÃO AUTOMÁTICA (Google) — instalação da loja liberada + freeform aplicado na ativação.") } catch (_: Throwable) {}

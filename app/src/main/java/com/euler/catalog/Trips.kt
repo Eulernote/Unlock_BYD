@@ -23,6 +23,8 @@ object Trips {
     private const val LAST_ODO = "trip_last_odo"
     private const val LAST_SOC = "trip_last_soc"
     private const val LAST_KWH = "trip_last_kwh"
+    private const val LAST_GAS = "trip_last_gas"     // % de combustível (p/ consumo nos Google)
+    private const val LAST_GCAP = "trip_last_gcap"   // litros do tanque
     private const val SEED_LAT = "trip_seed_lat"
     private const val SEED_LNG = "trip_seed_lng"
 
@@ -105,12 +107,15 @@ object Trips {
             if (t.has("odo")) e.putFloat(LAST_ODO, t.optDouble("odo").toFloat())
             if (t.has("soc")) e.putFloat(LAST_SOC, t.optDouble("soc").toFloat())
             if (t.has("kwh")) e.putFloat(LAST_KWH, t.optDouble("kwh").toFloat())
+            if (t.has("gas")) e.putFloat(LAST_GAS, t.optDouble("gas").toFloat())
+            if (t.has("gcap")) e.putFloat(LAST_GCAP, t.optDouble("gcap").toFloat())
             e.apply()
             for (m in MODOS) {
                 val cur = curTrip(ctx, m) ?: continue
                 if (t.has("odo")) cur.put("endOdo", t.optDouble("odo"))
                 if (t.has("soc")) cur.put("endSoc", t.optDouble("soc"))
                 if (t.has("kwh")) cur.put("endKwh", t.optDouble("kwh"))
+                if (t.has("gas")) cur.put("endGas", t.optDouble("gas"))
                 salvarCur(ctx, m, cur)
             }
             enviarPendentes(ctx)
@@ -195,6 +200,8 @@ object Trips {
         pr.getFloat(LAST_ODO, Float.NaN).let { if (!it.isNaN()) o.put("startOdo", it.toDouble()) }
         pr.getFloat(LAST_SOC, Float.NaN).let { if (!it.isNaN()) o.put("startSoc", it.toDouble()) }
         pr.getFloat(LAST_KWH, Float.NaN).let { if (!it.isNaN()) o.put("startKwh", it.toDouble()) }
+        pr.getFloat(LAST_GAS, Float.NaN).let { if (!it.isNaN()) o.put("startGas", it.toDouble()) }
+        pr.getFloat(LAST_GCAP, Float.NaN).let { if (!it.isNaN()) o.put("gcap", it.toDouble()) }
         o.put("distM", 0.0)
         val pts = JSONArray()
         if (seedLat.isFinite() && seedLng.isFinite() && !(seedLat == 0.0 && seedLng == 0.0)) {
@@ -221,6 +228,7 @@ object Trips {
             if (!cur.has("endOdo")) pr.getFloat(LAST_ODO, Float.NaN).let { if (!it.isNaN()) cur.put("endOdo", it.toDouble()) }
             if (!cur.has("endSoc")) pr.getFloat(LAST_SOC, Float.NaN).let { if (!it.isNaN()) cur.put("endSoc", it.toDouble()) }
             if (!cur.has("endKwh")) pr.getFloat(LAST_KWH, Float.NaN).let { if (!it.isNaN()) cur.put("endKwh", it.toDouble()) }
+            if (!cur.has("endGas")) pr.getFloat(LAST_GAS, Float.NaN).let { if (!it.isNaN()) cur.put("endGas", it.toDouble()) }
             limparCur(ctx, m)
             // atualiza a semente p/ a posição final (parada)
             if (cur.has("lastLat")) pr.edit().putFloat(kSeedLat(m), cur.optDouble("lastLat").toFloat()).putFloat(kSeedLng(m), cur.optDouble("lastLng").toFloat()).apply()
@@ -250,6 +258,16 @@ object Trips {
         if (ss is Number && es is Number) o.put("socUsed", Math.round((ss.toDouble() - es.toDouble()) * 10) / 10.0)
         val sk = cur.opt("startKwh"); val ek = cur.opt("endKwh")
         if (sk is Number && ek is Number) { val k = ek.toDouble() - sk.toDouble(); if (k in 0.0..500.0) o.put("kwh", Math.round(k * 100) / 100.0) }
+        // v200 (híbridos Google): consumo de combustível no percurso — litros gastos e média km/l.
+        val sg = cur.opt("startGas"); val eg = cur.opt("endGas"); val gcap = cur.opt("gcap")
+        if (sg is Number && eg is Number && gcap is Number && gcap.toDouble() > 0) {
+            val litros = (sg.toDouble() - eg.toDouble()) / 100.0 * gcap.toDouble()
+            if (litros in 0.05..200.0) {
+                o.put("litros", Math.round(litros * 100) / 100.0)
+                val km = (o.opt("km") as? Number)?.toDouble() ?: o.optDouble("distKm", 0.0)
+                if (km > 0.5) o.put("kml", Math.round(km / litros * 10) / 10.0)
+            }
+        }
         o.put("pts", cur.optJSONArray("pts") ?: JSONArray())
         o.put("mode", m)   // modo em que o percurso foi gravado (move/acc)
         return o

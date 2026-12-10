@@ -68,12 +68,16 @@ object Telemetry5 {
             val soc = (nivel / cap) * 100.0
             if (soc in 0.0..100.5) o.put("soc", Math.round(soc.coerceAtMost(100.0) * 10) / 10.0)
         }
-        id["RANGE_REMAINING"]?.let { ler(m, it) }?.let { if (it in 0.0..2_000_000.0) o.put("range", Math.round(it / 1000.0).toInt()) }
+        // v200: RANGE_REMAINING do android.car é a autonomia COMBINADA (bateria + combustível) do carro.
+        // Vai como "rangeTot". A autonomia só da BATERIA ("range") e do combustível ("grange") vêm do
+        // StatisticDevice pelo shell (o Telemetry completa no dispatcher, em Store.isGoogle).
+        id["RANGE_REMAINING"]?.let { ler(m, it) }?.let { if (it in 0.0..2_000_000.0) o.put("rangeTot", Math.round(it / 1000.0).toInt()) }
         // v180: HÍBRIDO — % de gasolina. FUEL_LEVEL e INFO_FUEL_CAPACITY vêm em mililitros; só entra
         // quando há tanque (capacidade > 0). Carro elétrico puro não tem essas propriedades → fica sem gas.
         run {
             val nivel = id["FUEL_LEVEL"]?.let { ler(m, it) }
             val cap = id["INFO_FUEL_CAPACITY"]?.let { ler(m, it) }
+            if (cap != null && cap > 0) o.put("gcap", Math.round(cap / 1000.0 * 10) / 10.0)   // litros do tanque (p/ consumo nos trips)
             if (nivel != null && cap != null && cap > 0 && nivel >= 0) {
                 val g = (nivel / cap) * 100.0
                 if (g in 0.0..100.5) o.put("gas", Math.round(g.coerceAtMost(100.0) * 10) / 10.0)
@@ -89,7 +93,7 @@ object Telemetry5 {
         // SOH continua pelo shell (igual ao SentryEV), já guardado em cache
         try { Soh.cache(ctx)?.let { o.put("soh", it) } } catch (_: Throwable) {}
         // sem carga = não vale a pena; deixa o caminho antigo tentar
-        if (!o.has("soc") && !o.has("range")) return null
+        if (!o.has("soc") && !o.has("rangeTot")) return null
         return o
     }
 }

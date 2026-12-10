@@ -95,6 +95,10 @@ class AutostartService : AccessibilityService() {
         // joga para janela para ele não travar com o carro em movimento. Roda mesmo fora do fluxo de
         // início automático (por isso vem antes do 'armed').
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // v200: guarda o último app DE VERDADE em primeiro plano (não-sistema, não o nosso) — o cluster
+            // usa isso no Google, onde o parse do dumpsys erra quando o app abre em freeform.
+            if (pkg != applicationContext.packageName && !pkg.startsWith("com.android.systemui")
+                && !pkg.startsWith("com.byd.launcher") && !pkg.startsWith("com.android.launcher")) ultimoForegroundPkg = pkg
             try { Freeform.onForeground(applicationContext, pkg) } catch (_: Throwable) {}
         }
         if (!armed) return
@@ -276,6 +280,7 @@ class AutostartService : AccessibilityService() {
 
     companion object {
         @Volatile var instance: AutostartService? = null
+        @Volatile var ultimoForegroundPkg: String? = null   // v200: último app não-sistema em primeiro plano (p/ o cluster no Google)
         @Volatile var armed = false
         @Volatile var lastResult = "(ainda não rodou)"
         @Volatile var lastDump = ""
