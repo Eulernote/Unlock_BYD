@@ -593,6 +593,14 @@ class MainActivity : Activity() {
                     runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
                 }.start(); Unit
             },
+            "🛡️ Diagnóstico do guardião → painel" to {
+                toast("Rodando diagnóstico do guardião…")
+                Thread {
+                    val t = try { GuardDiag.rodar(applicationContext) } catch (e: Throwable) { "diagnóstico do guardião falhou: ${e.message}" }
+                    try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) {}
+                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                }.start(); Unit
+            },
             "📷 Tentar LIGAR câmera (pano/AVM) → painel" to {
                 toast("Tentando ligar o pipeline da câmera…")
                 Thread {
