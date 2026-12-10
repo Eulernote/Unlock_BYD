@@ -137,10 +137,10 @@ object CamDiag {
 
     private fun gp(ctx: Context, k: String): String = try { AdbShell.run(ctx, "getprop $k", 5000).output.trim() } catch (_: Throwable) { "?" }
 
-    private fun nums(): Int = try {
+    private fun nums(): Int {
         val cls = BydCam.klass("android.hardware.BmmCameraInfo") ?: return -1
-        (mAny(cls, "getCameraNumbers", 0, true)?.invoke(null) as? Int) ?: -1
-    } catch (_: Throwable) { -1 }
+        return try { (mAny(cls, "getCameraNumbers", 0, true)?.invoke(null) as? Int) ?: -1 } catch (_: Throwable) { -1 }
+    }
 
     /**
      * ÚLTIMO EXPERIMENTO: tentar LIGAR o pipeline AVM/pano pelas props e ver se o carro passa a
