@@ -412,6 +412,10 @@ class MonitorService : Service() {
                     "recfetch" -> if (v.isNotEmpty()) RecXfer.fetch(applicationContext, v, m.optString("f"), send)
                     "recack" -> if (v.isNotEmpty()) RecXfer.ack(v, m.optInt("seq", -1))
                     "recstop" -> if (v.isNotEmpty()) RecXfer.cancel(v)
+                    "apk_list" -> if (v.isNotEmpty()) ApkXfer.list(applicationContext, v, send)
+                    "apkfetch" -> if (v.isNotEmpty()) ApkXfer.fetch(applicationContext, v, m.optString("pkg"), send)
+                    "apkack" -> if (v.isNotEmpty()) ApkXfer.ack(v, m.optInt("seq", -1))
+                    "apkstop" -> if (v.isNotEmpty()) ApkXfer.cancel(v)
                 }
             }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { dropped(webSocket, "fechado $code $reason") }

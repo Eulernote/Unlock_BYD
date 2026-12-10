@@ -336,6 +336,30 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /** Extrator de APK: lista os apps do carro e envia o APK escolhido (base + splits) ao painel (R2). */
+    private fun showApkExtract() {
+        toast("Listando apps…")
+        Thread {
+            val apps = try { ApkExtract.listApps(applicationContext) } catch (_: Throwable) { emptyList() }
+            runOnUiThread {
+                if (apps.isEmpty()) { toast("Nenhum app listável"); return@runOnUiThread }
+                val labels = apps.map { "${it.label}  ·  ${it.pkg}  (${it.size / 1048576} MB${if (it.files.size > 1) ", ${it.files.size} apk" else ""})" }.toTypedArray()
+                android.app.AlertDialog.Builder(this)
+                    .setTitle("Extrair APK → painel (${apps.size})")
+                    .setItems(labels) { _, which ->
+                        val app = apps[which]
+                        toast("Enviando ${app.label}…")
+                        Thread {
+                            val r = try { ApkExtract.upload(applicationContext, app) { txt -> runOnUiThread { toast(txt) } } } catch (t: Throwable) { "falhou: ${t.message}" }
+                            runOnUiThread { android.app.AlertDialog.Builder(this).setTitle(app.label).setMessage(r + "\n\n(${app.pkg})").setPositiveButton("OK", null).show() }
+                        }.start()
+                    }
+                    .setNegativeButton("Fechar", null)
+                    .show()
+            }
+        }.start()
+    }
+
     /** Testador de códigos de ADAS: com o app já projetado no cluster, toca cada um e vê qual esconde
      *  o ADAS (o gráfico de carro/faixa). Me diga qual funcionou que eu fixo na sequência. */
     private fun showAdasTestMenu() {
@@ -602,6 +626,7 @@ class MainActivity : Activity() {
             "Tela limpa (esconder dock) · teste" to {
                 PipActivity.open(this); toast("Abrindo tela limpa… espere ~3s. Feche o X pra voltar o dock."); Unit
             },
+            "📦 Extrair qualquer APK → painel" to { showApkExtract(); Unit },
             "Extrair APK do launcher" to {
                 toast("Extraindo…")
                 Thread { val r = AdbShell.extractLauncher(applicationContext); runOnUiThread { showDiagnostic("Extração do APK do launcher\n\n" + r.output.ifBlank { r.reason.ifBlank { "sem saída" } }) } }.start(); Unit
