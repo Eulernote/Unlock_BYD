@@ -273,13 +273,7 @@ object RecCam {
         var abertas = 0
         for (f in fontes) {
             try {
-                var obj: Any? = try { method(cls, "open", 1)?.invoke(null, f.id) } catch (_: Throwable) { null }
-                if (obj == null || obj is Boolean) {
-                    obj = instanciarAvm(cls, f.id)
-                    if (obj != null) (try { method(cls, "open", 1)?.invoke(obj, f.id) } catch (_: Throwable) { null })
-                        ?: (try { method(cls, "open", 0)?.invoke(obj) } catch (_: Throwable) { null })
-                }
-                if (obj == null || obj is Boolean) continue
+                val obj: Any = AvmOpen.abrir(cls, f.id, appCtx) ?: continue
                 f.avm = obj
                 try { method(cls, "setCameraFps", 1)?.invoke(obj, 25) } catch (_: Throwable) {}
                 val dw = try { method(cls, "getPreviewWidth", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }

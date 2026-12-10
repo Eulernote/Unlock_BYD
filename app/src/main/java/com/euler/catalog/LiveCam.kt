@@ -437,13 +437,8 @@ object LiveCam {
         val abertos = ArrayList<Any>()
         for (id in 0..5) {
             try {
-                var obj = try { method(cls, "open", 1)?.invoke(null, id) } catch (_: Throwable) { null }
-                if (obj == null || obj is Boolean) {
-                    obj = instanciarAvm(cls, id)
-                    if (obj != null) (try { method(cls, "open", 1)?.invoke(obj, id) } catch (_: Throwable) { null })
-                        ?: (try { method(cls, "open", 0)?.invoke(obj) } catch (_: Throwable) { null })
-                }
-                if (obj == null || obj is Boolean) { sb.append("  id:$id — não abriu\n"); continue }
+                val obj = AvmOpen.abrir(cls, id, appCtx)
+                if (obj == null) { sb.append("  id:$id — não abriu\n"); continue }
                 val w = try { method(cls, "getPreviewWidth", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
                 val h = try { method(cls, "getPreviewHeight", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
                 abertos.add(obj)
@@ -609,15 +604,10 @@ object LiveCam {
         val id = cameraId(tag)
         if (id < 0) throw IllegalStateException("o carro não tem a câmera '$tag'")
         val cls = bydClass("android.hardware.AVMCamera") ?: throw IllegalStateException("este carro não tem a câmera da BYD (AVMCamera)")
-        var obj: Any? = try { method(cls, "open", 1)?.invoke(null, id) } catch (_: Throwable) { null }
-        if (obj == null || obj is Boolean) {
-            // v179: no DiLink5 (Google) o construtor AVMCamera(int) não existe. Tenta os construtores
-            // conhecidos na ordem (int primeiro, pra não mudar o DiLink3) e só então abre por open(id)/open().
-            obj = instanciarAvm(cls, id) ?: throw IllegalStateException("não consegui criar a câmera da BYD (nenhum construtor conhecido)")
-            val abriu = (try { method(cls, "open", 1)?.invoke(obj, id) } catch (_: Throwable) { null })
-                ?: (try { method(cls, "open", 0)?.invoke(obj) } catch (_: Throwable) { null })
-            if (abriu == false) throw IllegalStateException("câmera ocupada (id $id)")
-        }
+        // Escada de fábricas (DiLink3 e DiLink5): open(int)/getLocalCamera(int)/open(int,int)/
+        // open(int,WatermarkRender)/construtor+open(). No DiLink5 o open(int) sozinho volta null.
+        val obj: Any = AvmOpen.abrir(cls, id, appCtx) { Log.i(TAG, "abrir câmera id $id: $it") }
+            ?: throw IllegalStateException("não consegui abrir a câmera da BYD (id $id)")
         avm = obj
         try { method(cls, "setCameraFps", 1)?.invoke(obj, 25) } catch (_: Throwable) {}
         // Tamanho padrão da câmera (antes de qualquer setPreviewSize).

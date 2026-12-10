@@ -268,19 +268,9 @@ class CameraTestActivity : Activity() {
         Thread {
             try {
                 val cls = bydClass("android.hardware.AVMCamera") ?: throw IllegalStateException("AVMCamera não existe")
-                var obj: Any? = null
-                try {
-                    obj = findMethod(cls, "open", 1)?.takeIf { java.lang.reflect.Modifier.isStatic(it.modifiers) }?.invoke(null, id)
-                    if (obj is Boolean) obj = null
-                    if (obj != null) L("AVMCamera.open($id) estático: ok")
-                } catch (t: Throwable) { L("open($id) estático: ${err(t)}") }
-                if (obj == null) {
-                    val ctor = cls.getDeclaredConstructor(Int::class.javaPrimitiveType); ctor.isAccessible = true
-                    obj = ctor.newInstance(id)
-                    val r = findMethod(cls, "open", 0)?.invoke(obj)
-                    L("new AVMCamera($id).open() = $r")
-                    if (r == false) throw IllegalStateException("open() retornou false (câmera ocupada ou id inválido)")
-                }
+                // Escada completa de fábricas (DiLink3 e DiLink5). Loga qual funcionou.
+                val obj: Any = AvmOpen.abrir(cls, id, applicationContext) { L("  $it") }
+                    ?: throw IllegalStateException("nenhuma fábrica/construtor abriu a câmera (id $id)")
                 avm = obj
                 try { findMethod(cls, "setCameraFps", 1)?.invoke(obj, 25); L("setCameraFps(25) ok") } catch (t: Throwable) { L("setCameraFps: ${err(t)}") }
                 // Tamanho: usa o padrão informado pelo firmware; se não houver, o legado 5120x960 (faixa panorâmica).
