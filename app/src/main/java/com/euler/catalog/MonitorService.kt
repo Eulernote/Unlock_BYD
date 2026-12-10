@@ -30,7 +30,7 @@ class MonitorService : Service() {
     companion object {
         private const val TAG = "MonitorService"
         @Volatile var connected = false; private set
-        @Volatile private var eqBootFeito = false   // equalizador já aberto 1x neste processo (Google)
+        @Volatile private var googleBootFeito = false   // rebind do guardião + equalizador, 1x por processo (Google)
 
         /** Chamado a cada /api/register: liga ou desliga conforme o painel. */
         fun sync(ctx: Context, on: Boolean) {
@@ -158,13 +158,21 @@ class MonitorService : Service() {
                 }
             }
         } catch (_: Throwable) {}
-        // v205: no Google o autostart do BYD não existe — o equalizador não sobe sozinho. Nosso app,
-        // ao ligar, libera o equalizador (appops/deviceidle) e o ABRE uma vez (pisca rápido e volta pra
-        // home) pra o efeito de áudio ligar. 1x por processo, sem travar a inicialização.
+        // v206: coisas do boot no Google, 1x por processo, em thread (não trava a inicialização):
+        //  1) REBIND do guardião de acessibilidade — depois de um REBOOT o Android às vezes não
+        //     reconecta o AutostartService sozinho no Google e aí NADA abre em freeform; o rebind
+        //     (tira e recoloca na lista) força a reconexão. É o único ponto fora do próprio
+        //     AutostartService que consegue religá-lo.
+        //  2) EQUALIZADOR — libera (appops/deviceidle) e abre 1x (pisca e volta pra home). Depois do
+        //     rebind e com uma folga, pra não disputar o shell.
         try {
-            if (!eqBootFeito && Store.isGoogle(applicationContext)) {
-                eqBootFeito = true
-                Thread { try { abreEqualizadorGoogle(applicationContext) } catch (_: Throwable) {} }.start()
+            if (!googleBootFeito && Store.isGoogle(applicationContext)) {
+                googleBootFeito = true
+                Thread {
+                    try { AdbShell.rebindAccessibilityService(applicationContext) } catch (_: Throwable) {}
+                    try { Thread.sleep(3000) } catch (_: Throwable) {}
+                    try { abreEqualizadorGoogle(applicationContext) } catch (_: Throwable) {}
+                }.start()
             }
         } catch (_: Throwable) {}
         VLog.add(this, "serviço iniciado (v${try { packageManager.getPackageInfo(packageName, 0).versionCode } catch (_: Exception) { 0 }}) · rede=${netName()}")
