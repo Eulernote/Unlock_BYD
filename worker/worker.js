@@ -405,6 +405,39 @@ async function handle(request, env){
       return json({ok:true});
     }
 
+    // --- extrator de APK: o carro envia um APK (base/split) ao R2 em partes (multipart), autenticado pelo carId.
+    //     Vai para extracts/<carId>/<nome>.apk e aparece na aba "Arquivos" do painel adm p/ download. ---
+    if(p === '/api/apk/start' && request.method === 'POST'){
+      const b = await request.json().catch(()=>({}));
+      const id = String(b.id||'').trim();
+      if(!id || !(await getCar(env, id))) return json({ok:false}, 403);
+      if(!env.FILES) return json({error:'R2 não configurado'}, 503);
+      const name = String(b.name||'app.apk').replace(/[^A-Za-z0-9._-]/g,'_').slice(0,120);
+      const key = 'extracts/'+id+'/'+name;
+      const mpu = await env.FILES.createMultipartUpload(key, {httpMetadata:{contentType:'application/vnd.android.package-archive'}});
+      return json({ok:true, uploadId: mpu.uploadId, key: key});
+    }
+    if(p === '/api/apk/part' && request.method === 'PUT'){
+      const u = new URL(request.url); const id = String(u.searchParams.get('car')||'').trim();
+      if(!id || !(await getCar(env, id))) return json({ok:false}, 403);
+      const key = u.searchParams.get('key'); const uploadId = u.searchParams.get('uploadId'); const n = parseInt(u.searchParams.get('n'));
+      if(!key || !uploadId || !(n>0) || String(key).indexOf('extracts/'+id+'/') !== 0) return json({ok:false}, 400);
+      const mpu = env.FILES.resumeMultipartUpload(key, uploadId);
+      const part = await mpu.uploadPart(n, request.body);
+      return json({ok:true, part: {partNumber: part.partNumber, etag: part.etag}});
+    }
+    if(p === '/api/apk/done' && request.method === 'POST'){
+      const b = await request.json().catch(()=>({}));
+      const id = String(b.id||'').trim();
+      if(!id || !(await getCar(env, id))) return json({ok:false}, 403);
+      const key = String(b.key||''); if(key.indexOf('extracts/'+id+'/') !== 0) return json({ok:false}, 400);
+      try {
+        const mpu = env.FILES.resumeMultipartUpload(key, String(b.uploadId));
+        const obj = await mpu.complete(Array.isArray(b.parts) ? b.parts : []);
+        return json({ok:true, key: key, size: obj.size});
+      } catch(e){ return json({ok:false, error: String(e && e.message || e)}, 500); }
+    }
+
     // --- posição do veículo ao vivo (reportada pelo carro, sem login) ---
     if(p === '/api/pos' && request.method === 'POST'){
       const b = await request.json().catch(()=>({}));
