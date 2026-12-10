@@ -585,6 +585,14 @@ class MainActivity : Activity() {
             },
             "⬆ Procurar atualização do Upgrade Lab agora" to { checkUpdatesNow() },
             "📷 Teste de câmeras" to { startActivity(Intent(this, CameraTestActivity::class.java)); Unit },
+            "📷 Diagnóstico de câmeras → painel" to {
+                toast("Rodando diagnóstico de câmeras… ~1 min")
+                Thread {
+                    val t = try { CamDiag.rodar(applicationContext) } catch (e: Throwable) { "diagnóstico de câmera falhou: ${e.message}" }
+                    try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) {}
+                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                }.start(); Unit
+            },
             "🛡 Vigia (teste): manter acordada com o carro desligado" to { showVigiaTest() },
             "🎛 Controles do carro (teste): trancar, ar, janelas" to { showCarCtlTest() },
             ("🗣 Hey Up sempre ligado: " + (if (com.euler.catalog.assistant.HeyUp.habilitado(this)) "DESLIGAR" else "LIGAR")) to {
