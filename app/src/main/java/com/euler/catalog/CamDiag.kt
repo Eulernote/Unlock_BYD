@@ -134,4 +134,58 @@ object CamDiag {
 
     private fun sig(m: Method) = m.name + "(" + m.parameterTypes.joinToString(",") { it.simpleName } + ")" +
         (if (Modifier.isStatic(m.modifiers)) " [s]" else "")
+
+    private fun gp(ctx: Context, k: String): String = try { AdbShell.run(ctx, "getprop $k", 5000).output.trim() } catch (_: Throwable) { "?" }
+
+    private fun nums(): Int = try {
+        val cls = BydCam.klass("android.hardware.BmmCameraInfo") ?: return -1
+        (mAny(cls, "getCameraNumbers", 0, true)?.invoke(null) as? Int) ?: -1
+    } catch (_: Throwable) { -1 }
+
+    /**
+     * ÚLTIMO EXPERIMENTO: tentar LIGAR o pipeline AVM/pano pelas props e ver se o carro passa a
+     * enumerar câmera (getCameraNumbers > 0). Começa pelo runtime (sys.byd.pano_start, reversível no
+     * reboot); se não resolver, testa o persist support_mark; por fim reset()/processCamProperty da
+     * BmmCameraInfo. Se nada enumerar, reverte o support_mark p/ 0 (sem deixar rastro).
+     */
+    fun tentarLigar(ctx: Context): String {
+        val sb = StringBuilder("======== TENTAR LIGAR CÂMERA (pano/AVM) ========\n")
+        sb.append("getCameraNumbers() antes: ${nums()}\n")
+
+        try { AdbShell.run(ctx, "setprop sys.byd.pano 1 2>&1; setprop sys.byd.pano_start 1 2>&1; echo ok", 10000) } catch (_: Throwable) {}
+        try { Thread.sleep(2500) } catch (_: Throwable) {}
+        sb.append("após sys.byd.pano_start=1: nums=${nums()} · pano=${gp(ctx, "sys.byd.pano")} pano_start=${gp(ctx, "sys.byd.pano_start")}\n")
+
+        var n = nums()
+        if (n <= 0) {
+            try { AdbShell.run(ctx, "setprop persist.sys.vehicle_camera_support_mark 1 2>&1; echo ok", 10000) } catch (_: Throwable) {}
+            try { Thread.sleep(2500) } catch (_: Throwable) {}
+            n = nums()
+            sb.append("após support_mark=1: nums=$n · support_mark=${gp(ctx, "persist.sys.vehicle_camera_support_mark")}\n")
+        }
+        if (n <= 0) {
+            try {
+                val cls = BydCam.klass("android.hardware.BmmCameraInfo")
+                if (cls != null) { mAny(cls, "reset", 0, true)?.invoke(null); mAny(cls, "processCamProperty", 0, true)?.invoke(null) }
+                Thread.sleep(1500); n = nums()
+                sb.append("após reset()/processCamProperty(): nums=$n\n")
+            } catch (t: Throwable) { sb.append("reset(): ${t.cause?.javaClass?.simpleName ?: t.message}\n") }
+        }
+
+        if (n > 0) {
+            sb.append(">> PIPELINE LIGOU! $n câmera(s). Abrindo id 0…\n")
+            try {
+                val cls = BydCam.klass("android.hardware.AVMCamera")!!
+                val passos = ArrayList<String>()
+                val obj = AvmOpen.abrir(cls, 0, ctx) { passos.add(it) }
+                sb.append("  abrir id0: ${if (obj != null) "ABRIU [${passos.lastOrNull()}]" else "não abriu · ${passos.joinToString(" / ")}"}\n")
+                if (obj != null) for (nm in listOf("stopPreview", "close")) try { mAny(cls, nm, 0, false)?.invoke(obj) } catch (_: Throwable) {}
+            } catch (t: Throwable) { sb.append("  abrir id0: erro ${t.message}\n") }
+        } else {
+            sb.append(">> Continua 0 câmeras — o AVM não acendeu por prop. Revertendo support_mark p/ 0.\n")
+            try { AdbShell.run(ctx, "setprop persist.sys.vehicle_camera_support_mark 0 2>&1; echo ok", 10000) } catch (_: Throwable) {}
+        }
+        sb.append("================ FIM ================\n")
+        return sb.toString()
+    }
 }

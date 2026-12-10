@@ -593,6 +593,14 @@ class MainActivity : Activity() {
                     runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
                 }.start(); Unit
             },
+            "📷 Tentar LIGAR câmera (pano/AVM) → painel" to {
+                toast("Tentando ligar o pipeline da câmera…")
+                Thread {
+                    val t = try { CamDiag.tentarLigar(applicationContext) } catch (e: Throwable) { "falhou: ${e.message}" }
+                    try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) {}
+                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                }.start(); Unit
+            },
             "🛡 Vigia (teste): manter acordada com o carro desligado" to { showVigiaTest() },
             "🎛 Controles do carro (teste): trancar, ar, janelas" to { showCarCtlTest() },
             ("🗣 Hey Up sempre ligado: " + (if (com.euler.catalog.assistant.HeyUp.habilitado(this)) "DESLIGAR" else "LIGAR")) to {
