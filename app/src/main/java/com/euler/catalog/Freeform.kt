@@ -18,16 +18,17 @@ import android.content.Context
  */
 object Freeform {
     private const val WINDOWING_MODE_FREEFORM = 5
-    private const val MARGEM_PCT = 3   // margem (%) em cada lado ao maximizar — não encostar nas bordas
-    // nunca colocar em janela: sistema, launcher, BYD, serviços do Google e a infra
-    // (microG/Equalizer/Aurora/Taskbar). Todo o RESTO que tenha ícone vai para freeform.
-    private val NUNCA = listOf(
-        "com.euler.catalog", "com.byd.", "com.android.", "android",
+    private const val BORDA_PX = 1   // margem (px) em cada lado ao maximizar (1px = praticamente cheio)
+    // Fora do freeform SEMPRE (mesmo sendo app de usuário): nosso app, a infra (microG/Equalizer/
+    // Aurora/Taskbar) e o Waze (ele projeta no cluster do carro). O RESTO dos apps de SISTEMA
+    // (launcher, Configurações, apps da BYD, serviços do Google) é barrado pela flag de sistema
+    // em alvo() — assim um app de usuário que só usa um pacote com.android.* (ex.: Every Cine =
+    // com.android.everycine.tv) continua indo para freeform.
+    private val NUNCA_EXATO = listOf(
+        "com.euler.catalog",
         "app.revanced.android.gms", "com.jazibkhan.equalizer", "com.aurora.store", "com.farmerbb.taskbar",
-        "com.google.android.gms", "com.google.android.gsf", "com.google.android.carassistant",
-        "com.google.android.apps.automotive", "com.google.android.packageinstaller",
-        "com.google.android.permissioncontroller", "com.google.android.tts",
-        "com.qualcomm.", "com.quicinc.")
+        "com.waze")
+    private val convertidos = java.util.Collections.synchronizedSet(HashSet<Int>())  // tarefas já postas em freeform
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("ubyd_freeform", Context.MODE_PRIVATE)
     /** Ligado por padrão nos carros Google. */
@@ -53,12 +54,20 @@ object Freeform {
         } catch (t: Throwable) { "falhou: ${t.message}" }
     }
 
-    /** Qualquer app com ícone (launcher), fora da lista de proibidos, pode ir para janela.
-     *  Não é mais restrito ao catálogo da loja: pega também o que o cliente baixou pela loja da
-     *  BYD (ex.: Waze), que também trava em movimento em tela cheia. */
+    /** Qualquer app de USUÁRIO com ícone (launcher), fora da lista fixa, pode ir para janela.
+     *  Barra apps de sistema pela flag (launcher/BYD/Google), mas não barra por prefixo — assim o
+     *  Every Cine (com.android.everycine.tv, app de usuário) passa. */
     fun alvo(ctx: Context, pkg: String): Boolean {
-        if (pkg.isBlank() || NUNCA.any { pkg == it || pkg.startsWith(it) }) return false
-        return try { ctx.packageManager.getLaunchIntentForPackage(pkg) != null } catch (_: Throwable) { false }
+        if (pkg.isBlank() || NUNCA_EXATO.any { pkg == it }) return false
+        val pm = ctx.packageManager
+        val temIcone = try { pm.getLaunchIntentForPackage(pkg) != null } catch (_: Throwable) { false }
+        if (!temIcone) return false
+        val ehSistema = try {
+            val ai = pm.getApplicationInfo(pkg, 0)
+            val mask = android.content.pm.ApplicationInfo.FLAG_SYSTEM or android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+            (ai.flags and mask) != 0
+        } catch (_: Throwable) { false }
+        return !ehSistema
     }
 
     /**
@@ -68,7 +77,7 @@ object Freeform {
     fun onForeground(ctx: Context, pkg: String) {
         if (!ligado(ctx) || !alvo(ctx, pkg)) return
         val agora = System.currentTimeMillis()
-        if (pkg == ultimoPkg && agora - ultimoEm < 4000) return
+        if (pkg == ultimoPkg && agora - ultimoEm < 3000) return
         val li = try { ctx.packageManager.getLaunchIntentForPackage(pkg) } catch (_: Throwable) { null } ?: return
         val comp = li.component?.let { "${it.packageName}/${it.className}" } ?: return
         ultimoPkg = pkg; ultimoEm = agora
@@ -76,36 +85,36 @@ object Freeform {
             val (w, h) = fullSize(ctx)
             val u = Platform.androidUserId()
             val us = if (u != 0) " --user $u" else ""
-            // 1) GARANTE freeform (comportamento atual que já funciona — joga a tarefa já aberta para
-            //    janela). Sem regressão: mesmo que o passo 2 falhe, o app fica em freeform e o vídeo
-            //    continua rodando com o carro em movimento.
-            try {
-                AdbShell.run(ctx, "am start$us --windowingMode $WINDOWING_MODE_FREEFORM -n $comp 2>&1 | head -2; echo ok", 10000)
-            } catch (_: Throwable) {}
-            // 2) MAXIMIZA como o Taskbar ("Default window size: Maximized"). IMPORTANTE: o guardião só
-            //    reage DEPOIS que o app já abriu, então setLaunchBounds (que só vale ao CRIAR a janela)
-            //    não pega aqui — por isso antes ficava no tamanho padrão. A ferramenta certa para uma
-            //    janela JÁ ABERTA é 'am task resize <taskId> 0 0 w h', que redimensiona a tarefa
-            //    freeform existente (funciona mesmo com app de orientação fixa, ex. YouTube).
-            //    Deixo 1px de margem na altura para a janela continuar FREEFORM e não virar fullscreen
-            //    de verdade (o que traria de volta o bloqueio de vídeo em D).
-            var via = "freeform (tamanho padrão)"
-            if (w > 0 && h > 0) {
-                // margem nos 4 lados: a janela fica GRANDE mas NÃO encosta nas bordas, então o carro
-                // não a confunde com fullscreen e não entra o bloqueio de vídeo em movimento (que
-                // acontecia com apps não-resizable tipo Every Cine quando a janela ia até a borda).
-                val mx = (w * MARGEM_PCT) / 100
-                val my = (h * MARGEM_PCT) / 100
-                val l = mx; val t = my; val r = w - mx; val b = h - my
+
+            fun achaTid(): Int? = try {
+                val r = AdbShell.run(ctx,
+                    "dumpsys activity activities 2>/dev/null | grep 'Task{' | grep '$pkg' | grep -oE '#[0-9]+' | head -1 | tr -d '#'; echo FIM", 8000)
+                Regex("(\\d+)").find(r.output.substringBefore("FIM"))?.groupValues?.get(1)?.toIntOrNull()
+            } catch (_: Throwable) { null }
+
+            var tid = achaTid()
+            val jaConvertido = tid != null && convertidos.contains(tid)
+
+            // 1) CONVERTE para freeform UMA VEZ por tarefa. Re-lançar (am start) a cada evento fazia
+            //    apps com splash (Velo/Maxnet) voltarem pro splash toda hora = loop abre/fecha. Agora,
+            //    se a tarefa já foi convertida, NÃO re-lança: só ajusta o tamanho.
+            if (!jaConvertido) {
                 try {
-                    val out = AdbShell.run(ctx,
-                        "for i in 1 2 3 4; do " +
-                        "  id=\$(dumpsys activity activities 2>/dev/null | grep 'Task{' | grep '$pkg' | grep -oE '#[0-9]+' | head -1 | tr -d '#'); " +
-                        "  if [ -n \"\$id\" ]; then am task resize \$id $l $t $r $b 2>&1 && echo \"UBYD_MAX=\$id\"; break; fi; " +
-                        "  sleep 1; " +
-                        "done; echo UBYD_FIM", 20000)
-                    val m = Regex("UBYD_MAX=(\\d+)").find(out.output)
-                    if (m != null) via = "maximizado ${r - l}x${b - t} (task ${m.groupValues[1]})"
+                    AdbShell.run(ctx, "am start$us --windowingMode $WINDOWING_MODE_FREEFORM -n $comp 2>&1 | head -2; echo ok", 10000)
+                } catch (_: Throwable) {}
+                var tent = 0
+                while (tid == null && tent < 4) { try { Thread.sleep(800) } catch (_: Throwable) {}; tid = achaTid(); tent++ }
+                tid?.let { convertidos.add(it) }
+                if (convertidos.size > 64) convertidos.clear()
+            }
+
+            // 2) REDIMENSIONA (sempre) a tarefa já aberta — borda de 1px. Não re-lança.
+            var via = if (jaConvertido) "freeform (só ajuste)" else "freeform (tamanho padrão)"
+            if (tid != null && w > 0 && h > 0) {
+                val l = BORDA_PX; val t = BORDA_PX; val r = w - BORDA_PX; val b = h - BORDA_PX
+                try {
+                    val out = AdbShell.run(ctx, "am task resize $tid $l $t $r $b 2>&1 && echo UBYD_MAX=$tid; echo UBYD_FIM", 8000)
+                    if (out.output.contains("UBYD_MAX=")) via = "maximizado ${r - l}x${b - t} (task $tid)"
                 } catch (_: Throwable) {}
             }
             logUmaVez(ctx, pkg, via)
