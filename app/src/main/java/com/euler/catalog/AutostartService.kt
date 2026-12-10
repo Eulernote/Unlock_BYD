@@ -54,10 +54,12 @@ class AutostartService : AccessibilityService() {
                 } catch (_: Exception) {}
             }.start()
         }
-        // v179: carros Google — garante o suporte a freeform ligado no sistema (uma vez; pede reinício).
-        // O freeform em si é aplicado por evento, em onForeground, quando um app da loja abre.
-        if (Store.isGoogle(applicationContext) && Freeform.ligado(applicationContext)) {
-            Thread { try { Freeform.enableSupport(applicationContext) } catch (_: Throwable) {} }.start()
+        // v198: carros Google — na ativação (logo após o "permitir depuração") libera a instalação da
+        // loja + aplica os comandos de freeform, automaticamente e uma vez só. Os botões manuais
+        // (Liberar instalação / apps em movimento) continuam como segurança. O freeform por app é
+        // aplicado por evento, em onForeground, quando um app da loja abre.
+        if (Store.isGoogle(applicationContext)) {
+            try { Freeform.autoLiberar(applicationContext) } catch (_: Throwable) {}
         }
         // BATIMENTO: enquanto este serviço de acessibilidade estiver vinculado (o sistema o mantém e
         // o RE-VINCULA sozinho mesmo nesta ROM), garante o MonitorService vivo a cada 25 s. É o que
@@ -75,6 +77,9 @@ class AutostartService : AccessibilityService() {
                     MonitorService.sync(app, true)                 // idempotente: só sobe se não estiver de pé
                     beats++
                     if (beats % 6 == 0) Thread { try { AdbShell.ensureGuard(app) } catch (_: Throwable) {} }.start()
+                    // v198: re-tenta a liberação automática (Google) — pega o caso de a depuração só ter
+                    // sido aceita depois do onServiceConnected. É idempotente e para sozinha após 1 sucesso.
+                    if (Store.isGoogle(app)) try { Freeform.autoLiberar(app) } catch (_: Throwable) {}
                 }
             } catch (_: Throwable) {}
             ui.postDelayed(this, 25_000)
