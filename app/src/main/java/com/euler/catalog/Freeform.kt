@@ -1,9 +1,6 @@
 package com.euler.catalog
 
-import android.app.ActivityOptions
 import android.content.Context
-import android.content.Intent
-import android.graphics.Rect
 import com.euler.catalog.assistant.AppCatalog
 
 /**
@@ -69,38 +66,36 @@ object Freeform {
         val li = try { ctx.packageManager.getLaunchIntentForPackage(pkg) } catch (_: Throwable) { null } ?: return
         val comp = li.component?.let { "${it.packageName}/${it.className}" } ?: return
         ultimoPkg = pkg; ultimoEm = agora
-        li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         Thread {
             val (w, h) = fullSize(ctx)
-            // 1) GARANTE freeform (é o comportamento atual que já funciona — joga a tarefa já aberta
-            //    para janela). Sem regressão: mesmo que o passo 2 falhe, o app fica em freeform e o
-            //    vídeo continua rodando com o carro em movimento.
+            val u = Platform.androidUserId()
+            val us = if (u != 0) " --user $u" else ""
+            // 1) GARANTE freeform (comportamento atual que já funciona — joga a tarefa já aberta para
+            //    janela). Sem regressão: mesmo que o passo 2 falhe, o app fica em freeform e o vídeo
+            //    continua rodando com o carro em movimento.
             try {
-                val u = Platform.androidUserId()
-                val us = if (u != 0) " --user $u" else ""
                 AdbShell.run(ctx, "am start$us --windowingMode $WINDOWING_MODE_FREEFORM -n $comp 2>&1 | head -2; echo ok", 10000)
             } catch (_: Throwable) {}
-            // 2) MAXIMIZA (igual ao "Default window size: Maximized" do Taskbar): a tarefa já está em
-            //    freeform, então re-lançar com setLaunchBounds da tela inteira só redimensiona a janela —
-            //    continua freeform (multi-window), então NÃO volta o bloqueio de vídeo. setLaunchBounds é
-            //    API pública; o windowing mode é hidden (reflexão). 2ª tentativa com 1px de margem caso a
-            //    ROM promova a janela 100% cheia para fullscreen de verdade.
+            // 2) MAXIMIZA como o Taskbar ("Default window size: Maximized"). IMPORTANTE: o guardião só
+            //    reage DEPOIS que o app já abriu, então setLaunchBounds (que só vale ao CRIAR a janela)
+            //    não pega aqui — por isso antes ficava no tamanho padrão. A ferramenta certa para uma
+            //    janela JÁ ABERTA é 'am task resize <taskId> 0 0 w h', que redimensiona a tarefa
+            //    freeform existente (funciona mesmo com app de orientação fixa, ex. YouTube).
+            //    Deixo 1px de margem na altura para a janela continuar FREEFORM e não virar fullscreen
+            //    de verdade (o que traria de volta o bloqueio de vídeo em D).
             var via = "freeform (tamanho padrão)"
             if (w > 0 && h > 0) {
-                for (tentativa in 0..1) {
-                    try {
-                        val inset = if (tentativa == 0) 0 else 1
-                        val opts = ActivityOptions.makeBasic()
-                        try {
-                            ActivityOptions::class.java.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType)
-                                .invoke(opts, WINDOWING_MODE_FREEFORM)
-                        } catch (_: Throwable) {}
-                        opts.setLaunchBounds(Rect(inset, inset, w - inset, h - inset))
-                        ctx.startActivity(li, opts.toBundle())
-                        via = "maximizado ${w}x${h}${if (inset > 0) " (-1px)" else ""}"
-                        break
-                    } catch (_: Throwable) { /* tenta a próxima / mantém freeform */ }
-                }
+                val rw = w; val rh = h - 1
+                try {
+                    val out = AdbShell.run(ctx,
+                        "for i in 1 2 3 4; do " +
+                        "  id=\$(dumpsys activity activities 2>/dev/null | grep 'Task{' | grep '$pkg' | grep -oE '#[0-9]+' | head -1 | tr -d '#'); " +
+                        "  if [ -n \"\$id\" ]; then am task resize \$id 0 0 $rw $rh 2>&1 && echo \"UBYD_MAX=\$id\"; break; fi; " +
+                        "  sleep 1; " +
+                        "done; echo UBYD_FIM", 20000)
+                    val m = Regex("UBYD_MAX=(\\d+)").find(out ?: "")
+                    if (m != null) via = "maximizado ${rw}x${rh} (task ${m.groupValues[1]})"
+                } catch (_: Throwable) {}
             }
             logUmaVez(ctx, pkg, via)
         }.start()
