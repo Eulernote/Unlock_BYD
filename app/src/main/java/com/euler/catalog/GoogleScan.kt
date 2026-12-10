@@ -128,6 +128,7 @@ object GoogleScan {
         if (varredura) {
             etapa("DESCOBERTA: SERVIÇOS DO SISTEMA") { servicos(r, shellOk[0]) }
             etapa("DESCOBERTA: PACOTES E PROVEDORES DA BYD") { pacotes(r) }
+            etapa("DESCOBERTA: MENU DESENVOLVEDOR / ADB (caça)") { menuDev(r) }
             etapa("DESCOBERTA: CLASSES DA BYD / AUTOMOTIVE NO SISTEMA") { classes(r) }
         }
         try { car.fechar() } catch (_: Throwable) {}
@@ -900,6 +901,31 @@ object GoogleScan {
                 r.l("  ${p.name} [$nivel]${if (temPerm(r.app, p.name)) " ✓ temos" else ""}")
             }
         } catch (t: Throwable) { r.l("permissões: ${err(t)}") }
+    }
+
+    /** Caça ao menu de desenvolvedor/ADB no sistema Google: lista as activities EXPORTADAS dos pacotes
+     *  candidatos (dev/engenharia/fábrica/verificação/inspeção/teste), pra achar qual abre a Depuração USB —
+     *  o equivalente ao com.byd.byddevelopmenttools do BYD simples (que NÃO existe no Google/DiLink5). */
+    private fun menuDev(r: Rel) {
+        val pm = r.app.packageManager
+        val conhecidos = listOf("com.byd.byddevelopmenttools", "com.android.car.developeroptions",
+            "com.android.settings", "com.android.car.settings")
+        val rx = Regex("(?i)develop|engineer|factory|verif|inspection|spotinspection|logswitch|datacheck|vehicleconfig|vehicledialog|diagnos|byddatacheck|\\beol\\b|\\bdebug\\b|\\btest\\b")
+        r.l("Pacote com.byd.byddevelopmenttools (o do BYD simples) existe aqui? " +
+            (try { pm.getPackageInfo("com.byd.byddevelopmenttools", 0); "SIM" } catch (_: Throwable) { "NÃO (por isso o botão de ADB do BYD simples não funciona)" }))
+        val pks = try { pm.getInstalledPackages(PackageManager.GET_ACTIVITIES) } catch (_: Throwable) { emptyList() }
+        val alvo = pks.filter { it.packageName in conhecidos || rx.containsMatchIn(it.packageName) }
+        r.l("${alvo.size} pacote(s) candidato(s):")
+        for (p in alvo.take(40)) {
+            val acts = p.activities?.filter { it.exported }?.map { it.name }?.take(16)
+            r.l("• ${p.packageName}" + (if (!acts.isNullOrEmpty()) "\n    activities exportadas:\n" + acts.joinToString("\n") { "      $it" } else " (sem activity exportada — só por 'am start' com --user/pkg)"))
+        }
+        try {
+            val i = android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+            val ri = pm.resolveActivity(i, 0)
+            r.l("\nACTION_APPLICATION_DEVELOPMENT_SETTINGS resolve para: " +
+                (ri?.activityInfo?.let { "${it.packageName}/${it.name}" } ?: "nada"))
+        } catch (t: Throwable) { r.l("resolve dev settings: ${err(t)}") }
     }
 
     /** Vasculha os .jar do sistema atrás de classes da BYD/Automotive e lista os métodos úteis. */
