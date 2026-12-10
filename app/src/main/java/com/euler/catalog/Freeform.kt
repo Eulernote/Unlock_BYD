@@ -20,14 +20,14 @@ object Freeform {
     private const val WINDOWING_MODE_FREEFORM = 5
     private const val BORDA_PX = 1   // margem (px) em cada lado ao maximizar (1px = praticamente cheio)
     // Fora do freeform SEMPRE (mesmo sendo app de usuário): nosso app, a infra (microG/Equalizer/
-    // Aurora/Taskbar) e o Waze (ele projeta no cluster do carro). O RESTO dos apps de SISTEMA
-    // (launcher, Configurações, apps da BYD, serviços do Google) é barrado pela flag de sistema
-    // em alvo() — assim um app de usuário que só usa um pacote com.android.* (ex.: Every Cine =
-    // com.android.everycine.tv) continua indo para freeform.
+    // Aurora/Taskbar), o Waze (projeta no cluster) e o Electro (app de câmera, tem que abrir cheio).
+    // O RESTO dos apps de SISTEMA (launcher, Configurações, apps da BYD, serviços do Google) é barrado
+    // pela flag de sistema em alvo() — assim um app de usuário que só usa um pacote com.android.*
+    // (ex.: Every Cine = com.android.everycine.tv) continua indo para freeform.
     private val NUNCA_EXATO = listOf(
         "com.euler.catalog",
         "app.revanced.android.gms", "com.jazibkhan.equalizer", "com.aurora.store", "com.farmerbb.taskbar",
-        "com.waze")
+        "com.waze", "br.com.rory.electro")
     private val convertidos = java.util.Collections.synchronizedSet(HashSet<Int>())  // tarefas já postas em freeform
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("ubyd_freeform", Context.MODE_PRIVATE)
