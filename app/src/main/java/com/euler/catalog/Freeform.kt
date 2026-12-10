@@ -93,7 +93,7 @@ object Freeform {
                         "  if [ -n \"\$id\" ]; then am task resize \$id 0 0 $rw $rh 2>&1 && echo \"UBYD_MAX=\$id\"; break; fi; " +
                         "  sleep 1; " +
                         "done; echo UBYD_FIM", 20000)
-                    val m = Regex("UBYD_MAX=(\\d+)").find(out ?: "")
+                    val m = Regex("UBYD_MAX=(\\d+)").find(out.output)
                     if (m != null) via = "maximizado ${rw}x${rh} (task ${m.groupValues[1]})"
                 } catch (_: Throwable) {}
             }
