@@ -1,7 +1,6 @@
 package com.euler.catalog
 
 import android.content.Context
-import com.euler.catalog.assistant.AppCatalog
 
 /**
  * MODO FREEFORM — BYD Google (DiLink5) — v179.
@@ -19,9 +18,16 @@ import com.euler.catalog.assistant.AppCatalog
  */
 object Freeform {
     private const val WINDOWING_MODE_FREEFORM = 5
-    // nunca colocar em janela: sistema, BYD, nosso app e a infra (microG/Equalizer/Aurora/Taskbar)
-    private val NUNCA = listOf("com.euler.catalog", "com.byd.", "com.android.", "android",
-        "app.revanced.android.gms", "com.jazibkhan.equalizer", "com.aurora.store", "com.farmerbb.taskbar")
+    private const val MARGEM_PCT = 3   // margem (%) em cada lado ao maximizar — não encostar nas bordas
+    // nunca colocar em janela: sistema, launcher, BYD, serviços do Google e a infra
+    // (microG/Equalizer/Aurora/Taskbar). Todo o RESTO que tenha ícone vai para freeform.
+    private val NUNCA = listOf(
+        "com.euler.catalog", "com.byd.", "com.android.", "android",
+        "app.revanced.android.gms", "com.jazibkhan.equalizer", "com.aurora.store", "com.farmerbb.taskbar",
+        "com.google.android.gms", "com.google.android.gsf", "com.google.android.carassistant",
+        "com.google.android.apps.automotive", "com.google.android.packageinstaller",
+        "com.google.android.permissioncontroller", "com.google.android.tts",
+        "com.qualcomm.", "com.quicinc.")
 
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("ubyd_freeform", Context.MODE_PRIVATE)
     /** Ligado por padrão nos carros Google. */
@@ -47,11 +53,11 @@ object Freeform {
         } catch (t: Throwable) { "falhou: ${t.message}" }
     }
 
-    /** É um app da nossa lista (catálogo da loja), instalado e que pode ir para janela? */
+    /** Qualquer app com ícone (launcher), fora da lista de proibidos, pode ir para janela.
+     *  Não é mais restrito ao catálogo da loja: pega também o que o cliente baixou pela loja da
+     *  BYD (ex.: Waze), que também trava em movimento em tela cheia. */
     fun alvo(ctx: Context, pkg: String): Boolean {
         if (pkg.isBlank() || NUNCA.any { pkg == it || pkg.startsWith(it) }) return false
-        val doCatalogo = try { AppCatalog.pacotes().contains(pkg) } catch (_: Throwable) { false }
-        if (!doCatalogo) return false
         return try { ctx.packageManager.getLaunchIntentForPackage(pkg) != null } catch (_: Throwable) { false }
     }
 
@@ -85,16 +91,21 @@ object Freeform {
             //    de verdade (o que traria de volta o bloqueio de vídeo em D).
             var via = "freeform (tamanho padrão)"
             if (w > 0 && h > 0) {
-                val rw = w; val rh = h - 1
+                // margem nos 4 lados: a janela fica GRANDE mas NÃO encosta nas bordas, então o carro
+                // não a confunde com fullscreen e não entra o bloqueio de vídeo em movimento (que
+                // acontecia com apps não-resizable tipo Every Cine quando a janela ia até a borda).
+                val mx = (w * MARGEM_PCT) / 100
+                val my = (h * MARGEM_PCT) / 100
+                val l = mx; val t = my; val r = w - mx; val b = h - my
                 try {
                     val out = AdbShell.run(ctx,
                         "for i in 1 2 3 4; do " +
                         "  id=\$(dumpsys activity activities 2>/dev/null | grep 'Task{' | grep '$pkg' | grep -oE '#[0-9]+' | head -1 | tr -d '#'); " +
-                        "  if [ -n \"\$id\" ]; then am task resize \$id 0 0 $rw $rh 2>&1 && echo \"UBYD_MAX=\$id\"; break; fi; " +
+                        "  if [ -n \"\$id\" ]; then am task resize \$id $l $t $r $b 2>&1 && echo \"UBYD_MAX=\$id\"; break; fi; " +
                         "  sleep 1; " +
                         "done; echo UBYD_FIM", 20000)
                     val m = Regex("UBYD_MAX=(\\d+)").find(out.output)
-                    if (m != null) via = "maximizado ${rw}x${rh} (task ${m.groupValues[1]})"
+                    if (m != null) via = "maximizado ${r - l}x${b - t} (task ${m.groupValues[1]})"
                 } catch (_: Throwable) {}
             }
             logUmaVez(ctx, pkg, via)
