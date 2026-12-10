@@ -953,7 +953,8 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
   el.innerHTML=h;})();
  // Autonomia estimada pelo consumo real dos últimos 50 km rodados (até juntar 50 km, mistura com a do carro)
  var e=b.est;
- setTxt('rngc-'+i,b.range!=null?(b.range+' km'):'—');
+ // Google híbrido: mostra autonomia combinada (rangeTot) + da bateria (range). Senão, só a do carro (range).
+ setTxt('rngc-'+i, b.rangeTot!=null ? ('Combinada '+b.rangeTot+' km'+(b.range!=null?' · Bateria '+b.range+' km':'')) : (b.range!=null?(b.range+' km'):'—'));
  if(e&&e.km!=null){setTxt('rng-'+i,'≈ '+e.km+' km');
   setTxt('rngs-'+i,(e.cons!=null?('Seu consumo médio: '+nb(e.cons,1)+' kWh/100 km · '):'')+(e.base>=50?'últimos 50 km':('ainda aprendendo seu consumo ('+e.base+' de 50 km)')));}
  else{setTxt('rng-'+i,'—');setTxt('rngs-'+i,'Aparece depois que o carro rodar alguns km.');}
@@ -1054,7 +1055,9 @@ function renderTrips(i){var el=$('trips-'+i);if(!el)return;var ts=TRIPS[i]||[];v
    '<div style="display:flex;gap:14px;margin-top:7px;font-size:12px;flex-wrap:wrap">'+
     (t.socUsed!=null&&t.socUsed>0?'<span>🔋 '+nb(t.socUsed,0)+'%</span>':'')+
     (t.kwh!=null?'<span>⚡ '+nb(t.kwh,1)+' kWh</span>':'')+
-    (cons!=null?'<span>📊 '+nb(cons,1)+' kWh/100km</span>':'')+'</div></div>';}
+    (cons!=null?'<span>📊 '+nb(cons,1)+' kWh/100km</span>':'')+
+    (t.litros!=null?'<span>⛽ '+nb(t.litros,2)+' L</span>':'')+
+    (t.kml!=null?'<span>🛣️ '+nb(t.kml,1)+' km/l</span>':'')+'</div></div>';}
  h+=pgr(i,cur,total,'tripPage');
  h+=tripClearBtn(i,selMode);
  el.innerHTML=h;
