@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Upgrade Lab Agenda</title>
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Agenda UL">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="icon" type="image/png" href="/icon-192.png">
+<meta name="theme-color" content="#0a0c10">
+<style>
+:root{color-scheme:dark;--bg:#0a0c10;--bg2:#0e1117;--sf:#141922;--sf2:#1a2029;--bd:#232b38;--bd2:#2d3747;--tx:#e8ecf3;--mu:#8793a6;--fa:#5b6577;--ac:#2bb0a6;--ac2:#146b64;--acbg:#0f2a28;--bl:#5b9cf5;--blbg:#14213a;--am:#f5a623;--ambg:#3a2d0f;--gr:#27c08a;--rd:#ef5350;--rdbg:#331717;--sh:0 10px 30px rgba(0,0,0,.45)}
+*{box-sizing:border-box;min-width:0}html,body{margin:0}
+body{font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:radial-gradient(1200px 600px at 80% -10%,#121a24 0%,var(--bg) 55%) fixed,var(--bg);color:var(--tx);min-height:100vh;-webkit-font-smoothing:antialiased;overflow-x:clip}
+button,input,select,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.hide{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+.mark{width:38px;height:38px;border-radius:10px;background:linear-gradient(145deg,var(--ac),var(--ac2));display:flex;align-items:center;justify-content:center;box-shadow:var(--sh);flex:none}
+.mark svg{width:20px;height:20px}.mark img{width:38px;height:38px;border-radius:10px;display:block}
+#login{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+.lcard{width:100%;max-width:380px;background:var(--sf);border:1px solid var(--bd);border-radius:18px;padding:28px 22px;box-shadow:var(--sh)}
+.lhead{display:flex;gap:12px;align-items:center;margin-bottom:22px}
+.lhead h1{font-size:18px;margin:0;line-height:1.1}.lhead span{font-size:12px;color:var(--mu)}
+.lbl{font-size:12px;color:var(--mu);margin:14px 0 6px;display:block}
+.who{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px}
+.who button{background:var(--sf2);border:1px solid var(--bd);border-radius:12px;padding:10px 8px;display:flex;align-items:center;gap:8px;min-height:48px;text-align:left}
+.who button[aria-pressed=true]{border-color:var(--ac);background:var(--acbg)}
+.who small{display:block;font-size:10.5px;color:var(--mu);line-height:1.2}
+.av{width:28px;height:28px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#06100f;flex:none}
+.in{width:100%;background:var(--bg2);border:1px solid var(--bd2);border-radius:10px;padding:11px 12px;font-size:16px}
+.btn{border:0;border-radius:10px;padding:11px 16px;font-weight:600;min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:7px;text-decoration:none}
+.pri{background:var(--ac);color:#04201d}.ghost{background:var(--sf2);border:1px solid var(--bd2);color:var(--tx)}.dang{background:var(--rdbg);color:var(--rd);border:1px solid #5a2525}
+.full{width:100%;margin-top:18px}
+.lnk{background:none;border:0;color:var(--ac);font-size:13px;padding:10px 0 0;min-height:36px}
+.okbox{background:#0f2e23;color:var(--gr);border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.45;margin-top:4px}
+.hint{font-size:12px;color:var(--mu);margin-top:6px;line-height:1.45}
+.lnote{font-size:12px;color:var(--mu);margin-top:14px;line-height:1.5}
+.err{color:var(--rd);font-size:13px;margin-top:8px;min-height:1em}
+</style>
+<section id="login">
+ <form class="lcard" id="lform">
+  <div class="lhead"><div class="mark"><img src="/icon-192.png" alt=""></div>
+   <div><h1>Upgrade Lab</h1><span>Agenda da equipe · horarios.upgradelab.com.br</span></div></div>
+  <div id="stLogin">
+   <label class="lbl" for="un">Usuário</label>
+   <input class="in" id="un" placeholder="euler, luis, richard, joao ou sara" autocomplete="username" autocapitalize="none">
+   <label class="lbl" for="pw">Senha</label>
+   <input class="in" id="pw" type="password" placeholder="Sua senha" autocomplete="current-password">
+   <button class="lnk" type="button" id="goForgot">Esqueci minha senha</button>
+  </div>
+  <div id="stFirst" class="hide">
+   <div class="okbox" id="firstMsg"></div>
+   <label class="lbl" for="np1">Crie sua senha</label>
+   <input class="in" id="np1" type="password" placeholder="Mínimo 8 caracteres" autocomplete="new-password">
+   <label class="lbl" for="np2">Repita a senha</label>
+   <input class="in" id="np2" type="password" autocomplete="new-password">
+   <label class="lbl" for="nem">E-mail de recuperação</label>
+   <input class="in" id="nem" type="email" inputmode="email" placeholder="seuemail@gmail.com" autocomplete="email">
+   <p class="hint">Se esquecer a senha, um código para criar outra chega nesse e-mail, igual ao painel.</p>
+  </div>
+  <div id="stForgot" class="hide">
+   <div id="fgA"><p class="hint" style="margin-top:0">Digite seu usuário. Enviamos um código para o e-mail de recuperação cadastrado.</p>
+   <label class="lbl" for="fu">Usuário</label>
+   <input class="in" id="fu" autocapitalize="none" autocomplete="username"></div>
+   <div id="fgB" class="hide"><div class="okbox" id="sent"></div>
+   <label class="lbl" for="fc">Código recebido</label>
+   <input class="in" id="fc" inputmode="numeric" autocomplete="one-time-code" placeholder="6 dígitos">
+   <label class="lbl" for="fp1">Senha nova</label>
+   <input class="in" id="fp1" type="password" placeholder="Mínimo 8 caracteres" autocomplete="new-password">
+   <label class="lbl" for="fp2">Repita a senha nova</label>
+   <input class="in" id="fp2" type="password" autocomplete="new-password"></div>
+  </div>
+  <div class="err" id="lerr"></div>
+  <button class="btn pri full" type="submit" id="lbtn">Entrar</button>
+  <button class="btn ghost full hide" type="button" id="lback" style="margin-top:8px">Voltar</button>
+  <p class="lnote" id="lnote">Igual ao painel adm. Euler, Luis e Richard usam o mesmo usuário e senha do painel. João e Sara entram com usuário próprio, aceito só aqui na agenda; no primeiro acesso eles criam a senha.</p>
+ </form>
+</section>
+
+<style>
+#app{max-width:560px;margin:0 auto;padding:0 12px 90px}
+.top{position:sticky;top:0;z-index:20;background:rgba(10,12,16,.92);backdrop-filter:blur(10px);display:flex;align-items:center;gap:10px;padding:12px 2px 10px;margin:0 -12px;padding-inline:12px;border-bottom:1px solid var(--bd)}
+.top h1{font-size:15px;margin:0;line-height:1.1}.top .sub{font-size:11px;color:var(--mu)}
+.live{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--gr);background:#0f2e23;border-radius:99px;padding:4px 10px}
+.live.off{color:var(--am);background:var(--ambg)}.live.off i{background:var(--am)}
+.live i{width:7px;height:7px;border-radius:50%;background:var(--gr);animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.me{background:none;border:0;padding:0;min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center}
+.menu{position:absolute;right:12px;top:62px;background:var(--sf);border:1px solid var(--bd2);border-radius:12px;box-shadow:var(--sh);padding:6px;min-width:210px}
+.menu a,.menu button{display:block;width:100%;text-align:left;background:none;border:0;padding:11px 12px;border-radius:8px;color:var(--tx);text-decoration:none;font-size:14px}
+.menu a:hover,.menu button:hover{background:var(--sf2)}
+.menu .hd{font-size:12px;color:var(--mu);padding:8px 12px 4px}
+.pwa{display:flex;gap:10px;align-items:center;background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:10px 12px;margin-top:12px;font-size:13px;color:var(--mu)}
+.pwa b{color:var(--tx);font-weight:600}.pwa button{margin-left:auto;background:none;border:0;color:var(--mu);min-width:36px;min-height:36px;font-size:18px}
+</style>
+<section id="app" class="hide">
+ <header class="top">
+  <div class="mark"><img src="/icon-192.png" alt=""></div>
+  <div><h1>Agenda</h1><div class="sub" id="clock"></div></div>
+  <div class="live" id="live" title="Atualiza em tempo real para todos"><i></i><span>ao vivo</span></div>
+  <button class="me" id="meBtn" aria-label="Menu do usuário"></button>
+  <div class="menu hide" id="menu"></div>
+ </header>
+ <div class="pwa hide" id="pwa"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#2bb0a6" stroke-width="2" stroke-linecap="round"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M12 8v6M9 11h6"/></svg><span>No celular: <b>Adicionar à tela inicial</b> — vira um ícone da Upgrade Lab e abre sem a barra do navegador.</span><button id="pwaX" aria-label="Fechar">×</button></div>
+
+<style>
+.free{margin-top:14px;background:var(--sf);border:1px solid var(--bd);border-radius:14px;padding:12px}
+.free h2{font-size:13px;color:var(--mu);font-weight:600;margin:0 0 10px;display:flex;justify-content:space-between}
+.frow{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.fp{background:none;border:0;padding:0;display:flex;flex-direction:column;align-items:center;gap:5px;font-size:11.5px;min-height:44px}
+.fp .av{width:38px;height:38px;font-size:15px;position:relative}
+.fp .av::after{content:"";position:absolute;right:-1px;bottom:-1px;width:11px;height:11px;border-radius:50%;border:2px solid var(--sf);background:var(--st)}
+.fp em{font-style:normal;color:var(--mu);font-size:10.5px;text-align:center;line-height:1.2}
+.tabs{display:flex;background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:4px;margin-top:14px;gap:4px}
+.tabs button{flex:1;background:none;border:0;border-radius:9px;padding:9px;min-height:40px;color:var(--mu);font-weight:600;font-size:14px}
+.tabs button[aria-selected=true]{background:var(--sf2);color:var(--tx);box-shadow:inset 0 0 0 1px var(--bd2)}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:11.5px;color:var(--mu);margin:10px 2px 0}
+.legend span{display:flex;align-items:center;gap:5px}.legend i{width:10px;height:10px;border-radius:3px}
+</style>
+ <div class="free"><h2><span>Agora · toque num nome para ver a agenda</span><span id="nowLbl"></span></h2><div class="frow" id="freeRow"></div></div>
+ <div class="legend"><span><i style="background:var(--ac)"></i>Presencial</span><span><i style="background:var(--bl)"></i>Remoto</span><span><i style="background:var(--fa)"></i>Particular</span><span><i style="border:1px dashed var(--bd2)"></i>Livre</span></div>
+
+
+<style>
+.day{padding:6px 10px;font-size:11.5px;color:var(--am);background:var(--ambg);border-radius:8px;font-weight:600;margin-top:4px}
+.perm{margin-top:10px;font-size:12.5px;color:var(--am);background:var(--ambg);border-radius:10px;padding:8px 12px}
+.perm.ok{color:var(--gr);background:#0f2e23}
+.hr{font-size:11px;color:var(--mu);display:flex;flex-direction:column;justify-content:center;line-height:1.25}.hr b{color:var(--tx);font-size:14px;font-weight:600}
+.slot.flash{animation:fl 1.2s 3}@keyframes fl{50%{box-shadow:0 0 0 2px var(--am)}}
+.slot.ro{color:var(--fa);cursor:default}
+.list{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.row{display:grid;grid-template-columns:66px minmax(0,1fr);gap:8px;align-items:stretch}
+.row .hr{border:0;padding:6px 0}
+.slot{border:1px dashed var(--bd2);background:none;border-radius:12px;min-height:52px;padding:10px 12px;text-align:left;color:var(--fa);font-size:13px;display:flex;align-items:center;gap:8px}
+.slot.ev{border-style:solid;border-color:transparent;color:var(--tx);flex-direction:column;align-items:flex-start;gap:3px}
+.slot.ev.p{background:var(--acbg);border-left:3px solid var(--ac)}
+.slot.ev.r{background:var(--blbg);border-left:3px solid var(--bl)}
+.slot.ev.b{background:repeating-linear-gradient(135deg,#1a2029 0 8px,#161b23 8px 16px);border-left:3px solid var(--fa);color:var(--mu)}
+.slot .t1{font-weight:600;font-size:14px;display:flex;gap:8px;align-items:center;width:100%}
+.slot .t1 small{margin-left:auto;font-weight:500;font-size:11px;color:var(--mu)}
+.slot .t2{font-size:12.5px;color:var(--mu)}
+.tag{font-size:10.5px;font-weight:600;border-radius:99px;padding:2px 7px}
+.tag.p{background:#0b3a36;color:#6fe0d6}.tag.r{background:#1b3156;color:#9cc3ff}
+</style>
+ <div id="vPerson"></div>
+</section>
+
+<style>
+.ov{position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:50;display:flex;align-items:flex-end;justify-content:center}
+.sheet{width:100%;max-width:560px;max-height:92vh;overflow-y:auto;background:var(--sf);border:1px solid var(--bd2);border-bottom:0;border-radius:20px 20px 0 0;padding:8px 18px 24px;box-shadow:var(--sh);animation:up .22s ease-out}
+@keyframes up{from{transform:translateY(40px);opacity:0}}
+.grab{width:42px;height:4px;border-radius:2px;background:var(--bd2);margin:4px auto 12px}
+.sheet h2{font-size:18px;margin:0 0 2px}.sheet .when{color:var(--mu);font-size:13px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.seg button{background:var(--bg2);border:1px solid var(--bd2);border-radius:10px;padding:10px 4px;min-height:44px;font-size:13.5px;font-weight:600;color:var(--mu)}
+.seg button[aria-pressed=true]{color:var(--tx)}
+.seg button[data-v=p][aria-pressed=true]{border-color:var(--ac);background:var(--acbg)}
+.seg button[data-v=r][aria-pressed=true]{border-color:var(--bl);background:var(--blbg)}
+.seg button[data-v=b][aria-pressed=true]{border-color:var(--fa);background:var(--sf2)}
+select.in{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--mu) 50%),linear-gradient(135deg,var(--mu) 50%,transparent 50%);background-position:calc(100% - 17px) 50%,calc(100% - 12px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:30px}
+textarea.in{resize:vertical;min-height:70px}
+.locbox{background:var(--bg2);border:1px solid var(--bd2);border-radius:12px;padding:10px;margin-top:6px}
+.locok{display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:8px;color:var(--gr)}
+.locok.warn{color:var(--am)}
+.hint{font-size:12px;color:var(--mu);margin-top:6px;line-height:1.45}
+.acts{display:flex;gap:8px;margin-top:18px;flex-wrap:wrap}.acts .btn{flex:1 1 120px}
+.info{display:flex;flex-direction:column;gap:2px;margin-top:14px}
+.ir{display:flex;gap:12px;padding:10px 0;border-bottom:1px solid var(--bd);align-items:flex-start}
+.ir svg{flex:none;margin-top:2px}.ir div{flex:1}.ir small{display:block;color:var(--mu);font-size:12px}
+.gps{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-top:14px}
+.gps a{background:var(--ac);color:#04201d}.gps a.wz{background:#33ccff;color:#04121a}
+.muted{color:var(--mu);font-size:12px;margin-top:12px}
+#toast{position:fixed;left:50%;bottom:72px;transform:translateX(-50%);z-index:60;background:var(--sf2);border:1px solid var(--bd2);border-left:3px solid var(--am);border-radius:12px;padding:11px 14px;font-size:13.5px;box-shadow:var(--sh);max-width:calc(100% - 24px);width:max-content}
+.demo{position:fixed;right:12px;bottom:12px;z-index:40;background:var(--ambg);color:var(--am);border:1px solid #6b5216;border-radius:99px;padding:10px 14px;font-size:12.5px;font-weight:600;min-height:44px}
+</style>
+<div id="ov" class="ov hide"><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div id="toast" class="hide"></div>
+
+<script>
+{
+const HOUR=3600000;
+let PEOPLE=[],CARS=[],events=[],me=null,myEmail='',personSel=null,menuOpen=false,token=null,ws=null,wsTimer=null,pingT=null,shareText='';
+const $=id=>document.getElementById(id);
+const P=id=>PEOPLE.find(p=>p.id===id)||{id,n:id,c:'#5b6577'};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ic={
+ pin:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-6.1-7-11a7 7 0 0 1 14 0c0 4.9-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/></svg>',
+ car:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 16V11l2-5h10l2 5v5M3 16h18v3H3z"/></svg>',
+ phone:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
+ note:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 4h16v16H4zM8 9h8M8 13h8M8 17h5"/></svg>',
+ wifi:'<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M2 8.8a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r=".8"/></svg>',
+ edit:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L20 8l-4-4L4 16z"/></svg>'};
+
+/* ---------- tempo ---------- */
+const H0=()=>Math.floor(Date.now()/HOUR)*HOUR;
+let h0=H0();
+const hourAt=i=>new Date(h0+i*HOUR);
+const hh=d=>d.getHours()+'h';
+const slotLbl=i=>hh(hourAt(i))+'–'+hh(hourAt(i+1));
+const idxOf=ms=>Math.round((ms-h0)/HOUR);
+const evAt=(who,i)=>{const t=h0+i*HOUR;return events.find(e=>e.who===who&&t>=e.start&&t<e.start+e.dur*HOUR)};
+const avatar=(p,sz)=>`<span class="av" style="background:${p.c}${sz?';width:'+sz+'px;height:'+sz+'px':''}">${esc((p.n||'?')[0])}</span>`;
+const dayBreak=i=>i>0&&hourAt(i).getHours()===0;
+const ago=ms=>{const m=Math.round((Date.now()-ms)/60000);return m<1?'agora mesmo':m<60?'há '+m+' min':m<1440?'há '+Math.round(m/60)+' h':'há '+Math.round(m/1440)+' dias'};
+
+/* ---------- API ---------- */
+async function api(path,body){
+ const r=await fetch(path,{method:body?'POST':'GET',headers:Object.assign({'content-type':'application/json'},token?{Authorization:'Bearer '+token}:{}),body:body?JSON.stringify(body):undefined});
+ const j=await r.json().catch(()=>({error:'Falha de conexão.'}));
+ if(r.status===401&&j.error==='login'){logout(true);throw new Error('login')}
+ return Object.assign({_ok:r.ok},j);
+}
+const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}}};
+
+/* ---------- login ---------- */
+let lstate='login',firstU=null,fgUser=null;
+const setL=st=>{lstate=st;['Login','First','Forgot'].forEach(k=>$('st'+k).classList.toggle('hide',st!==k.toLowerCase()&&!(st==='forgot2'&&k==='Forgot')));
+ $('fgA').classList.toggle('hide',st!=='forgot');$('fgB').classList.toggle('hide',st!=='forgot2');
+ $('lerr').textContent='';$('lbtn').textContent={login:'Entrar',first:'Criar conta e entrar',forgot:'Enviar código',forgot2:'Salvar senha nova'}[st];
+ $('lback').classList.toggle('hide',st==='login');$('lnote').classList.toggle('hide',st!=='login')};
+$('goForgot').onclick=()=>{$('fu').value=$('un').value;setL('forgot')};
+$('lback').onclick=()=>setL('login');
+$('lform').addEventListener('submit',async e=>{e.preventDefault();const err=$('lerr'),btn=$('lbtn');err.style.color='';err.textContent='';btn.disabled=true;
+ try{
+  if(lstate==='login'){
+   const r=await api('/api/login',{user:$('un').value,pass:$('pw').value});
+   if(r.first){firstU=r.user;$('firstMsg').textContent=`Primeiro acesso de ${r.name}. Crie sua senha e cadastre um e-mail de recuperação. Esse login vale só para a agenda.`;setL('first');return}
+   if(!r._ok){err.textContent=r.error||'Usuário ou senha inválidos.';return}
+   $('pw').value='';await start(r.token);return}
+  if(lstate==='first'){
+   if($('np1').value!==$('np2').value){err.textContent='As senhas não são iguais.';return}
+   const r=await api('/api/first',{user:firstU,pass:$('np1').value,email:$('nem').value});
+   if(!r._ok){err.textContent=r.error;return}
+   ['np1','np2','nem','pw'].forEach(i=>$(i).value='');setL('login');await start(r.token);toast('Conta criada. Bem-vindo(a) à agenda!');return}
+  if(lstate==='forgot'){
+   if(!$('fu').value.trim()){err.textContent='Digite o usuário.';return}
+   const r=await api('/api/forgot-request',{user:$('fu').value});
+   if(!r._ok){err.textContent=r.error;return}
+   fgUser=$('fu').value;$('sent').textContent=`Enviamos um código para ${r.hint||'o e-mail cadastrado'}. Ele vale por 24 horas e só pode ser usado uma vez.`;setL('forgot2');return}
+  if(lstate==='forgot2'){
+   if($('fp1').value!==$('fp2').value){err.textContent='As senhas não são iguais.';return}
+   const r=await api('/api/forgot-reset',{user:fgUser,code:$('fc').value,pass:$('fp1').value});
+   if(!r._ok){err.textContent=r.error;return}
+   ['fc','fp1','fp2'].forEach(i=>$(i).value='');$('un').value=fgUser;setL('login');err.style.color='var(--gr)';err.textContent='Senha alterada! Entre com a senha nova.'}
+ }catch(x){if(x.message!=='login')err.textContent='Falha de conexão. Tente de novo.'}
+ finally{btn.disabled=false}
+});
+
+async function start(t){
+ token=t;store.set('agenda_token',t);
+ const r=await api('/api/me');if(!r._ok)throw new Error('me');
+ PEOPLE=r.people;CARS=r.cars;me=P(r.me);myEmail=r.email||'';events=r.events;
+ if(!personSel||!PEOPLE.find(p=>p.id===personSel))personSel=me.id;
+ $('login').classList.add('hide');$('app').classList.remove('hide');
+ h0=H0();render();connect();
+ if(shareText){const s=shareText;shareText='';openForm({who:me.id,s:firstFree(),d:1,k:'p',locRaw:s})}
+}
+function logout(silent){
+ if(!silent&&token)api('/api/logout',{}).catch(()=>{});
+ token=null;me=null;store.set('agenda_token',null);if(ws){try{ws.onclose=null;ws.close()}catch(e){}ws=null}
+ clearTimeout(wsTimer);clearInterval(pingT);close();
+ menuOpen=false;$('menu').classList.add('hide');$('app').classList.add('hide');$('login').classList.remove('hide');setL('login');
+}
+
+/* ---------- tempo real ---------- */
+function setLive(on){$('live').classList.toggle('off',!on);$('live').querySelector('span').textContent=on?'ao vivo':'reconectando'}
+function connect(){
+ if(!token)return;clearTimeout(wsTimer);
+ try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws?t='+encodeURIComponent(token))}catch(e){wsTimer=setTimeout(connect,4000);return}
+ ws.onopen=()=>{setLive(true);clearInterval(pingT);pingT=setInterval(()=>{try{ws.send('ping')}catch(e){}},25000)};
+ ws.onmessage=m=>{if(m.data==='pong')return;let d;try{d=JSON.parse(m.data)}catch(e){return}
+  if(d.t==='snap'){events=d.events;render();if(d.change)announce(d.change)}};
+ ws.onclose=()=>{setLive(false);clearInterval(pingT);if(token)wsTimer=setTimeout(async()=>{try{const r=await api('/api/me');if(r._ok){events=r.events;render()}}catch(e){}connect()},3000)};
+ ws.onerror=()=>{try{ws.close()}catch(e){}};
+}
+function announce(c){
+ const i=idxOf(c.start),p=P(c.who);
+ const what=c.act==='del'?'liberou':c.k==='b'?'marcou um particular em':'marcou';
+ toast(`${p.n} ${what} ${hh(new Date(c.start))}–${hh(new Date(c.start+c.dur*HOUR))}${c.act!=='del'&&c.car?' · '+c.car:''}${c.act!=='del'&&c.k==='p'?' (presencial)':c.act!=='del'&&c.k==='r'?' (remoto)':''}`);
+ if(personSel===c.who){const el=$(`s-${c.who}-${i}`);if(el)el.classList.add('flash')}
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&token){if(!ws||ws.readyState>1)connect();tick()}});
+
+/* ---------- menu ---------- */
+const meBtn=$('meBtn'),menu=$('menu');
+const drawMenu=()=>{menu.innerHTML=`<div class="hd">Conectado como ${esc(me.n)}</div>`+(myEmail?`<div class="hd" style="padding-top:0">E-mail de recuperação: ${esc(myEmail)}</div>`:'')+(me.painel?`<a href="https://painel.upgradelab.com.br" target="_blank" rel="noopener">Abrir painel adm</a>`:`<div class="hd" style="padding-top:2px">Acesso só à agenda</div>`)+`<button type="button" id="logout">Sair</button>`};
+meBtn.addEventListener('click',()=>{menuOpen=!menuOpen;drawMenu();menu.classList.toggle('hide',!menuOpen)});
+menu.addEventListener('click',e=>{if(e.target.id==='logout')logout()});
+$('pwaX').addEventListener('click',()=>{$('pwa').remove();store.set('agenda_pwa_x','1')});
+const standalone=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+if(!standalone&&!store.get('agenda_pwa_x'))$('pwa').classList.remove('hide');
+
+/* ---------- desenho ---------- */
+const canEdit=t=>!!me&&t===me.id;
+const fmtClock=()=>{const d=new Date();return d.toLocaleDateString('pt-BR',{weekday:'short',day:'2-digit',month:'short'})+' · '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})};
+function render(){
+ if(!me)return;
+ meBtn.innerHTML=avatar(me,34);
+ $('clock').textContent=fmtClock();
+ $('nowLbl').textContent=slotLbl(0);
+ $('freeRow').innerHTML=PEOPLE.map(p=>{const e=evAt(p.id,0);let st='var(--gr)',t;
+  if(e){st=e.k==='p'?'var(--ac)':e.k==='r'?'var(--bl)':'var(--fa)';t=(e.k==='b'?'particular':e.k==='p'?'presencial':'remoto')+' até '+hh(new Date(e.start+e.dur*HOUR))}
+  else{let n=0;while(n<24&&!evAt(p.id,n))n++;t=n>=24?'livre 24h':'livre até '+hh(hourAt(n))}
+  return `<button class="fp" data-p="${p.id}" style="--st:${st}${p.id===personSel?';outline:2px solid var(--ac);outline-offset:3px;border-radius:10px':''}">${avatar(p)}<span>${esc(p.n)}${p.id===me.id?' (você)':''}</span><em>${t}</em></button>`}).join('');
+ drawPerson();
+}
+const hrCell=i=>`<div class="hr"${i===0?' style="color:var(--ac)"':''}><b${i===0?' style="color:var(--ac)"':''}>${hh(hourAt(i))}</b>até ${hh(hourAt(i+1))}${i===0?' · agora':''}</div>`;
+function drawPerson(){
+ const ce=canEdit(personSel),p=P(personSel);
+ let h=`<div class="perm ${ce?'ok':''}">${ce?'Sua agenda — toque num horário livre para agendar':'Agenda de '+esc(p.n)+' — só leitura, cada um edita a sua'}</div><div class="list">`;
+ for(let i=0;i<24;i++){
+  if(dayBreak(i))h+=`<div class="day">Amanhã · ${hourAt(i).toLocaleDateString('pt-BR',{weekday:'long',day:'2-digit',month:'2-digit'})}</div>`;
+  const e=evAt(personSel,i),cont=e&&idxOf(e.start)!==i?'continuação':'';
+  let slot;
+  if(!e)slot=ce?`<button class="slot" data-new="${i}">+ Livre — tocar para agendar</button>`:`<div class="slot ro">Livre</div>`;
+  else if(e.k==='b')slot=`<button class="slot ev b" data-ev="${e.id}" id="s-${personSel}-${i}"><span class="t1">Particular<small>${cont}</small></span><span class="t2">${ce&&e.desc?esc(e.desc):'Compromisso particular'}</span></button>`;
+  else slot=`<button class="slot ev ${e.k}" data-ev="${e.id}" id="s-${personSel}-${i}"><span class="t1">${esc(e.cli)} <span class="tag ${e.k}">${e.k==='p'?'Presencial':'Remoto'}</span><small>${cont}</small></span><span class="t2">${esc(e.car||'Carro não informado')}${e.desc?' · '+esc(e.desc):''}</span>${e.k==='p'&&e.loc?`<span class="t2" style="display:flex;gap:5px;align-items:center;color:var(--ac)">${ic.pin}${esc(e.loc.txt||'Localização salva')}</span>`:''}</button>`;
+  h+=`<div class="row">${hrCell(i)}${slot}</div>`}
+ $('vPerson').innerHTML=h+'</div>';
+}
+$('app').addEventListener('click',e=>{
+ const fp=e.target.closest('[data-p]');if(fp){personSel=fp.dataset.p;render();return}
+ const nw=e.target.closest('[data-new]');if(nw){openForm({who:me.id,s:+nw.dataset.new,d:1,k:'p'});return}
+ const ev=e.target.closest('[data-ev]');if(ev){const x=events.find(y=>y.id==ev.dataset.ev);if(x)openDetail(x);return}
+ if(menuOpen&&!e.target.closest('#menu,#meBtn')){menuOpen=false;menu.classList.add('hide')}
+});
+function tick(){const n=H0();if(n!==h0){h0=n;if(token)api('/api/me').then(r=>{if(r._ok){events=r.events;render()}}).catch(()=>{})}render()}
+setInterval(tick,30000);
+
+/* ---------- detalhe e formulário ---------- */
+const ov=$('ov'),sheet=$('sheet');
+function close(){ov.classList.add('hide')}
+ov.addEventListener('click',e=>{if(e.target===ov)close()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')close()});
+const gmaps=l=>'https://www.google.com/maps/dir/?api=1&destination='+(l.lat!=null?l.lat+','+l.lng:encodeURIComponent(l.txt||l.url||''));
+const waze=l=>l.lat!=null?`https://waze.com/ul?ll=${l.lat},${l.lng}&navigate=yes`:'https://waze.com/ul?q='+encodeURIComponent(l.txt||'')+'&navigate=yes';
+const digits=t=>String(t||'').replace(/\D/g,'');
+const wa=t=>{let d=digits(t);if(d.length===10||d.length===11)d='55'+d;return 'https://wa.me/'+d};
+const fone=t=>{const d=digits(t);return d.length===11?`(${d.slice(0,2)}) ${d.slice(2,7)}-${d.slice(7)}`:d.length===10?`(${d.slice(0,2)}) ${d.slice(2,6)}-${d.slice(6)}`:t};
+
+function openDetail(e){
+ const p=P(e.who),by=P(e.by),ce=canEdit(e.who);
+ const range=hh(new Date(e.start))+'–'+hh(new Date(e.start+e.dur*HOUR));
+ let h=`<div class="grab"></div><div style="display:flex;gap:10px;align-items:center">${avatar(p,36)}<div><h2>${e.k==='b'?'Particular':esc(e.cli)}</h2><div class="when">${esc(p.n)} · ${range}${e.k!=='b'?` · <span class="tag ${e.k}">${e.k==='p'?'Presencial':'Remoto'}</span>`:''}</div></div></div><div class="info">`;
+ if(e.k!=='b'){
+  h+=`<div class="ir">${ic.car}<div>${esc(e.car||'—')}<small>Carro</small></div></div>`;
+  if(e.tel)h+=`<div class="ir">${ic.phone}<div><a href="tel:${esc(digits(e.tel))}" style="color:inherit">${esc(fone(e.tel))}</a><small>Contato</small></div><a class="btn ghost" style="min-height:36px;padding:6px 10px" href="${wa(e.tel)}" target="_blank" rel="noopener">WhatsApp</a></div>`;
+ }
+ h+=`<div class="ir">${ic.note}<div>${e.k==='b'&&!ce?'Compromisso particular — detalhes só para o dono da agenda':esc(e.desc)||'—'}<small>Descrição</small></div></div>`;
+ if(e.k==='p'&&e.loc)h+=`<div class="ir">${ic.pin}<div>${esc(e.loc.txt||'Localização')}<small>${e.loc.lat!=null?e.loc.lat.toFixed(5)+', '+e.loc.lng.toFixed(5):'Endereço'}</small></div></div>`;
+ if(e.k==='r')h+=`<div class="ir">${ic.wifi}<div>Atendimento remoto<small>Sem deslocamento, por isso sem GPS</small></div></div>`;
+ h+='</div>';
+ if(e.k==='p'&&e.loc)h+=`<div class="gps"><a class="btn" href="${gmaps(e.loc)}" target="_blank" rel="noopener">${ic.pin} Google Maps</a><a class="btn wz" href="${waze(e.loc)}" target="_blank" rel="noopener">${ic.pin} Waze</a></div>`;
+ h+=`<div class="acts">${ce?'<button class="btn ghost" id="dEdit">Editar</button>':''}<button class="btn ghost" id="dClose">Fechar</button></div><p class="muted">${ic.edit} Última edição por ${esc(by.n)} ${ago(e.updated)}</p>`;
+ sheet.innerHTML=h;ov.classList.remove('hide');
+ $('dClose').onclick=close;
+ if(ce)$('dEdit').onclick=()=>openForm({...e,s:Math.max(0,idxOf(e.start)),d:e.dur});
+}
+function firstFree(){let i=0;while(i<23&&evAt(me.id,i))i++;return i}
+function parseLoc(t){
+ t=(t||'').trim();if(!t)return null;
+ const m=decodeURIComponent(t).match(/(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/)||decodeURIComponent(t).match(/@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/);
+ if(m)return{lat:+m[1],lng:+m[2]};
+ if(/https?:\/\//.test(t))return{link:true};
+ return{addr:true};
+}
+function openForm(e){
+ const isNew=!e.id;const f={cli:'',tel:'',car:'',desc:'',loc:null,...e};
+ const opts=Array.from({length:24},(_,i)=>i).map(i=>`<option value="${i}"${i===f.s?' selected':''}>${slotLbl(i)}${hourAt(i).getDate()!==new Date(h0).getDate()?' (amanhã)':''}${evAt(me.id,i)&&!(f.id&&evAt(me.id,i).id===f.id)?' · ocupado':''}</option>`).join('');
+ const groups={BYD:CARS.filter(c=>!/^(Geely|Tiggo|Omoda|Jaecoo)/.test(c)),Geely:CARS.filter(c=>/^Geely/.test(c)),Chery:CARS.filter(c=>/^(Tiggo|Omoda|Jaecoo)/.test(c))};
+ const carOpts=`<option value=""${f.car?'':' selected'}>Escolha o carro</option>`+Object.entries(groups).map(([g,l])=>`<optgroup label="${g}">${l.map(c=>`<option${c===f.car?' selected':''}>${esc(c)}</option>`).join('')}</optgroup>`).join('');
+ const locTxt=f.locRaw!=null?f.locRaw:f.loc?(f.loc.url||(f.loc.lat!=null?f.loc.lat+', '+f.loc.lng:f.loc.txt)):'';
+ sheet.innerHTML=`<div class="grab"></div><h2>${isNew?'Novo horário':'Editar horário'}</h2><div class="when">Na sua agenda · todos veem na hora</div>
+ <form id="ff">
+ <div class="two"><div><label class="lbl" for="fS">Horário</label><select class="in" id="fS">${opts}</select></div>
+ <div><label class="lbl" for="fD">Duração</label><select class="in" id="fD">${[1,2,3,4].map(d=>`<option value="${d}"${d===f.d?' selected':''}>${d} h</option>`).join('')}</select></div></div>
+ <span class="lbl">Tipo</span><div class="seg" id="fK"><button type="button" data-v="p">Presencial</button><button type="button" data-v="r">Remoto</button><button type="button" data-v="b">Particular</button></div>
+ <div id="cliBox">
+  <label class="lbl" for="fCli">Cliente</label><input class="in" id="fCli" value="${esc(f.cli)}" placeholder="Nome do cliente" maxlength="80">
+  <div class="two"><div><label class="lbl" for="fTel">Contato</label><input class="in" id="fTel" type="tel" inputmode="tel" value="${esc(f.tel)}" placeholder="(11) 90000-0000"></div>
+  <div><label class="lbl" for="fCar">Carro</label><select class="in" id="fCar">${carOpts}</select></div></div>
+ </div>
+ <label class="lbl" for="fDesc">Descrição</label><textarea class="in" id="fDesc" maxlength="500" placeholder="O que será feito (no particular, só você vê)">${esc(f.desc)}</textarea>
+ <div id="locSec"><span class="lbl">Localização (só presencial)</span>
+  <div class="locbox"><textarea class="in" id="fLoc" rows="2" placeholder="Cole aqui a localização do WhatsApp, um link do Maps ou o endereço">${esc(locTxt)}</textarea>
+  <div id="locOut"></div>
+  <p class="hint">No Android, com o atalho instalado: no WhatsApp, abra a localização → Compartilhar → <b>Agenda UL</b>, e esta tela abre já preenchida. No iPhone, copie o link e cole aqui.</p></div>
+ </div>
+ <div class="err" id="fErr"></div>
+ <div class="acts"><button class="btn pri" type="submit" id="fSave">${isNew?'Agendar':'Salvar'}</button>${isNew?'':'<button type="button" class="btn dang" id="fDel">Excluir</button>'}<button type="button" class="btn ghost" id="fCancel">Cancelar</button></div>
+ </form>`;
+ ov.classList.remove('hide');
+ let k=f.k,delArm=false;
+ const sync=()=>{[...$('fK').children].forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===k));$('cliBox').classList.toggle('hide',k==='b');$('locSec').classList.toggle('hide',k!=='p')};
+ const showLoc=()=>{const l=parseLoc($('fLoc').value);$('locOut').innerHTML=!l?'':l.link?`<div class="locok">${ic.pin}<span>Link reconhecido. Ao salvar, o servidor abre o link e guarda as coordenadas.</span></div>`:l.addr?`<div class="locok warn">${ic.pin}<span>Endereço em texto: o GPS procura por ele. A localização do WhatsApp é mais precisa.</span></div>`:`<div class="locok">${ic.pin}<span>Coordenadas lidas: ${l.lat.toFixed(5)}, ${l.lng.toFixed(5)} — o GPS vai direto ao ponto.</span></div>`};
+ sync();showLoc();
+ $('fK').onclick=ev=>{const b=ev.target.closest('button');if(b){k=b.dataset.v;sync()}};
+ $('fLoc').oninput=showLoc;
+ $('fCancel').onclick=close;
+ if(!isNew)$('fDel').onclick=async()=>{
+  if(!delArm){delArm=true;$('fDel').textContent='Tocar de novo para excluir';return}
+  const r=await api('/api/events/delete',{id:f.id}).catch(()=>({_ok:false,error:'Falha de conexão.'}));
+  if(!r._ok){$('fErr').textContent=r.error;return}events=r.events;close();render();toast('Horário excluído')};
+ $('ff').onsubmit=async ev=>{ev.preventDefault();$('fErr').textContent='';
+  const s=+$('fS').value;
+  const body={id:f.id||0,start:h0+s*HOUR,dur:+$('fD').value,k,desc:$('fDesc').value.trim()};
+  if(k!=='b'){body.cli=$('fCli').value.trim();body.tel=$('fTel').value.trim();body.car=$('fCar').value;if(!body.cli){$('fErr').textContent='Coloque o nome do cliente.';return}}
+  if(k==='p')body.loc=$('fLoc').value.trim();
+  $('fSave').disabled=true;$('fSave').textContent='Salvando…';
+  const r=await api('/api/events',body).catch(()=>({_ok:false,error:'Falha de conexão. Tente de novo.'}));
+  $('fSave').disabled=false;$('fSave').textContent=isNew?'Agendar':'Salvar';
+  if(!r._ok){$('fErr').textContent=r.error;return}
+  events=r.events;close();render();toast(`Salvo e enviado para a equipe · ${slotLbl(s).split('–')[0]}–${hh(hourAt(s+body.dur))}`)};
+}
+
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.remove('hide');clearTimeout(tt);tt=setTimeout(()=>t.classList.add('hide'),4000)}
+
+/* ---------- início ---------- */
+if(location.pathname==='/share'){const q=new URLSearchParams(location.search);shareText=[q.get('title'),q.get('text'),q.get('url')].filter(Boolean).join(' ');history.replaceState(null,'','/')}
+if('serviceWorker' in navigator)navigator.serviceWorker.register('/sw.js').catch(()=>{});
+const saved=store.get('agenda_token');
+if(saved)start(saved).catch(()=>{store.set('agenda_token',null);$('login').classList.remove('hide')});
+}
+</script>
+</body></html>

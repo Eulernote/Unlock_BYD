@@ -1,0 +1,33 @@
+# Agenda da equipe (horarios.upgradelab.com.br) — worker SEPARADO do painel.
+# Publicado pelo workflow .github/workflows/agenda.yml (só quando agenda/** muda).
+# Não mexe no euler-catalog: só chama os endpoints de login/recuperação dele pela ligação interna (service binding).
+name = "upgradelab-agenda"
+main = "worker.js"
+compatibility_date = "2024-09-23"
+workers_dev = true
+# Mantém variáveis/segredos criados pelo painel do Cloudflare (ex.: RESEND_API_KEY).
+keep_vars = true
+
+routes = [
+  { pattern = "horarios.upgradelab.com.br", custom_domain = true },
+]
+
+# Login de Euler, Luis e Richard: confere usuário/senha no próprio painel (mesma senha, mesma recuperação).
+[[services]]
+binding = "PAINEL"
+service = "euler-catalog"
+
+# Tudo da agenda (horários, contas de João/Sara, sessões) + tempo real por WebSocket.
+[[durable_objects.bindings]]
+name = "AGENDA"
+class_name = "AgendaHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["AgendaHub"]
+
+# A página fica num .html separado (sem escapes dentro de template literal).
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true
