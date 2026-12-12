@@ -864,6 +864,9 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%) translateY(20px);background:var(--surface2);border:1px solid var(--border2);color:var(--text);padding:12px 18px;border-radius:11px;font-size:13.5px;font-weight:600;opacity:0;pointer-events:none;transition:.25s;box-shadow:var(--shadow);z-index:200;max-width:88vw;text-align:center}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .modal-ov{position:fixed;inset:0;background:rgba(0,0,0,.62);display:flex;align-items:flex-start;justify-content:center;z-index:120;padding:20px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#rm-box:fullscreen{background:#000;display:flex;flex-direction:column;justify-content:center;padding:10px;box-sizing:border-box}
+#rm-box:fullscreen>div:first-child{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+#rm-box:fullscreen #rm-v{max-height:100%;max-width:100%;height:100%}
 .modal{width:100%;max-width:420px;background:var(--surface);border:1px solid var(--border2);border-radius:17px;padding:22px;box-shadow:var(--shadow)}
 .modal.wide{max-width:720px}
 .modal .mtop{display:flex;gap:11px;align-items:flex-start;margin-bottom:14px}
@@ -971,7 +974,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <div style="flex:1"><h3>Acesso remoto</h3><p class="sub" id="rm-sub">Digite o código de 6 dígitos que o cliente gerou no app (Revisão › Serviços avançados › Acesso remoto).</p></div><button class="modal-x" onclick="closeRemote()">✕ Fechar</button></div>
 <div id="rm-form" style="display:flex;gap:8px"><input id="rm-code" inputmode="numeric" maxlength="7" placeholder="000000" style="flex:1;font-size:20px;letter-spacing:6px;text-align:center;padding:10px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text)"><button class="btn btn-approve" style="width:auto;padding:10px 18px" onclick="startRemote()">Iniciar</button></div>
 <div id="rm-st" style="font-size:13px;color:var(--muted);margin:10px 0 8px;min-height:18px"></div>
-<div id="rm-box" style="display:none"><div style="position:relative;background:#000;border-radius:10px;overflow:hidden;touch-action:none"><video id="rm-v" autoplay playsinline muted style="width:100%;max-height:70vh;display:block;object-fit:contain;cursor:pointer;touch-action:none"></video></div>
+<div id="rm-box" style="display:none"><div style="position:relative;background:#000;border-radius:10px;overflow:hidden;touch-action:none"><video id="rm-v" autoplay playsinline muted style="width:100%;max-height:70vh;display:block;object-fit:contain;cursor:pointer;touch-action:none"></video><button onclick="rmFs()" title="Tela cheia" style="position:absolute;top:8px;right:8px;width:38px;height:38px;border:none;border-radius:9px;background:#0009;color:#fff;font-size:17px;cursor:pointer;z-index:3">⛶</button></div>
 <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px"><button class="btn" style="background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="rmKey('back')">◀ Voltar</button><button class="btn" style="background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="rmKey('home')">● Início</button><button class="btn" style="background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="rmKey('recents')">▢ Recentes</button><button class="btn btn-revoke" onclick="stopRemote('Sessão encerrada.')">Encerrar</button></div>
 <div style="display:flex;gap:6px;margin-top:8px"><input id="rm-txt" placeholder="Texto para digitar no campo selecionado" style="flex:1;padding:9px;border-radius:10px;border:1px solid var(--border);background:var(--surface2);color:var(--text)"><button class="btn" style="width:auto;padding:9px 14px;background:var(--surface2);color:var(--text);border:1px solid var(--border)" onclick="rmText()">Digitar</button></div>
 <div style="font-size:11.5px;color:var(--faint);margin-top:6px">Toque = toque · segurar = toque longo · arrastar = deslizar · rodinha do mouse = rolar.</div></div>
@@ -1106,12 +1109,18 @@ function startRemote(){var code=document.getElementById('rm-code').value.replace
   ws.onclose=function(){if(!me.done)stopRemote('Conexão encerrada.');};
  }).catch(function(e){rmSt((e&&e.message)||'Código inválido ou expirado.');});}
 function rmOffer(me,sdp){try{if(me.pc)me.pc.close();}catch(e){}var pc=new RTCPeerConnection({iceServers:me.ice});me.pc=pc;var v=document.getElementById('rm-v');
- pc.ontrack=function(e){var ms=new MediaStream([e.track]);v.srcObject=ms;var p=v.play();if(p&&p.catch)p.catch(function(){});};
- pc.onconnectionstatechange=function(){var s=pc.connectionState;if(s==='connected')rmSt('Conectado · você está controlando a central');else if(s==='failed')rmSt('Não consegui receber a tela nesta rede.');};
+ pc.ontrack=function(e){var ms=new MediaStream([e.track]);v.srcObject=ms;
+  try{e.receiver.jitterBufferTarget=0;}catch(_){}try{e.receiver.playoutDelayHint=0;}catch(_){}
+  var p=v.play();if(p&&p.catch)p.catch(function(){});};
+ pc.onconnectionstatechange=function(){var s=pc.connectionState;if(s==='connected'){rmSt('Conectado · você está controlando a central');rmFs();}else if(s==='failed')rmSt('Não consegui receber a tela nesta rede.');};
  pc.setRemoteDescription({type:'offer',sdp:sdp}).then(function(){return pc.createAnswer();}).then(function(a){return pc.setLocalDescription(a);})
   .then(function(){return new Promise(function(res){if(pc.iceGatheringState==='complete')return res();var t=setTimeout(res,2500);pc.addEventListener('icegatheringstatechange',function(){if(pc.iceGatheringState==='complete'){clearTimeout(t);res();}});});})
   .then(function(){if(me.done)return;me.ws.send(JSON.stringify({t:'ranswer',sdp:pc.localDescription.sdp}));rmSt('Conectando o vídeo…');});}
-function stopRemote(msg){if(RM){RM.done=true;try{RM.ws.send(JSON.stringify({t:'rstop'}));}catch(e){}try{RM.ws.close();}catch(e){}try{if(RM.pc)RM.pc.close();}catch(e){}RM=null;}
+function rmFs(){var el=document.getElementById('rm-box');if(!el||document.fullscreenElement)return;
+ try{if(el.requestFullscreen){var pr=el.requestFullscreen();if(pr&&pr.then)pr.then(function(){try{screen.orientation.lock('landscape').catch(function(){});}catch(e){}}).catch(function(){});}
+  else if(el.webkitRequestFullscreen){el.webkitRequestFullscreen();}}catch(e){}}
+function rmExitFs(){try{if(document.fullscreenElement)document.exitFullscreen();else if(document.webkitFullscreenElement&&document.webkitExitFullscreen)document.webkitExitFullscreen();}catch(e){}}
+function stopRemote(msg){rmExitFs();if(RM){RM.done=true;try{RM.ws.send(JSON.stringify({t:'rstop'}));}catch(e){}try{RM.ws.close();}catch(e){}try{if(RM.pc)RM.pc.close();}catch(e){}RM=null;}
  var v=document.getElementById('rm-v');if(v)v.srcObject=null;document.getElementById('rm-box').style.display='none';document.getElementById('rm-form').style.display='flex';if(msg)rmSt(msg);}
 function rmSend(o){if(RM&&RM.ws&&RM.ws.readyState===1){o.t='rin';RM.ws.send(JSON.stringify(o));}}
 function rmKey(k){rmSend({k:k});}
