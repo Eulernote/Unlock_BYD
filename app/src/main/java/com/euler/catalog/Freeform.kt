@@ -18,7 +18,11 @@ import android.content.Context
  */
 object Freeform {
     private const val WINDOWING_MODE_FREEFORM = 5
-    private const val BORDA_PX = 1   // margem (px) em cada lado ao maximizar (1px = praticamente cheio)
+    // v212: borda. Com 1px a janela ficava do tamanho EXATO da tela e o Song (DiLink5) a tratava como
+    // tela cheia e a chutava pra fora do freeform — o app (ex.: Every Cine) reabria sem freeform e
+    // entrava em loop. Deixando uma margem CLARA em cima e embaixo, o sistema a mantém como janela.
+    private const val BORDA_X = 2    // margem lateral (px)
+    private const val BORDA_Y = 48   // margem em cima e embaixo (px) — o que segura no freeform
     // Fora do freeform SEMPRE (mesmo sendo app de usuário): nosso app, a infra (microG/Equalizer/
     // Aurora/Taskbar), o Waze (projeta no cluster) e o Electro (app de câmera, tem que abrir cheio).
     // O RESTO dos apps de SISTEMA (launcher, Configurações, apps da BYD, serviços do Google) é barrado
@@ -111,7 +115,7 @@ object Freeform {
             // 2) REDIMENSIONA (sempre) a tarefa já aberta — borda de 1px. Não re-lança.
             var via = if (jaConvertido) "freeform (só ajuste)" else "freeform (tamanho padrão)"
             if (tid != null && w > 0 && h > 0) {
-                val l = BORDA_PX; val t = BORDA_PX; val r = w - BORDA_PX; val b = h - BORDA_PX
+                val l = BORDA_X; val t = BORDA_Y; val r = w - BORDA_X; val b = h - BORDA_Y
                 try {
                     val out = AdbShell.run(ctx, "am task resize $tid $l $t $r $b 2>&1 && echo UBYD_MAX=$tid; echo UBYD_FIM", 8000)
                     if (out.output.contains("UBYD_MAX=")) via = "maximizado ${r - l}x${b - t} (task $tid)"
