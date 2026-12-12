@@ -1,0 +1,420 @@
+# Upgrade Lab (ex-Unlock BYD) — Documento de Handoff (v168 → v191)
+
+> **Para o próximo Claude.** Este documento é a base completa para continuar o desenvolvimento do app/painel da **Upgrade Lab** sem errar. Leia **inteiro** antes de tocar em qualquer coisa. Ele cobre: identidade do projeto e constantes imutáveis, arquitetura (branches, pipeline, worker × app), changelog detalhado de cada versão com os desafios e como foram corrigidos na versão seguinte, o deep-dive da câmera BYD (o problema mais importante e atual), a engine de gravação, o painel do cliente/admin, APKs de terceiros analisados, novidades na memória e as pendências.
+>
+> Data do handoff: **08/12/2026**. Versão atual do app: **v191 (versionName 14.58)**. Autor das mudanças: Claude (várias sessões; as recentes em Opus 4.8/5.5).
+
+---
+
+## 0. Contexto do negócio (quem é quem)
+
+- **Empresa/app:** **Upgrade Lab** (nome trocado em **nov/2026**; antes era **Unlock BYD**). O serviço: personalização de multimídias BYD — liberar instalação de apps de terceiros, loja própria, IA de voz offline ("Hey Up"), telemetria, câmeras, gravação, acesso remoto, ativação por painel. Frota de ~110 carros.
+- **Sócios:** **Euler** (quem fala com você aqui; cuida de personalização, painel, ativação), **Luiz** (idem), **João** (vendedor, sem acesso ao painel), **Sara** (marketing/branding — conta Claude separada).
+- **Richard:** amigo que usa o app e tem login no painel, sem vínculo com a empresa (foi quem esqueceu a senha e motivou a recuperação de senha).
+
+### Regra de nome (IMPORTANTE)
+- Ao **falar** com o Euler e ao **nomear o APK entregue no chat**, use **Upgrade Lab** → arquivo `Upgrade_Lab_v<versão>.apk` (ex.: `Upgrade_Lab_v191.apk`).
+- **MAS** no **pipeline/CI/R2/app_version.json** o arquivo **continua `Unlock_BYD.apk`** — é a identidade de auto-atualização/assinatura. **Só o nome entregue no chat mudou.** A troca do nome interno para `Upgrade_Lab.apk` fica para depois de toda a frota estar numa versão Upgrade Lab.
+- A **logo não muda**. O `app_name` em `app/src/main/res/values/strings.xml` é **Upgrade Lab**.
+
+---
+
+## 1. CONSTANTES QUE NUNCA MUDAM (do CLAUDE.md do repo)
+
+**Nunca trocar, sob nenhuma hipótese:**
+- `applicationId` / pacote **`com.euler.catalog`** (identidade do app, Device Owner e ativação).
+- Prefs **`ubyd`**, marcadores **`UBYD_*`**, nomes de tarefas **`ubyd-check*`**.
+- A chave **`app/keystore.jks`** (alias **`ubyd`**, storePassword/keyPassword `ubydstore`). **Sempre assinar com ela**, senão os carros recusam a atualização.
+- Bucket R2 **`unlock-byd`** e o **KV**.
+- Endereço do servidor (**`euler-catalog...workers.dev`**) — só muda com domínio próprio e mantendo o antigo de reserva.
+- O APK no pipeline/R2 continua **`Unlock_BYD.apk`** (CI, `dist/`, R2 em `app/Unlock_BYD.apk` e `app_version.json`).
+
+**Fluxo de nova versão do app:** subir `versionCode`/`versionName` em `app/build.gradle.kts` → **testar em um carro** → só então copiar o APK para `dist/Unlock_BYD.apk` e subir o `versionCode` no `app_version.json` (**isso dispara a auto-atualização em todos os carros** — é passo manual e deliberado).
+
+**Catálogo da loja:** a fonte da verdade é o **`catalog.json` no R2**, editado pela aba **Loja** do painel (backups em `backups/` no R2). O `catalog.json` do repositório ficou congelado só para carros antigos (v12, que ainda leem do GitHub); não é mais enviado ao R2.
+
+**Enviar arquivos ao R2 pelo git:** commit em `r2/<caminho>` na branch **`r2-envio`** (workflow `enviar-r2.yml`).
+
+---
+
+## 2. Arquitetura, branches e pipeline (LEIA COM ATENÇÃO)
+
+O repositório é **`github.com/Eulernote/Unlock_BYD`** (antigo `unlock_byd`; o git avisa que "moved" mas o push funciona). Há uma **separação crucial** entre o código do **app** e o código do **worker/painel**:
+
+### Branches
+| Branch | O que é | Papel |
+|---|---|---|
+| **`assistente-voz`** | **Código do APP (Kotlin)** — v191, tem RecCam, LiveCam, etc. | **Fonte da verdade do APP.** O build de teste sai daqui. |
+| **`main`** | **Código do WORKER/PAINEL** (`worker/worker.js` admin + `worker/cliente.js` cliente). O `app/` no main é **ANTIGO (v29)** e serve só para o build gerar um APK. | **Fonte da verdade do WORKER.** Deploy do painel sai daqui. |
+| `apk-teste` | Branch gerada pelo CI; guarda `Unlock_BYD-teste.apk` (git-reachable). | **De onde você baixa o APK de teste** (ver §2.3). |
+| `apk` | Branch gerada pelo CI no push do main; guarda `Unlock_BYD.apk` (build do main, v29). | Artefato de build; **não** é a produção da frota. |
+| `r2-envio` | Para enviar arquivos ao R2 via `r2/<caminho>` | workflow `enviar-r2.yml` |
+| Outras (`hub-car-power`, `monitor-video`, `pwa-cliente`, `dominio-*`, `v169-*wip`, `migracao-cloudflare`, ...) | WIP/experimentos históricos | Geralmente ignorar |
+
+> ⚠️ **ARMADILHA #1 (a mais perigosa):** O **worker vivo** (`euler-catalog` no Cloudflare) **= `main` do GitHub**, publicado pelo push no `main` via `cloudflare.yml`. **O `worker.js` da branch `assistente-voz` é uma versão ANTIGA, sem câmeras/app do cliente/acesso remoto/recuperação de senha — NUNCA publique o worker a partir da `assistente-voz`.** (Um chat antigo registrou errado que o vivo era publicado direto no Cloudflare; está corrigido: é o `main` do GitHub.)
+
+### 2.1. Workflows (GitHub Actions)
+- **`build-teste.yml`** — dispara no **push para `assistente-voz`** (também `shell-adb-do`, `fix-fifa-gta`). Compila o APK de **teste**, embute os modelos (Vosk PT + voz Razo, baixados de huggingface), e:
+  - sobe artefato `Unlock_BYD-teste`;
+  - faz **commit force** de `Unlock_BYD-teste.apk` na branch **`apk-teste`** (git-reachable);
+  - publica no R2: `unlock-byd/app/Unlock_BYD-teste.apk` + `unlock-byd/app_version_test.json` (`{versionCode, url}`).
+  - **NÃO mexe** no `app_version.json` de produção nem na branch `apk`/`main`. Só os carros marcados como "canal de teste" pegam.
+- **`build.yml`** (nome de exibição **"build-apk"**) — dispara no **push para `main`**. Compila o app do main (v29, antigo) → `Unlock_BYD.apk` → commit na branch `apk`. **NÃO** altera `app_version.json`. **Inofensivo para a frota** (todo push de painel no main dispara isso; a frota só atualiza com bump manual do `app_version.json`).
+- **`cloudflare.yml`** — dispara no **push para `main`**. Publica o worker (`euler-catalog`). **É o deploy do painel.**
+- **`enviar-r2.yml`** — envia `r2/<caminho>` (branch `r2-envio`) para o R2.
+
+### 2.2. Como fazer uma release de verdade na frota (produção)
+1. Testar o APK num carro (canal de teste).
+2. Bump `versionCode`/`versionName` em `app/build.gradle.kts`.
+3. Copiar o APK assinado (mesma `keystore.jks`) para `dist/Unlock_BYD.apk`.
+4. Subir o `versionCode` no `app_version.json`.
+5. Isso dispara a auto-atualização em todos os carros. **É irreversível na prática** — confirme com o Euler.
+
+### 2.3. Como BAIXAR o APK de teste para entregar no chat (IMPORTANTE)
+O download do **artefato** do Actions vai para `*.blob.core.windows.net` (Azure), **que é bloqueado pelo proxy de egress** desta sessão (erro "no rule or network setting allows this host"). **Não contorne.** Em vez disso, pegue da branch `apk-teste` via git (GitHub é liberado):
+```bash
+git fetch origin apk-teste:refs/remotes/origin/apk-teste
+# pega o blob do arquivo:
+BLOB=$(git ls-tree origin/apk-teste --format='%(objectname) %(path)' | awk '/Unlock_BYD-teste.apk/{print $1}')
+git cat-file blob "$BLOB" > /tmp/Upgrade_Lab_vXXX.apk
+```
+Depois entregue com `SendUserFile` como **`Upgrade_Lab_vXXX.apk`**.
+
+### 2.4. Regras de workflow que o Euler estabeleceu (memória/preferências)
+- **Juntar várias mudanças numa única versão** nova (o `versionCode` sobe rápido demais com uma alteração por vez).
+- **Esperar a autorização dele** antes de compilar/lançar uma versão.
+- **Antes de mudar app ou worker, conferir o estado real primeiro** — versão/branch vivo no git, worker vivo, e o que outros chats já fizeram — e partir desse estado, **nunca** da cópia local (há vários chats mexendo no mesmo projeto em paralelo; não sobrescrever trabalho alheio).
+
+### 2.5. Armadilhas operacionais conhecidas
+- **Proxy de egress:** só GitHub e registries (npm/pip) liberados. `curl`/download de outros hosts (incl. Azure blob dos artefatos, huggingface fora do CI) é bloqueado. Nunca desabilite TLS nem `HTTPS_PROXY`.
+- **Auto-mode (classificador de segurança):** pode **bloquear push no `main`** (produção) sem autorização explícita do usuário. Separe push de dev (assistente-voz) de push de produção (main) e só faça o main com "pode fazer" explícito.
+- **Template literal (JS) — bug que já derrubou o painel:** `\'` dentro de uma template string ``` `...` ``` colapsa para `'` **antes** de chegar ao navegador, quebrando `onclick` aninhado. **Nunca** use `\'` em `onclick` dentro de template literal. Use **args numéricos sem aspas** (ex.: `onclick="recGet('+i+','+idx+',0)"`) ou `\\'`. Isso causou o "painel todo preto" na v190 (corrigido no commit `cc4ea26`). Sempre rode `node --check worker/cliente.js` antes de publicar.
+- **GitHub Actions às vezes trava em "queued"** (maven 429, fila zumbi). Resolver com `gh run rerun` ou `gh run cancel` + novo `gh workflow run build-teste.yml --ref assistente-voz`.
+
+---
+
+## 3. Estrutura do código (app)
+
+Pasta `app/src/main/java/com/euler/catalog/`. Arquivos-chave:
+- **`MainActivity.kt`** — UI principal, menu oculto (gatilhos de teste), botões "Atualizar" da loja, aviso de dados móveis.
+- **`MonitorService.kt`** — serviço central: conexão ws com o hub, telemetria, comandos `ctl` (inclui `rec_*`), auto start/stop da gravação, trata `rec_list/recfetch/recack/recstop`.
+- **`LiveCam.kt`** — câmera **ao vivo** (WebRTC) para o painel. Pano/360 (faixa recortada por visão) ou câmera única.
+- **`RecCam.kt`** — **engine de gravação** (object). Pano 2x2 OU 4 câmeras separadas → 1 encoder H.264 → clipes mp4 de 5 min.
+- **`RecordingService.kt`** — foreground service que hospeda o RecCam (`ligar()`/`desligar()`).
+- **`RecXfer.kt`** — lista/transfere os clipes para o painel (base64 em pedaços).
+- **`BydCam.kt`** — **(NOVO v191)** carregador ÚNICO das classes da câmera BYD (resolve o conflito de ClassLoader — ver §5).
+- **`CameraTestActivity.kt`** — "Teste de câmeras" + "Sonda de gravação" (menu oculto); diagnóstico e abertura por id.
+- **`Store.kt`** — prefs (`ubyd`): `recOn`, `recQuality`, `recBudgetGb`/`recBudgetBytes`, etc.
+- **`Vigia.kt`** — sentinela + guardião de 12V (mantém a central acordada com o carro desligado; corta pra proteger a bateria).
+- **`CarCtl.kt`, `Telemetry.kt`, `GoogleScan.kt`, `BydAcProbe.kt`, `BydAutostart.kt`, `BootReceiver.kt`, `Mic.kt`, `FullDiag.kt`** — telemetria/controles do carro (ar, vidros, SOH), modo Google (android.car), diagnósticos, áudio ao vivo, autostart/boot.
+
+Worker: **`worker/worker.js`** (admin/API) e **`worker/cliente.js`** (painel do cliente). Hub: **`worker/hub.js`** (Durable Object que faz o relay carro↔painel).
+
+---
+
+## 4. CHANGELOG DETALHADO v168 → v191
+
+> Formato: **versão (versionName) — o que foi feito · desafio/estado · o que veio depois.** As três linhas de voz (Whisper/Vosk/Razo), telemetria e varreduras vêm de uma fase anterior; da v182 em diante o foco virou **gravação de câmeras**.
+
+- **v168 (14.35)** — Papel de parede pausado em estado limpo (volta ao WallpaperManager padrão, sem diagnóstico no "Aplicar"). Antes (v167/14.34) usava o caminho nativo BYD `android.app.BydWallpaperManager.setBYDWallpaper`.
+
+- **v169 (14.36)** — **Diagnóstico Completo versão Google** + **Varredura completa do veículo** (menu oculto). Começa a fase de suporte ao **DiLink5/Google (Android Automotive)** além do "BYD simples".
+
+- **v170 (14.37)** — Varredura Google tenta o **Device Owner de verdade**: erro exato do Android, usuário headless, Profile Owner testado e desfeito; testa pelo shell tudo que no BYD simples usa Device Owner (permissões com/sem `--user`, segundo plano, instalação silenciosa, esconder apps, acessibilidade, localização). **Desafio:** nos carros Google o Device Owner se comporta diferente.
+
+- **v171 (14.38)** — **Android 14/Google**: `android.car` visível, permissões do Automotive, teste em segundo plano, privacidade de mic/câmera.
+
+- **v172 (14.39)** — **Whisper** nos comandos de voz + voz **Razo** + tratamento de contas/admins que bloqueiam o Device Owner. (Início da linha de reconhecimento de voz com Whisper, somada ao Vosk.)
+
+- **v173 (14.40)** — Whisper mais rápido + atalho Vosk; destino do Waze em frases naturais; voz Razo mais natural (pronúncia de nomes, frases inteiras).
+
+- **v174 (14.41)** — Whisper com **flash attention**, janela menor, tempos por etapa; modelos baixados ficam guardados ("Baixar" e "Ativar" separados). **Desafio:** latência do Whisper no hardware do carro.
+
+- **v175 (14.42)** — **Saúde da bateria (SOH)** pelo shell, igual ao SentryEV (`StatisticDevice.get(1014, STATISTIC_BATTERY_HEALTHY_INDEX)`), cache de 6 h; comando `feat` para descoberta.
+
+- **v176 (14.43)** — **Acesso remoto (BYD simples):** pedido na central, tela ao vivo e toques pelo painel.
+
+- **v177 (14.44)** — Aba **Dispositivos** repaginada + código de sessão do acesso remoto na central.
+
+- **v178 (14.45)** — "Acesso recusado" volta à seleção de veículos; habilita **Sealion**, **Denza B5** (simples), **Jetour T2** (Chery, indisponível); voz Whisper+Vosk combinados e tempos do Whisper fora do texto; **modo revisão devolve todos os apps**; início automático não trava mais na tela.
+
+- **v179 (14.46)** — **Modo Google:** telemetria pela `android.car` (soc/range/soh), permissões `pm grant --user`, **`AVMCamera` com construtor resiliente** (1ª tentativa de lidar com DiLink5 que não tem `AVMCamera(int)`), freeform automático nos apps da loja (dispensa Taskbar), `BootReceiver` `directBootAware`. ⚠️ **Este é o ponto onde nasceu a lógica `instanciarAvm` com lista fixa de construtores** — que se mostraria insuficiente no Mini GL (ver §5).
+
+- **v180 (14.47)** — Bump para incluir **% de gasolina dos híbridos** (simples: `getFuelPercentageValue`; Google: `FUEL_LEVEL`/`INFO_FUEL_CAPACITY`), só quando o carro tem tanque; painel mostra a gasolina.
+
+- **v181 (14.48)** — **Corrige 3 bugs:** (1) ícone do app volta sempre ao sair da revisão (+auto-cura no boot/serviço); (2) reconecta ao servidor quando acorda com a conexão parada (fim do "offline até abrir o app"); (3) re-garante o auto-start do app nos simples. Inclui tempo real carregando/dirigindo/parado + gasolina.
+
+- **v182 (14.49)** — Menu avançado **"Consumo do veículo"** em tempo real (processador, memória, temperatura, armazenamento) — **base para a gravação das câmeras** (medir recursos antes de gravar). (Houve um fix pré-v183: `VehicleStats` com corpo de bloco — `return` não é permitido em expression body.)
+
+- **v183 (14.50)** — **Sonda de gravação** no menu oculto: lista os **codificadores de vídeo** do carro e testa **quantas câmeras AVM abrem simultaneamente** (para montar a gravação das 4). **Rodada primeiro num Dolphin GS.** Esta sonda é a ferramenta de diagnóstico-chave (ver §5.4).
+
+- **v184 (14.51)** — **Gravação carro-ligado (slice 1)** + **botão Atualizar** na loja. `RecCam`: **pano 360 → 2x2 (GL) → H.264 hardware → clipes mp4 de 5 min** no carro. Qualidade base **Econômica**. Armazenamento no limite: **apaga só o clipe mais antigo** ao faltar ~500 MB do teto e **remove a pasta-dia vazia**. `RecordingService` (foreground) + gatilho de teste no menu oculto. Proteção de temperatura (pausa ≥90 °C, retoma <85 °C). **Decisão do Euler:** qualidade base = Econômica; nunca apagar o dia inteiro, só o clipe mais antigo.
+  - *(Fora da numeração: commit "Loja: botão Atualizar por app + aviso de dados móveis" — cada app na loja ganha botão "Atualizar" com confirmação avisando que está em dados móveis.)*
+
+- **v185 (14.52)** — Gravação: **4 câmeras separadas (sem pano)** + pasta visível + erro à mostra. `RecCam` **descobre a fonte**: pano (faixa) OU 4 câmeras separadas (**o Dolphin GS não tem pano**) compostas no 2x2. Grava em **`/Gravações/Carro ligado/<dia>/`** (visível na memória principal; fallback na pasta do app). Preparado para "Carro desligado" (sentinela). **Falha ao iniciar agora aparece** (menu + painel), não é mais engolida. Serviço inicia fora da thread principal. **Resultado:** no **Dolphin GS gravou as 4 câmeras perfeitamente.**
+
+- **v186 (14.53)** — **Varredura completa Denza** + ar/vidros/telemetria pelo shell + toque remoto confirmado. Se o carro nega ao app (Denza e DiLink novos), repete pelo shell (`app_process`); serviço novo de ar `com.byd.ac`; estado do ar pelo shell com cache de 30 s. Acesso remoto: toque pela acessibilidade espera a confirmação do gesto; se cancelado, repete por ADB (`input tap/swipe`).
+
+- **v187 (Modo Técnico)** — Manda os apps para o carro pela **rede local do técnico**: celular do técnico sincroniza a coletânea do R2 (pula jogos >400 MB) e serve os mesmos caminhos do worker (`/catalog.json`, `/f/...`) num servidor local; carro faz "buscar no celular do técnico" (rewrite do endereço do servidor, achando o IP pelo gateway do hotspot, com fallback para o R2). `versionCode` 186→187.
+
+- **v188 (Modo Técnico)** — "Instalar todos que faltam" pergunta **Loja (internet) ou Celular do técnico**; `TecActivity` abre por deep link **`upgradelab://tec`**; painel (worker.js) ganha botão "Modo Técnico" (só vai ao ar com push no main). `versionCode` 187→188.
+
+- **v189 (14.56)** — **Gravação controlada pelo painel do cliente (carro ligado).** `Store.recOn`; `MonitorService` trata `ctl` `rec_on/rec_off/rec_q/rec_gb/rec_get` + auto start/stop do `RecordingService` pela flag (`gravTick` 60s) enquanto o carro está ligado. `RecCam.statusJson` para o painel; **relê qualidade/armazenamento a cada clipe** (mudança no painel vale sem reiniciar).
+
+- **v190 (14.57)** — **Assistir e baixar as gravações pelo painel.** `RecXfer`: lista clipes (`rec_list`) e transfere o `.mp4` em **pedaços base64 de 256 KB** com confirmação por pedaço (`recfetch/recchunk/recack`), via o hub. `MonitorService` trata `rec_list/recfetch/recack/recstop`.
+  - ⚠️ **Desafio grave desta versão (resolvido):** o `cliente.js` usou `\'` dentro de `onclick` em template literal → colapsou e **quebrou todo o JS do painel ("painel todo preto")**. Corrigido no commit **`cc4ea26`** com **args numéricos sem aspas** (`recGet('+i+','+idx+',0)`) + um global `RECCLIPS[i]` que guarda os clipes por índice. Validação: extrair o `<script>`, simular o unescape do template e rodar `new Function`. **Lição:** sempre `node --check` no `cliente.js` e nunca `\'` em template literal.
+
+- **v191 (14.58) — ATUAL** — **Câmera do Dolphin Mini GL (plataforma FissionCluster)** + **1 câmera = tela cheia** + **espaço livre no status**. **Esta é a correção mais importante recente — detalhada na §5.** Resumo:
+  - **`BydCam`** (arquivo novo): carregador **único, cacheado e compartilhado** da câmera BYD, **sem `addDexPath`**.
+  - `LiveCam`, `RecCam` e `CameraTestActivity` passam a usar `BydCam.klass(...)`.
+  - `RecCam`: **1 câmera só** (ex.: Mini GL) grava **em tela cheia**, sem 2x2 com quadrantes pretos.
+  - `RecCam.statusJson`: reporta **`freeMb`/`totalMb`** (espaço livre/total do carro).
+  - `instanciarAvm`: além da lista conhecida, tenta **qualquer construtor declarado** (robustez; na prática o `AVMCamera(int)` existe no Mini GL — o problema real era o ClassLoader).
+  - **GS (DiLink) inalterado** (lá `Class.forName` resolve direto).
+  - Painel (`cliente.js`, no `main`): sob o slider de armazenamento agora mostra **"≈ X h de gravação · livre no carro: Y GB de Z GB"**, atualizando ao arrastar o slider ou trocar a qualidade.
+  - **Status em 08/12 16:4x:** v191 compilada no canal de teste e entregue (`Upgrade_Lab_v191.apk`); painel publicado no main. **Falta o Euler instalar no Mini GL e confirmar** (rodar a sonda; abrir câmera ao vivo; gravar 1–2 min e checar bytes/tela cheia; ver o espaço livre no painel).
+
+---
+
+## 5. DEEP-DIVE: a câmera BYD e o bug do ClassLoader (v191) — LEIA ISTO
+
+### 5.1. O que o cliente relatou (08/12)
+No **Dolphin Mini GL** (versão com **só a câmera traseira**):
+1. A gravação aparece no painel mas os clipes vêm **zerados** (0 s, 0 MB), um a cada 5 min.
+2. O slider de armazenamento não mostrava **espaço livre do carro** nem **duração** que o espaço rende.
+3. **As câmeras não abriam** — view ao vivo dava: `IllegalStateException: não consegui criar a câmera da BYD (nenhum construtor conhecido)`.
+
+### 5.2. Diferença entre os carros (crucial)
+- **Dolphin GS / Dolphin Mini GS:** têm **4 câmeras** (360/pano ou 4 separadas). Gravação funcionou perfeitamente a partir da v185. Base **DiLink** (Google) → `Class.forName("android.hardware.AVMCamera")` resolve **direto no loader do app**.
+- **Dolphin Mini GL:** tem **só a câmera traseira (rvs = id 0)**. Plataforma **FissionCluster** (SDK 29, `ro.product.model = BYD AUTO`, `eng.build.20260801`). A `AVMCamera` **não está no classpath do app**; é preciso carregar o `/system/framework/bmmcamera.jar`.
+
+### 5.3. A causa raiz (confirmada pela sonda)
+A sonda no Mini GL mostrou que o erro **não é construtor** (o `AVMCamera(int)` existe nesse carro). O erro real, em toda tentativa de abrir:
+```
+UnsatisfiedLinkError: Shared library "/system/lib64/libbmmcamera_jni.so"
+already opened by ClassLoader 0x3d7(... zip file "/system/framework/bmmcamera.jar" ...);
+can't open in ClassLoader 0x7a489e69fc(... com.euler.catalog ... base.apk ...)
+```
+**Regra do Android: uma mesma biblioteca nativa (`.so`) só pode ser aberta por UM ClassLoader por processo.** O código tinha **três pontos** carregando o `bmmcamera.jar` **de jeitos diferentes**:
+- `LiveCam.bydClass`: tentava `Class.forName` → depois **`addDexPath`** no loader do app → depois `PathClassLoader` novo.
+- `RecCam.bydClass`: `Class.forName` → **`PathClassLoader` novo a cada chamada**.
+- `CameraTestActivity.bydClass`: `addDexPath` **e** `PathClassLoader`.
+
+No Mini GL, `Class.forName` falha (a classe não está no app), então cada caminho criava um loader diferente. O **primeiro** abria a `.so`; o **segundo** batia de frente → `UnsatisfiedLinkError` → **nenhuma câmera abria**:
+- **view ao vivo** → "não consegui criar a câmera" (o `instanciarAvm` engolia o `UnsatisfiedLinkError` e caía no "nenhum construtor conhecido").
+- **gravação** → o `open(id)` estático chegava a devolver um objeto, então o serviço "ligava" e rotacionava clipe a cada 5 min, **mas nenhum quadro chegava ao encoder** → `.mp4` de **0 byte**.
+
+No **GS funcionava** porque `Class.forName` resolve direto (um loader só, a `.so` pertence a ele).
+
+### 5.4. A correção (v191)
+Arquivo novo **`BydCam.kt`** — carregador único:
+```kotlin
+object BydCam {
+    @Volatile private var shared: ClassLoader? = null
+    private val cache = HashMap<String, Class<*>?>()
+    @Synchronized fun klass(name: String): Class<*>? {
+        if (cache.containsKey(name)) return cache[name]
+        var c: Class<*>? = null
+        try { c = Class.forName(name) } catch (_: Throwable) {}   // DiLink/GS: direto
+        if (c == null) {                                          // FissionCluster/Mini GL
+            val l = shared ?: run {
+                val jar = File("/system/framework/bmmcamera.jar")
+                if (jar.exists()) PathClassLoader(jar.absolutePath, BydCam::class.java.classLoader).also { shared = it } else null
+            }
+            if (l != null) try { c = Class.forName(name, true, l) } catch (_: Throwable) {}
+        }
+        cache[name] = c; return c
+    }
+}
+```
+- `LiveCam.bydClass`, `RecCam.bydClass`, `CameraTestActivity.bydClass` agora são **one-liners** que chamam `BydCam.klass(name)`. **`addDexPath` foi removido de todos** (era o que poluía o loader do app e criava o 2º binding).
+- Assim a `.so` é aberta por **um loader só**, reaproveitado em todo o app → sem conflito. **O GS não muda** (cai no `Class.forName`).
+
+### 5.5. 1 câmera = tela cheia (RecCam)
+No Mini GL só a `rvs`/id 0 abre. Antes, o `RecCam` montava um 2x2 e a única câmera ficava num quadrante com 3 pretos. Agora, em `ligarFontes`, se o modo é "4 câmeras" e **só 1 abriu**, reconstrói os `quads` para **um único quad em tela cheia** (`solo = true`), e `desenhar()` usa `glViewport(0,0,OUT_W,OUT_H)`. (O caminho pano não é afetado — a faixa já traz as 4 visões.)
+
+### 5.6. Espaço livre + duração
+- `RecCam.statusJson` agora inclui `freeMb`/`totalMb` via `StatFs` na pasta de gravação.
+- `cliente.js`: `recEst(i)` calcula a duração = `GB × 8e9 / (bitrate × 3600)` com os bitrates `REC_BPS=[2.5M, 5M, 10M]` (Econômica/Alta/Máxima, iguais ao `RecCam.Qual`). Mostra "≈ X h de gravação · livre no carro: Y GB de Z GB" sob o slider, atualizando no `oninput` do slider e na troca de qualidade (`recActiveQ`). O `ctlres` guarda `RECFREE[i] = {free, total}`.
+
+### 5.7. Dados da sonda do Mini GL (referência)
+- `ro.product.model = BYD AUTO`, `sdk = 29`, `vehicle.config.cam_sort = rvs:0;`, `Number of camera devices: 1`, Device 0 Facing **Back**, preview **722×462** (722x462). `bmmcamera.jar existe: true`. `BmmCameraInfo` e `AVMCamera` **encontradas**. Câmera `rvs = id 0`.
+- **Construtores do `AVMCamera`:** `int` | `int, WatermarkRender` (ou seja, `AVMCamera(int)` **existe**).
+- **Métodos do `AVMCamera`:** `open(int)[static]`, `open(int, WatermarkRender)`, `open()`, `addPreviewSurface(Surface,int)`, `addTexture(SurfaceTexture,int)`, `setTexture(SurfaceTexture,int)`, `setPreviewSurface(Surface,int)`, `setPreviewSize(int,int)`, `startPreview()`, `stopPreview()`, `setMediaCodec(MediaCodec,int)`, `setMediaCodecFps(MediaCodec,int)`, `setPreviewCallback(IPreviewCallback)`, `setEventCallback(IEventCallback)`, `setDisplayOrientation(Surface,int)`, `getPreviewWidth()/Height()`, `isOpen()`, `isPreview()`, `rmTexture`, `rmPreviewSurface`, `enablePreviewCallback(int)`, etc.
+- **Serviços BYD presentes (plano B, se o loader único não bastar):** `bydcameramanager: [android.hardware.IBYDCameraService]`, `bmmcameraserver: [android.hardware.IBMMCamServer]`; pacotes `com.byd.cameramanager`, `com.byd.auto_camera`, `com.byd.bydcamera`. Ou seja, dá para tentar a câmera **via Binder/serviço** (a `.so` fica no processo do servidor, sem conflito) se por algum motivo o carregamento do jar continuar batendo.
+- **Codificadores:** H.264 hardware `OMX.qcom.video.encoder.avc` até 4096×2160 (usado na gravação); também HEVC/VP8/VP9.
+
+### 5.8. O que pedir ao Euler para validar a v191 no Mini GL
+1. Instalar `Upgrade_Lab_v191.apk`.
+2. Rodar a **sonda** (menu oculto → 🎬): as câmeras `id:0..5` devem sair de "não abriu" para abrir (ao menos a `rvs`/id 0); "Abertas AO MESMO TEMPO" > 0.
+3. Abrir a **view ao vivo** — não deve mais dar "nenhum construtor".
+4. Ligar a **gravação**, 1–2 min, checar um clipe: **bytes reais** e imagem da traseira em **tela cheia**.
+5. No painel, conferir o slider: espaço livre do carro + duração estimada.
+
+Se ainda vier "already opened", o próximo passo é ir pela via do **serviço BYD (Binder / `IBYDCameraService` / `IBMMCamServer`)** em vez de carregar o `.jar` no processo do app.
+
+---
+
+## 6. Engine de gravação (RecCam) — detalhes técnicos
+
+- **Fonte:** `descobrirFontes()` — se há **pano** (`PANO_ORDER = [pano_h, pano_l, byd_apa, apa]`, achado por `BmmCameraInfo.getCameraId`), usa 1 faixa recortada em 4 visões (ré 0.00 | esq 0.25 | dir 0.50 | frente 0.75). Senão, abre até **4 câmeras separadas** (tags `front/rear/left/right/rvs/rf/...` + ids crus 0..5) e põe cada uma num quadrante.
+- **GL:** cada fonte vira textura `GL_TEXTURE_EXTERNAL_OES` com `SurfaceTexture`; `desenhar()` compõe o 2x2 (ou tela cheia no modo `solo`) e alimenta o **input surface** do encoder via EGL (`eglPresentationTimeANDROID` + `eglSwapBuffers`).
+- **Encoder/muxer:** `MediaCodec` H.264 (`video/avc`), `MediaMuxer` MPEG-4; **clipes de 5 min** (`SEG_MS`); `FPS=15`; `TILE 720×576`, `OUT 1440×1152`; keyframe a cada 2 s. `abrirSegmento()` **relê** `budget`/`bitrate` do `Store` a cada clipe.
+- **Qualidade (`enum Qual`):** `ECONOMICA 2.5 Mbps` (base), `ALTA 5 Mbps`, `MAXIMA 10 Mbps`.
+- **Armazenamento:** `recRoot(ctx, modo)` → `/Gravações/Carro ligado|desligado/` (visível; fallback na pasta do app). `ensureSpace()`: enquanto `usado + 500MB > budget`, **apaga só o clipe mais antigo** (`clipesOrdenados`) e remove a **pasta-dia** se ficou vazia. **Nunca apaga o dia inteiro.**
+- **Temperatura:** pausa ≥90 °C, retoma <85 °C (lê `/sys/class/thermal`).
+- **Status:** `statusJson(ctx)` → `{on, running, q, gb, clips, mb, freeMb, totalMb, fonte}`.
+- **Transferência (`RecXfer`):** `list(ctx,v,send)` → `{t:reclist, days:[{day, clips:[{f,t,mb}]}]}`; `fetch(ctx,v,rel,send)` → envia `recmeta` + `recchunk` (base64 de 256 KB ≈ 342 KB em base64, abaixo do limite de 1 MiB do Durable Object), com **ack por pedaço** (timeout 30 s) e sanitização de caminho.
+- **Hub (`hub.js`):** o comando `ctl` aceita `rec_*` quando `a.cam`; whitelist `rec_on/rec_off/rec_get`, `rec_q(0-2)`, `rec_gb(1-512)`; relay de `rec_list/recfetch/recack/recstop` para o carro (com `v=a.vid`).
+- **Controle (`MonitorService`):** `runCtl` casos `rec_get/rec_on/rec_off/rec_q/rec_gb`; `aplicaGravacao()` liga/desliga o `RecordingService` conforme `Store.recOn`; `gravTick` (60 s) enquanto o carro está ligado.
+
+---
+
+## 7. Painel do cliente (`cliente.js`) e admin (`worker.js`)
+
+- **Câmeras no painel do cliente:** aba "Câmeras" com "Ver ao vivo" (WebRTC via hub), "Ouvir o carro" (mic), e o bloco **Gravações**: checkbox "Gravar com o carro ligado", pills de qualidade (Econômica/Alta/Máxima), slider de armazenamento (2–128 GB) **com espaço livre + duração estimada (v191)**, lista "Clipes gravados" com **Atualizar**, play (▶) e download por clipe. Globais `RECX`, `RECCLIPS`, `RECQ`, `RECFREE`, `REC_BPS`. Funções: `recRefresh/recToggle/recQ/recGb/recGbLbl/recEst/recLoadList/recRenderList/recGet/recAssemble/recModal`.
+- **Recuperação de senha (admin e cliente):** via **Resend** (e-mail). `worker.js`: `ADMIN_EMAILS` (euler: eulerfilhogontijodamata@gmail.com; luis: luisvinicius.carmo@gmail.com; richard: richardfeijojpa@icloud.com), `sendMail(env,to,subject,html)` (`MAIL_FROM` default `Upgrade Lab <nao-responda@upgradelab.com.br>`), `maskEmail()`, endpoints `/api/forgot-request|forgot-verify|forgot-set` (código de 6 dígitos, token `rt` por `hmacHex`, TTL 24h, 5 tentativas), `/api/change-pass` (autenticado). UI "Esqueci minha senha". Cliente: `/c` pair exige e-mail (`isEmail`), `/c reset-request` manda o código por e-mail (não aparece no painel). **Secret `RESEND_API_KEY` + var `MAIL_FROM`** no Worker; domínio verificado (SPF/DKIM no Cloudflare). **Confirmado funcionando** (Euler recebeu código). *(Pegadinha já resolvida: o secret foi criado com nome errado `resen_api_key`; Cloudflare não renomeia — recriar como `RESEND_API_KEY` e apagar o errado.)*
+- **Modo Técnico no admin:** botão que abre o app no celular do técnico via `upgradelab://tec`.
+- **PWA:** o service worker do painel do cliente é **network-first**; `/c` é servido com `cache-control: no-cache`. Mesmo assim, após um deploy, um reload pega a versão nova (se o cliente vir versão velha, é cache do SW — pedir para reabrir).
+
+---
+
+## 8. APKs de terceiros analisados (esta fase)
+
+Subidos ao R2 (via `r2-envio`) e adicionados ao catálogo (aba Loja):
+- **Velo Play 1.5.0** — nova versão.
+- **EverCine 1.0.3** — **duas** builds: uma **TV** e uma **Celular**. ⚠️ Estão **assinadas com certificados diferentes** (TV `CN=AF`, Celular `CN=JK`) — é normal (pacotes diferentes `.tv`/`.mob`), mas **atenção a mismatch de assinatura** se um dia virarem o "mesmo" app (uma atualização só instala sobre a outra se a assinatura bater).
+- Também nesta fase: **botão "Atualizar" por app na loja** + **aviso de dados móveis** (confirmação antes de baixar em 4G), para o cliente forçar atualização mesmo quando o carro não sobe sozinho.
+
+---
+
+## 9. Memória (o que já está salvo para você)
+
+Arquivos de memória relevantes (conta do Euler):
+- **`/profile.md`** — Euler, sócio da **Upgrade Lab (ex-Unlock BYD)**; sócios Euler/Luiz/João/Sara; Richard (amigo com login). *(Atualizado nesta sessão para o nome Upgrade Lab.)*
+- **`/preferences.md`** — (1) **nome do APK no chat = `Upgrade_Lab_v<versão>.apk`** (pipeline continua `Unlock_BYD.apk`); (2) juntar mudanças numa versão só + esperar autorização para compilar/lançar; (3) conferir o estado real (git/worker/outros chats) antes de mexer, nunca partir da cópia local; (4) **worker vivo = `main` do GitHub; nunca publicar o worker da `assistente-voz`**.
+- **`/areas/unlock-byd-app.md`** — app/loja Upgrade Lab, painel, Hey Up, sócios. (Aliases: Unlock BYD, Upgrade Lab, euler-catalog, Hey Up…)
+- **`/areas/byd-apps-terceiros.md`** — instalação de apps de terceiros via ADB/shell em multimídias (BYD, Jaecoo 7, Haval H6), bloqueios, Shizuku/Aurora Store.
+
+> Se você está em **outra conta Claude**, essa memória **não vai junto** (memória é por conta). Este documento é o substituto. O Euler pode pedir para você resalvar as preferências-chave na memória da nova conta.
+
+---
+
+## 10. PENDÊNCIAS / PRÓXIMOS PASSOS
+
+1. **Validar a v191 no Dolphin Mini GL** (ver §5.8). Se a câmera abrir, os 4 problemas caem juntos. Se persistir "already opened", ir pela via do **serviço BYD (Binder)**.
+2. **Slice C — Sentinela (gravação com o carro desligado).** Já discutido, **aguardando decisão do Euler** entre:
+   - **Opção 1 (recomendada):** por **evento/movimento** (clipe curto com alguns segundos antes/depois; padrão dashcam-sentinela; muito menos bateria/memória).
+   - **Opção 2:** contínuo com o carro desligado (gasta muito 12V/memória).
+   - Em qualquer caso: grava em `/Gravações/Carro desligado/`, aparece em aba separada no painel, e é **limitado pelo guardião de 12V existente** (`Vigia.kt`): **avisa em 12,8 V, solta a central (dorme) em 12,6 V por 10 min; rearma em 12,9 V + tração ≥6%**. Ou seja, o sentinela só grava enquanto a vigia mantém a central acordada; quando a 12V baixa, a central dorme e a gravação para junto — **a proteção de bateria já existe**. Mostrar aviso "para segurança da bateria do carro" + "ver mesmo assim".
+3. **Refinos da gravação (slice B):** download de **câmera individual** (hoje o download é o 2x2 composto — recortar um quadrante); **playback progressivo** (hoje baixa o clipe inteiro antes de tocar).
+4. Eventual **troca do nome interno** do APK para `Upgrade_Lab.apk` (só depois de toda a frota estar em versão Upgrade Lab).
+
+---
+
+## 11. Checklist rápido antes de compilar/publicar
+
+- [ ] Conferir o **estado vivo** no git (branch `assistente-voz` para app, `main` para worker) — nunca partir da cópia local sem checar.
+- [ ] **Juntar** as mudanças numa versão só; **pedir autorização** ao Euler antes de compilar/lançar.
+- [ ] App: bump `versionCode`/`versionName` em `app/build.gradle.kts`.
+- [ ] Worker: `node --check worker/cliente.js` (e `worker.js`); **nenhum `\'` em template literal**.
+- [ ] Assinar sempre com `app/keystore.jks` (alias `ubyd`).
+- [ ] Push `assistente-voz` → dispara build de teste → baixar APK da branch **`apk-teste`** (Azure bloqueado) → entregar como `Upgrade_Lab_vXXX.apk`.
+- [ ] Push `main` → dispara `cloudflare.yml` (deploy do painel). **Nunca** publicar o worker da `assistente-voz`.
+- [ ] Nunca tocar: `com.euler.catalog`, prefs `ubyd`, `UBYD_*`, `ubyd-check*`, `keystore.jks`, bucket `unlock-byd`, KV, endereço do servidor.
+- [ ] Produção da frota (`dist/Unlock_BYD.apk` + bump do `app_version.json`) **só após testar no carro e confirmar com o Euler**.
+
+---
+
+*Fim do handoff original (v168→v191). A CONTINUAÇÃO abaixo é mantida viva pelos chats.*
+
+---
+---
+
+# CONTINUAÇÃO — v192 → v213 (memória compartilhada entre chats)
+
+> **Este arquivo agora vive no git em `origin/main:Upgrade_Lab_Handoff_v168-v191.md`** e é a **memória compartilhada** entre os chats do Claude neste projeto. **Protocolo:** (1) leia tudo antes de mexer; (2) confira o estado vivo no git; (3) a cada mudança, **atualize esta continuação na mesma leva e dê push em `main`** (push no main só redeploya o worker, inofensivo); (4) não reescreva por cima — acrescente entradas e só corrija linha factualmente errada; (5) separe push de dev (`assistente-voz`) de push de produção. Há ponteiro no `CLAUDE.md`.
+>
+> Última atualização: **12/12/2026**, Opus 4.8. (As regras, constantes, arquitetura, pipeline e armadilhas das §1–§3 e §11 acima continuam valendo — não repito aqui.)
+
+## A. CHANGELOG v192 → v213 (sucessos e falhas)
+> v192–v201 não foram documentadas neste handoff (feitas em outras sessões); consultar `git log` da `assistente-voz` se precisar. O que segue é o que está consolidado.
+
+- **v202–v206 (freeform Google)** — Apps da loja abrem **maximizados em janela (freeform)** nos carros Google (tela cheia trava em movimento). Corrigido loop (converte p/ freeform **1x por tarefa** + `am task resize`, sem relançar); Every Cine entra como alvo (checagem por **flag de sistema**, não prefixo); **equalizador** inicia no boot (pisca 1x); **guardião faz rebind no boot** (senão o freeform morria após reboot). — **OK no carro.**
+- **v207–v209 (câmeras Song/DiLink5)** — Escada de factories AVMCamera + diagnósticos de câmera no menu oculto. — **AVM inacessível nesse carro** (getCameraNumbers=0, Camera2 escondida, EVS pede permissão de assinatura). Caminho real = Camera1/EVS (adiado). Descoberto que o app **Electro** (br.com.rory.electro) acessa por `android.hardware.Camera` (Camera1) + `android.permission.CAMERA`.
+- **v211 (14.78)** — Botão "Diagnóstico do guardião → painel" no menu oculto.
+- **Waze (loja)** — Não baixava/instalava. Arquivo R2 corrompido → reenviado; bundle min_api 32 falhava em Android 10/11 → enviado bundle **min_api 29** (`apps/Waze.xapk`, ~90MB). **Aguardando confirmação de instalação na frota.**
+- **Device Owner (Chery/Jetour)** — `dpm set-device-owner` funcionou no **Jetour T2**. JConfig (SOP6) falha no **Jaecoo 5** (`com.android.shell not found`) → instalar por `adb install -r -g` e setar DO. DesaySV: ADB-TCP instável (SELinux bloqueia `persist.adb.tcp.port`; chave adb do app não autorizada) → shell local falha; rota é API android.car + shell só na oficina.
+- **v212 (14.79) — EMERGÊNCIA, ❌ NÃO FUNCIONOU** — Every Cine no **Song Google** entra em freeform tela cheia e o sistema o chuta pra fora do freeform (reabre sem freeform → loop, não abre). Hipótese: janela com borda 1px = tamanho exato da tela → tratada como fullscreen. Mudança: borda **2px lateral, 48px cima/baixo** (`Freeform.kt` BORDA_X/BORDA_Y). **Euler testou: continua quebrado.** Vai mandar mais diagnósticos. **PENDENTE #1.**
+- **v213 (14.80)** — **Lote Geely EX2** (seção C) + **fps do acesso remoto** (`RemoteScreen.kt`: captura 30fps, 4Mbps, `MAINTAIN_FRAMERATE`; antes 15fps/2.5Mbps/MAINTAIN_RESOLUTION — o vídeo chegava travado no notebook porque o carro ENVIAVA assim). **Buildado como teste; NÃO testado no carro.** Tudo OFF por padrão; frota BYD intacta.
+
+### Acesso remoto (worker) — DEPLOYADO (`main`, commit base `cfc4e3b`)
+`worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
+
+## B. ESTADO ATUAL (vivo no git)
+- `assistente-voz` HEAD = **v213 (14.80)** (lote Geely). Build de teste em `apk-teste`.
+- `main` HEAD = acesso remoto + **este handoff**.
+- **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
+
+## C. GEELY EX2 (grupo `geely`) — NOVA PLATAFORMA + o que o v213 fez
+**ECARX/Flyme (Meizu), MediaTek, Android 9 (API 28), modelo IHU629G, user 0. SEM BYDAuto** (todo `android.hardware.bydauto.*` = ClassNotFound). O app detectava errado como DILINK3 e mandava tudo pelo caminho BYD (morto). Caminho que funciona = **`android.car` CarPropertyManager** + **shell root local**. Device Owner seta normal.
+- **Funciona (diagnóstico do carro do Daniel, 12/12):** telemetria (soc, autonomia 302km, odômetro 3709km, velocidade, temp, VIN, combustível), ar on/off (`HVAC_POWER_ON` área 0), vidros (`WINDOW_MOVE` área 0x10), shell root, DO, wallpaper, mic, GPS.
+- **Parcial/incerto:** trava (`DOOR_LOCK` aceita, leitura null); temperatura (`HVAC_TEMPERATURE_SET` areaId errado 0x31/0x0); câmeras (AVMCamera ausente, Camera2=0, HAL=0 → só via EVS/ECARX).
+- **Não dá:** cluster (APIs ECARX/DesaySV inacessíveis).
+
+**v213 implementou (itens 1–10 aprovados pelo Euler), tudo OFF por padrão:**
+1. `Store.isGeely`/`isAndroidCar` + chaves de config.
+2. `Telemetry.kt`: grupo geely → `Telemetry5`.
+3/10. **`CarGeely.kt`** (NOVO): ar/vidros/trava via CarPropertyManager (reflexão) + `crackWindows(ms)`. Ligado em `AdbShell.carCtl` e `MonitorService.vidros` quando `isGeely`.
+5/4/6. **Tela "Configurações do carro"** (`MainActivity.showCarSettings`, botão abaixo de "Esconder barras"): **botões flutuantes** (`NavFloaterService` NOVO — overlay arrastável; "nav"=Voltar/Início/Recentes via `AutostartService.performGlobalAction`, "close"=Home+`am kill-all`); **janela acompanha a porta** (toggle + regulagem Pouca/Média/Muita = 500/900/1500 ms + Testar); **câmera ao ligar a seta** (toggle). `DoorWatcher.kt` (NOVO): poll 350ms de `DOOR_POS`→fresta e `TURN_SIGNAL_STATE`→`CarCamera.openRear`. `CarCamera.kt` (NOVO): `com.ecarx.parking/.MainAvmActivity` + PiP DualDashcam.
+7. Keep-alive: no boot (android.car) `persist.launcher.app_monitor_disabled 1`.
+8. Loja: `extractSplits` filtra splits por **ABI + densidade** (fallback mantém todos) — conserta instalações tipo Waze.
+9. **`GeelyDiag.kt`** (NOVO): botão "🚗 Diagnóstico Geely" no menu oculto → painel; sonda IDs/áreas android.car + caminho de câmera.
+- Serviços novos no Manifest: `NavFloaterService`, `DoorWatcher`.
+- **Áreas de temp/vidro e caminho de câmera são CHUTES** — confirmar com o Diagnóstico Geely (seção E) e ajustar `CarGeely.kt`/`CarCamera.kt`.
+
+## D. PENDÊNCIAS / NÃO TESTADO
+1. **Every Cine/freeform no Song — NÃO RESOLVIDO** (v212 não adiantou). Euler manda mais diagnósticos. Investigar: app relança ao redimensionar? `resizeableActivity=false`/`singleTask`? Testar sem o `am start` de conversão (só `am task resize`); ver logcat do WindowManager quando sai do freeform.
+2. **v213 (Geely) não testado no carro.** Ao testar, rodar o Diagnóstico Geely primeiro.
+3. **Áreas/valores Geely a confirmar** (temp, vidro, câmera) — via Diagnóstico Geely.
+4. **Waze**: confirmar instalação na frota (bundle min_api 29).
+5. **Material que o Euler vai mandar**: mais diagnósticos do Song; pedidos do **Taskbar**; coisas do **MestreBYD**; "muitas informações de um app" capturado — ver seção F.
+6. **Item 11** (garimpo profundo do Sapo) — seção G.
+
+## E. DIAGNÓSTICO GEELY — PRÓXIMO CHAT RODA NO CARRO
+**Por quê:** o controle do Geely foi escrito com **chutes** de áreas/valores do `android.car` (sem o carro não dá pra saber a área certa do `HVAC_TEMPERATURE_SET`, o valor/área do `WINDOW_MOVE`, nem se a câmera abre por `com.ecarx.parking`). O botão **"🚗 Diagnóstico Geely"** (menu oculto, v213) lê — sem acionar — IDs, **áreas** (`getCarPropertyConfig.getAreaIds`) e valores atuais, e checa o app de câmera ECARX. Com o resultado, ajustar `CarGeely.kt` (áreas) e `CarCamera.kt` (caminho). **Deixado para o próximo chat, com o carro na mão.**
+
+(cole aqui o resultado do Diagnóstico Geely)
+
+## F. APPS DE TERCEIROS — ANÁLISE
+### F.1 Sapo = `com.ex.auto` (JÁ ANALISADO — desbloqueio dos Geely/ECARX)
+Desbloqueio liga ADB-TCP (`persist.adb.tcp.port` no `persistent_properties`) e pré-instala o Sapo como **`sharedUserId=android.uid.system`** (injeção no `packages.xml`) → roda como system. Fala com o carro por **SDK ECARX** (`com.ecarx.eas.sdk.ECarXApiClient`/`IEASFrameworkService`/`com.ecarx.sdk.openapi`) **+ `android.car`**. v2.19.78, vCode 674, minSdk 28. Mecanismos (decompile androguard):
+- **Câmera:** EVS + `com.ecarx.parking/.MainAvmActivity` + PiP (`RearCamPipService`, broadcasts `br.com.central.dualdashcam.action.SHOW/HIDE_REAR_PIP`), overlays `/data/local/tmp/rvc_overlay`, assets `/system/etc/automotive/evsapp/rvc/`. Dispara por **seta** (lê prop), **ré**, **4 dedos**.
+- **"Janela acompanha a porta"** (chaves `window_driver_on_door`/`window_opposite_on_door`): escuta `DOOR_POS` → `setProperty` no vidro. (Replicado no DoorWatcher/CarGeely.)
+- **Navegação:** floaters `SYSTEM_ALERT_WINDOW` + `input keyevent` + `getRunningTasks`/`removeTask`/`am force-stop`. (Replicado no NavFloaterService.)
+- **Instalador multi-split:** filtra por ABI + densidade, fallback mantém todos. (Replicado no `extractSplits`.)
+- **Keep-alive:** `persist.launcher.app_monitor_disabled 1`. (Replicado.)
+- **HVAC/drive mode/regen/ventoinha:** widgets + `recircGuard` via CarPropertyManager + EAS (NÃO replicado → item 11).
+- **"Otimização de vídeo":** mecanismo NÃO achado no dex (só decoder do cast ExSapoCast); rótulo está no `resources.arsc` (item 11).
+- Permissões (roda como system): CONTROL_CAR_DOORS/WINDOWS, CAR_HVAC, DEVICE_POWER, REBOOT, CHANGE_COMPONENT_ENABLED_STATE, MEDIA_CONTENT_CONTROL, NETWORK_SETTINGS, TETHER_PRIVILEGED, REAL_GET_TASKS.
+- Outros: carlock som custom (bind-mount wav), AVAS, ConnAdaptor/GeelyAutoKeyServer (bind-mount sobre /system), captive-portal/DNS, HVAC digital (troca sysui.apk), ModoOficina, ExSapoCast.
+- **Nós temos shell root nesses carros → dá pra reproduzir o que o Sapo faz como system, pelos mesmos comandos/APIs.**
+- Zip do Sapo (`desbloqueio-sapo-ex2.zip`) ficou no workspace de um chat anterior (não no git); se precisar, Euler reenvia.
+
+### F.2 Taskbar — A ANALISAR (Euler vai mandar pedidos/material)
+(colar aqui)
+### F.3 MestreBYD — A ANALISAR (coisas interessantes)
+(colar aqui)
+### F.4 Outro app capturado — A ANALISAR ("muitas informações")
+(colar aqui)
+> Descompilar: `pip install --break-system-packages androguard` (PyPI liberado; Java disponível). `strings` no `classes.dex` ajuda num 1º olhar; rótulos PT ficam no `resources.arsc`. Se der, `jadx` (Java) dá o decompilado completo.
+
+## G. ITEM 11 — GARIMPO PROFUNDO DO SAPO (próximo chat)
+**Por que queremos:** o Sapo faz nesses carros ECARX/Geely tudo o que queremos (câmera, vidro, HVAC avançado, drive mode, otimização de vídeo). Ele roda como system, mas **nós temos shell root**, então dá pra reproduzir pelos mesmos comandos/APIs. Garimpar o resto dá o **caminho exato** de cada recurso sem tentativa-e-erro no carro. Extrair: mecanismo da **"otimização de vídeo"**; uso do **SDK EAS** para **drive mode/regen/programas de ventoinha** e as **áreas certas** de HVAC; **som de trava** e **AVAS**; e os **prop IDs/áreas exatos** (copiar direto pro `CarGeely.kt`). É extenso → chat dedicado, com o material do Sapo em mãos.
+
+## H. ARQUIVOS NOVOS/MEXIDOS no v213
+Novos: `CarGeely.kt`, `NavFloaterService.kt`, `DoorWatcher.kt`, `CarCamera.kt`, `GeelyDiag.kt`. Mexidos: `Store.kt`, `Telemetry.kt`, `AdbShell.kt`, `MonitorService.kt`, `MainActivity.kt` (showCarSettings + botão + Diagnóstico Geely + filtro de splits), `AndroidManifest.xml`, `RemoteScreen.kt`, `app/build.gradle.kts`. Worker (já no ar): `worker/worker.js` (viewer remoto: fullscreen + jitterBuffer).
+
+---
+
+*Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
