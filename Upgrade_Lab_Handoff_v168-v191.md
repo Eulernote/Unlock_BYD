@@ -417,4 +417,60 @@ Novos: `CarGeely.kt`, `NavFloaterService.kt`, `DoorWatcher.kt`, `CarCamera.kt`, 
 
 ---
 
+## I. ITEM 11 — GARIMPO PROFUNDO DO SAPO (CONCLUÍDO — 12/12, Opus 4.8)
+
+> Decompilado o `com.ex.auto` v2.19.78 (vCode 674) do `desbloqueio-sapo-ex2.zip` (jadx bloqueado pelo auto-mode; usei **androguard** do PyPI). Abaixo os **prop IDs, áreas e caminhos exatos** para copiar no `CarGeely.kt`/`CarCamera.kt`/`DoorWatcher.kt` do nosso app, sem mais tentativa-e-erro no carro. Tudo via `android.car` CarPropertyManager (roda como system lá; nós temos shell root → mesmos comandos/APIs).
+
+### I.1 Prop IDs confirmados (android.car, decimal → hex)
+| Recurso | propId (dec) | hex | Observação |
+|---|---|---|---|
+| **HVAC_TEMPERATURE_SET** | `358614275` | 0x15600503 | nossa suposição 0x31 estava ERRADA — é o ID AOSP padrão |
+| HVAC_TEMPERATURE_CURRENT | `358614274` | 0x15600502 | sensor cabina |
+| **HVAC_FAN_SPEED** | `356517120` | 0x15400500 | |
+| **HVAC_POWER_ON** | `354419984` | 0x15200510 | confirma o que já usamos |
+| HVAC_DEFROSTER | `354419975` | 0x15200507 | |
+| ENV_OUTSIDE_TEMPERATURE | `291505923` | 0x11600703 | temp externa |
+| PERF_VEHICLE_SPEED | `289408000` | 0x11400400 | |
+| PERF_ODOMETER | `289408001` | 0x11400401 | |
+| **WINDOW_POS** (vidros) | `322964416` | 0x13410B10 | set val **10** = abre, **0** = fecha |
+| **DOOR_POS** (gatilho porta) | `373295872` | 0x16400B00 | registerCallback p/ "janela acompanha a porta" |
+| **Seta/turn-signal** (gatilho câmera) | `557883909` | 0x2140A205 | **vendor** — gatilho do rear cam |
+| AEB observer | `557858874` | 0x2140403A | vendor (não precisamos) |
+| **DRIVE_MODE** (vendor) | `322=570491136` | 0x22010100 | valores: ECO=`570491137`, NORMAL=`570491138`, SPORT=`570491139` (base+1/2/3) |
+| **REGEN** (vendor) | `537003264` | 0x20020500 | valores: LOW=`537003265`, MID=`537003266`, HIGH=`537003267` (base+1/2/3) |
+
+### I.2 ÁREAS — a lição mais importante
+O Sapo **NÃO hardcoda área**; ele **sonda** as áreas candidatas e usa a que responde (e cacheia). Replicar isso no `CarGeely.kt` (hoje chuta a área):
+- **HVAC (temp/fan/power):** itera áreas via `getCarPropertyConfig(id).getAreaIds()` e usa a 1ª válida. Para fan, loga "nenhuma área respondeu HVAC_FAN_SPEED" quando falha — ou seja, tenta várias.
+- **Vidros (WINDOW_POS 0x13410B10):** áreas por vidro = `{16, 64, 256, 1024}` (0x10, 0x40, 0x100, 0x400) = diant-esq, diant-dir, tras-esq, tras-dir.
+- **DRIVE_MODE:** tenta áreas `{0, 1, 0x1000000}` (= `{0,1,16777216}`), usa a 1ª válida.
+- **REGEN:** tenta áreas `{0, 1}`.
+
+### I.3 "Janela acompanha a porta" — mapa porta→vidro (copiar p/ DoorWatcher)
+Mapa estático **porta(DOOR_POS areaId) → vidro(WINDOW_POS areaId)**:
+`1→16, 4→64, 16→256, 64→1024` (motorista→vidro motorista, etc).
+Lógica: ao evento DOOR_POS, lê a posição; se a porta **abriu** e o vidro não está aberto → `setIntProperty(322964416, areaVidro, 10)`; se a porta **fechou** e o vidro está perto de 10 → `setIntProperty(322964416, areaVidro, 0)`. (Há também o mapa "oposto" `16↔64, 256↔1024` p/ o modo "vidro do lado oposto".) Config: chaves `window_driver_on_door` / `window_opposite_on_door`.
+Bônus: `pause_audio_on_door` — porta do motorista (área 1) abre → `input keyevent 127` (pausa mídia).
+
+### I.4 Câmera traseira — caminho exato
+- Abre a Activity nativa ECARX: **`am start -n com.ecarx.parking/.MainAvmActivity`** (confirma o `CarCamera.kt`).
+- PiP (dashcam dualdashcam): serviço **`br.com.central.dualdashcam.camera.RearCamPipService`**, broadcasts **`br.com.central.dualdashcam.action.SHOW_REAR_PIP`** / `HIDE_REAR_PIP`, permissão `br.com.central.dualdashcam.permission.CONTROL_REAR_PIP`.
+- Overlays de borda: bind-mount de PNGs sobre `/system/etc/automotive/evsapp/rvc/*_bg.png` (via `/data/local/tmp/rvc_overlay/`) para esconder as bordas da RVC nativa. (Opcional — só estética.)
+- Gatilhos: **seta** (callback no prop vendor 0x2140A205), **ré**, e 4 dedos.
+
+### I.5 Drive mode / Regen (floater opcional — baixa prioridade)
+`DriveRegenFloaterService`: lê DRIVE_MODE/REGEN pelas áreas acima, reaplica após keep-alive. Widgets `com.ex.auto.widget.REGEN_LOW/MID/HIGH/NEXT/PREV`, `DRIVE_*`. Guard: ao mudar velocidade (PERF_VEHICLE_SPEED) reassere o modo. Só vale se o Euler quiser o controle de modo de condução no painel/floater.
+
+### I.6 Keep-alive e navegação (já replicados — confirmados idênticos)
+- Keep-alive: `setprop persist.launcher.app_monitor_disabled 1` (confirmado).
+- Nav floaters: `SYSTEM_ALERT_WINDOW` + `input keyevent` + `getRunningTasks`/`removeTask`/`am force-stop`. Mata Android Auto cabo (`com.njda.*`) com cuidado p/ não derrubar o sem-fio.
+- HVAC digital: bind-mount de `sysui.apk` custom (ModoOficina) — não mexer.
+
+### I.7 "Otimização de vídeo"
+Continua **não localizada no dex** como mecanismo de vídeo real — só há `ExSapoCast` (decoder de cast) e o rótulo no `resources.arsc`. Provavelmente é marketing / nome do cast. Não há ganho a replicar aqui.
+
+> **Resumo p/ aplicar no app:** no `CarGeely.kt` trocar os chutes de área por **sonda de áreas** (getAreaIds, usa a 1ª que responde, cacheia) e usar os IDs/valores desta seção; no `DoorWatcher.kt` usar WINDOW_POS=0x13410B10 (10/0) + mapa porta→vidro `1→16,4→64,16→256,64→1024`; `CarCamera.kt` já está no caminho certo (`com.ecarx.parking/.MainAvmActivity`). **Ainda assim rodar o Diagnóstico Geely no carro p/ confirmar quais áreas existem neste EX2 antes de ligar por padrão.**
+
+---
+
 *Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
