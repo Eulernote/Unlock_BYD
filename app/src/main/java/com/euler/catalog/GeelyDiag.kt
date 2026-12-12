@@ -61,19 +61,23 @@ object GeelyDiag {
         return sb.toString()
     }
 
-    private fun openManager(ctx: Context): Any? = try {
-        val carCls = Class.forName("android.car.Car")
-        val c = carCls.getMethod("createCar", Context::class.java).invoke(null, ctx.applicationContext) ?: return null
-        carCls.getMethod("getCarManager", String::class.java).invoke(c, "property")
-    } catch (_: Throwable) { null }
+    private fun openManager(ctx: Context): Any? {
+        return try {
+            val carCls = Class.forName("android.car.Car")
+            val c = carCls.getMethod("createCar", Context::class.java).invoke(null, ctx.applicationContext) ?: return null
+            carCls.getMethod("getCarManager", String::class.java).invoke(c, "property")
+        } catch (_: Throwable) { null }
+    }
 
     private fun resolveId(cls: Class<*>?, nome: String): Int? = try { cls?.getField(nome)?.getInt(null) } catch (_: Throwable) { null }
 
     /** Áreas da propriedade via getCarPropertyConfig(id).getAreaIds(). null = sem config. */
-    private fun areaIds(m: Any, id: Int): IntArray? = try {
-        val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
-        (cfg.javaClass.getMethod("getAreaIds").invoke(cfg) as? IntArray) ?: IntArray(0)
-    } catch (_: Throwable) { null }
+    private fun areaIds(m: Any, id: Int): IntArray? {
+        return try {
+            val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
+            (cfg.javaClass.getMethod("getAreaIds").invoke(cfg) as? IntArray) ?: IntArray(0)
+        } catch (_: Throwable) { null }
+    }
 
     /** Lê a propriedade tentando int, depois boolean, depois float. */
     private fun readAny(m: Any, id: Int, area: Int): String? {
