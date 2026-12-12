@@ -194,6 +194,29 @@ object Store {
     /** Chery/Jaecoo/Omoda (DesaySV, Android 11): telemetria pela API android.car (igual ao Google). */
     fun isChery(ctx: Context): Boolean = grupo(ctx) == "chery"
 
+    /** Geely EX2 (ECARX/Flyme, Android 9): sem BYDAuto. Telemetria e controle pela API android.car
+     *  (CarPropertyManager), igual ao Google/Chery. Caminho em CarGeely/Telemetry5. */
+    fun isGeely(ctx: Context): Boolean = grupo(ctx) == "geely"
+    /** Grupos cujo controle/telemetria passam pela API padrão android.car (não BYDAuto). */
+    fun isAndroidCar(ctx: Context): Boolean = isGoogle(ctx) || isChery(ctx) || isGeely(ctx)
+
+    // ───────── Configurações do carro (menu de configurações) ─────────
+    /** "Janela acompanha a porta": abrir uma fresta ao abrir/destravar, pra aliviar pressão. */
+    fun janelaPorta(ctx: Context): Boolean = prefs(ctx).getBoolean("win_door", false)
+    fun setJanelaPorta(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("win_door", v).apply() }
+    /** Quanto o vidro abre (ms de movimento ≈ tamanho da fresta). 300..3000, padrão 900. */
+    fun janelaAberturaMs(ctx: Context): Int = prefs(ctx).getInt("win_door_ms", 900).coerceIn(300, 3000)
+    fun setJanelaAberturaMs(ctx: Context, ms: Int) { prefs(ctx).edit().putInt("win_door_ms", ms.coerceIn(300, 3000)).apply() }
+    /** Câmera traseira/lateral automática ao ligar a seta. */
+    fun camSeta(ctx: Context): Boolean = prefs(ctx).getBoolean("cam_signal", false)
+    fun setCamSeta(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("cam_signal", v).apply() }
+    /** Botões flutuantes de navegação ligados. */
+    fun navFloater(ctx: Context): Boolean = prefs(ctx).getBoolean("nav_floater", false)
+    fun setNavFloater(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("nav_floater", v).apply() }
+    /** Conjunto de botões: "nav" (voltar+home+multitarefas) ou "close" (fechar apps abertos). */
+    fun navModo(ctx: Context): String = prefs(ctx).getString("nav_modo", "nav") ?: "nav"
+    fun setNavModo(ctx: Context, m: String) { prefs(ctx).edit().putString("nav_modo", m).apply() }
+
     /** Pede ao servidor permissão pra remover o Device Owner. true se autorizado (uso único). */
     fun requestRemoval(ctx: Context): Boolean {
         return try {

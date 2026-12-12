@@ -175,6 +175,15 @@ class MonitorService : Service() {
                 }.start()
             }
         } catch (_: Throwable) {}
+        // v212: religa os overlays/assistências conforme as configs (sobrevivem a reboot) e,
+        // nos carros android.car, aplica o keep-alive anti-acúmulo (item 7).
+        try {
+            NavFloaterService.aplicar(applicationContext)
+            DoorWatcher.aplicar(applicationContext)
+            if (Store.isAndroidCar(applicationContext)) Thread {
+                try { AdbShell.run(applicationContext, "settings put global persist.launcher.app_monitor_disabled 1 2>/dev/null; setprop persist.launcher.app_monitor_disabled 1 2>/dev/null; echo ok", 8000) } catch (_: Throwable) {}
+            }.start()
+        } catch (_: Throwable) {}
         VLog.add(this, "serviço iniciado (v${try { packageManager.getPackageInfo(packageName, 0).versionCode } catch (_: Exception) { 0 }}) · rede=${netName()}")
         try {
             val rx = object : android.content.BroadcastReceiver() {
@@ -466,6 +475,8 @@ class MonitorService : Service() {
      *  (ex.: Denza), pelo shell com o mesmo setAllWindowState. */
     private fun vidros(st: Int): Boolean {
         val app = applicationContext
+        // v212: Geely vai pela API android.car (CarGeely), não pelo BYDAuto.
+        if (Store.isGeely(app)) return try { CarGeely.cmd(app, "win $st").startsWith("ok") } catch (_: Throwable) { false }
         if (!AdbShell.ctlViaShell(app) && com.euler.catalog.assistant.BydControl.setWindows(app, st, st, st, st)) return true
         return try { AdbShell.carCtl(app, "winall $st $st $st $st").ok } catch (_: Throwable) { false }
     }

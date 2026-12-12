@@ -313,6 +313,11 @@ object AdbShell {
 
     /** Controles do carro (v73): roda CarCtl como shell e devolve a linha de resultado. */
     fun carCtl(ctx: Context, args: String): Result {
+        // v212: Geely EX2 (ECARX/Flyme) não tem BYDAuto — vai pela API android.car (CarGeely).
+        if (Store.isGeely(ctx)) {
+            val out = try { CarGeely.cmd(ctx, args) } catch (e: Throwable) { "ERRO ${e.message}" }
+            return Result(!out.startsWith("ERRO"), out)
+        }
         val cmd = args.trim().substringBefore(' ')
         if (cmd !in CarCtl.SHELL_CMDS) {
             // v186: se este carro já mostrou que o app não tem permissão (ex.: Denza) e o shell tem,

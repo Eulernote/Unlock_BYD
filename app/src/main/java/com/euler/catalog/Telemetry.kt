@@ -71,6 +71,8 @@ object Telemetry {
             Telemetry5.read(ctx)?.let { o5 -> try { shellFill(ctx, o5) } catch (_: Throwable) {}; return o5 }
         } catch (_: Throwable) {}
         if (Store.isChery(ctx)) try { Telemetry5.read(ctx)?.let { return it } } catch (_: Throwable) {}
+        // v212: Geely EX2 (ECARX/Flyme, Android 9) — sem BYDAuto; android.car dá soc/autonomia/odômetro.
+        if (Store.isGeely(ctx)) try { Telemetry5.read(ctx)?.let { return it } } catch (_: Throwable) {}
         val o = JSONObject().put("t", "tele")
         val stat = device(ctx, "android.hardware.bydauto.statistic.BYDAutoStatisticDevice")
         val body = device(ctx, "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice")

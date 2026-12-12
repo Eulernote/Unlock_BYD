@@ -187,7 +187,7 @@ object RemoteScreen {
             override fun onStop() { main.post { encerrar("a gravação de tela parou") } }
         })
         cap.initialize(hp, c, src.capturerObserver)
-        cap.startCapture(w, h, 15)
+        cap.startCapture(w, h, 30)
         helper = hp; source = src; capturer = cap
         track = f.createVideoTrack("tela0", src)
 
@@ -230,8 +230,8 @@ object RemoteScreen {
         val tr = p.addTransceiver(track, RtpTransceiver.RtpTransceiverInit(RtpTransceiver.RtpTransceiverDirection.SEND_ONLY, listOf("tela")))
         try {
             val prm = tr.sender.parameters
-            for (enc in prm.encodings) { enc.maxBitrateBps = 2_500_000; enc.maxFramerate = 15 }
-            prm.degradationPreference = org.webrtc.RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+            for (enc in prm.encodings) { enc.maxBitrateBps = 4_000_000; enc.maxFramerate = 30 }
+            prm.degradationPreference = org.webrtc.RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE
             tr.sender.setParameters(prm)
         } catch (_: Throwable) {}
         p.createOffer(object : Sdp() {
