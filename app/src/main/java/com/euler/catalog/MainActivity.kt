@@ -584,6 +584,15 @@ class MainActivity : Activity() {
                     runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
                 }.start(); Unit
             },
+            "🪟 Freeform NOVO (ActivityOptions + backdrop) — LIGAR/DESLIGAR" to {
+                val novo = !Store.freeformNovo(this)
+                Store.setFreeformNovo(this, novo)
+                val msg = if (novo)
+                    "Freeform NOVO LIGADO.\n\nAgora os apps da loja abrem em freeform pelo método do Taskbar/MestreBYD (ActivityOptions + backdrop + borda só em cima/embaixo). Abra um app para testar.\n\nSe algo der errado, clique de novo para voltar ao modo da v214."
+                else
+                    "Freeform NOVO DESLIGADO — voltou ao modo da v214 (conversão por am/resize)."
+                android.app.AlertDialog.Builder(this).setTitle("Freeform novo").setMessage(msg).setPositiveButton("OK", null).show(); Unit
+            },
             "♻ Reexibir TODOS os apps (recuperar ocultos)" to {
                 toast("Reexibindo todos os apps ocultos…")
                 Thread {

@@ -204,6 +204,11 @@ object Store {
     /** "Janela acompanha a porta": abrir uma fresta ao abrir/destravar, pra aliviar pressão. */
     fun janelaPorta(ctx: Context): Boolean = prefs(ctx).getBoolean("win_door", false)
     fun setJanelaPorta(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("win_door", v).apply() }
+    /** v215: freeform NOVO (ActivityOptions + backdrop). OFF por padrão — liga pelo gatilho do menu oculto.
+     *  Com OFF, o comportamento é idêntico ao da v214 (conversão por am start/task resize). */
+    fun freeformNovo(ctx: Context): Boolean = prefs(ctx).getBoolean("freeform_novo", false)
+    fun setFreeformNovo(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("freeform_novo", v).apply() }
+
     /** Quanto o vidro abre (ms de movimento ≈ tamanho da fresta). 300..3000, padrão 900. (legado/fallback) */
     fun janelaAberturaMs(ctx: Context): Int = prefs(ctx).getInt("win_door_ms", 900).coerceIn(300, 3000)
     fun setJanelaAberturaMs(ctx: Context, ms: Int) { prefs(ctx).edit().putInt("win_door_ms", ms.coerceIn(300, 3000)).apply() }

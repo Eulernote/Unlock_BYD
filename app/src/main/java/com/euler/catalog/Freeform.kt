@@ -82,6 +82,13 @@ object Freeform {
         if (!ligado(ctx) || !alvo(ctx, pkg)) return
         val agora = System.currentTimeMillis()
         if (pkg == ultimoPkg && agora - ultimoEm < 3000) return
+        // v215: caminho NOVO (ligado pelo gatilho do menu oculto). Lança o app ele mesmo com
+        // ActivityOptions.setLaunchWindowingMode + setLaunchBounds (+ backdrop), como Taskbar/MestreBYD.
+        if (Store.freeformNovo(ctx)) {
+            ultimoPkg = pkg; ultimoEm = agora
+            Thread { lancarNovo(ctx, pkg) }.start()
+            return
+        }
         val li = try { ctx.packageManager.getLaunchIntentForPackage(pkg) } catch (_: Throwable) { null } ?: return
         val comp = li.component?.let { "${it.packageName}/${it.className}" } ?: return
         ultimoPkg = pkg; ultimoEm = agora
@@ -124,6 +131,48 @@ object Freeform {
             logUmaVez(ctx, pkg, via)
         }.start()
     }
+
+    /**
+     * v215 — CAMINHO NOVO: lança o app em freeform como Taskbar/MestreBYD —
+     * backdrop (prima o stack) → delay 150 ms → startActivity(app, ActivityOptions
+     * setLaunchBounds(largura cheia, só topo/baixo) + setLaunchWindowingMode(5)).
+     * Bem mais confiável que converter com `am` depois do app já ter aberto em tela cheia.
+     */
+    private fun lancarNovo(ctx: Context, pkg: String) {
+        val li = try { ctx.packageManager.getLaunchIntentForPackage(pkg) } catch (_: Throwable) { null } ?: return
+        li.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val (w, h) = fullSize(ctx)
+        if (w <= 0 || h <= 0) return
+        val top = barTop(ctx)
+        val bot = barBottom(ctx)
+        // Largura cheia (lateral 0); só desconta as barras em cima/embaixo. Se não achar as barras,
+        // usa uma margem mínima p/ o retângulo não ser EXATAMENTE a tela cheia (senão vira fullscreen).
+        val t = if (top > 0) top else 48
+        val b = if (bot > 0) h - bot else h - 48
+        val bounds = android.graphics.Rect(0, t, w, b)
+        try {
+            BackdropActivity.show(ctx)
+            try { Thread.sleep(150) } catch (_: Throwable) {}
+            val opts = android.app.ActivityOptions.makeBasic()
+            try { opts.javaClass.getMethod("setLaunchBounds", android.graphics.Rect::class.java).invoke(opts, bounds) } catch (_: Throwable) {}
+            try { opts.javaClass.getMethod("setLaunchWindowingMode", Int::class.javaPrimitiveType).invoke(opts, WINDOWING_MODE_FREEFORM) } catch (_: Throwable) {}
+            ctx.startActivity(li, opts.toBundle())
+            logUmaVez(ctx, pkg, "freeform NOVO ${w}x${b - t} (ActivityOptions+backdrop)")
+        } catch (t2: Throwable) {
+            logUmaVez(ctx, pkg, "freeform NOVO falhou: ${t2.javaClass.simpleName}")
+        }
+    }
+
+    /** Altura da barra de status (px) pelos recursos do sistema; 0 se não achar. */
+    private fun barTop(ctx: Context): Int = try {
+        val id = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
+        if (id > 0) ctx.resources.getDimensionPixelSize(id) else 0
+    } catch (_: Throwable) { 0 }
+    /** Altura da barra de navegação (px) pelos recursos do sistema; 0 se não achar. */
+    private fun barBottom(ctx: Context): Int = try {
+        val id = ctx.resources.getIdentifier("navigation_bar_height", "dimen", "android")
+        if (id > 0) ctx.resources.getDimensionPixelSize(id) else 0
+    } catch (_: Throwable) { 0 }
 
     /** Tamanho real da tela principal do carro (para abrir maximizado). */
     private fun fullSize(ctx: Context): Pair<Int, Int> = try {
