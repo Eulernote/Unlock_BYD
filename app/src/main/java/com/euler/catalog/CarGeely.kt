@@ -23,18 +23,20 @@ object CarGeely {
     @Volatile private var cpm: Any? = null
     private var ids: Map<String, Int>? = null
 
-    // IDs padrão do Android Automotive (fallback; o normal é resolver pela classe real, que existe aqui).
+    // IDs padrão do Android Automotive. Confirmados no Diagnóstico Geely do EX2 (12/12, 1C39-B52B).
     private val PADRAO = mapOf(
         "HVAC_POWER_ON" to 354419984, "HVAC_AC_ON" to 354419973,
-        "HVAC_FAN_SPEED" to 356517121, "HVAC_TEMPERATURE_SET" to 358614275,
-        "WINDOW_MOVE" to 373295873, "DOOR_LOCK" to 371198722,
+        "HVAC_FAN_SPEED" to 356517120, "HVAC_TEMPERATURE_SET" to 358614275,
+        "WINDOW_POS" to 322964416, "WINDOW_MOVE" to 322964417, "DOOR_LOCK" to 371198722,
         "DOOR_POS" to 373295872, "TURN_SIGNAL_STATE" to 289408008)
 
-    // Áreas de porta para ler DOOR_POS (dianteiras + traseiras).
+    // Áreas de porta para ler DOOR_POS (confirmado: 0x1,0x4,0x10,0x40 + 0x20000000 capô/mala).
     val AREAS_DOOR_POS = intArrayOf(0x0001, 0x0004, 0x0010, 0x0040)
 
-    // Áreas de janela (VehicleAreaWindow) — portas dianteiras e traseiras.
+    // Áreas de janela (VehicleAreaWindow) — confirmado no EX2: 4 vidros das portas.
     private val AREAS_JANELA = intArrayOf(0x0010, 0x0040, 0x0100, 0x0400)
+    // Áreas do HVAC_TEMPERATURE_SET no EX2: 2 zonas (0x1 esq, 0x4 dir). 0 = tentativa global.
+    private val AREAS_TEMP = intArrayOf(0x0001, 0x0004, 0)
     // Áreas de porta comuns (VehicleAreaDoor ROW1_LEFT/RIGHT, ROW2_LEFT/RIGHT) + global.
     private val AREAS_PORTA = intArrayOf(0, 0x0001, 0x0004, 0x0010, 0x0040)
 
@@ -90,7 +92,38 @@ object CarGeely {
         return ok
     }
 
-    /** Abre uma fresta em todos os vidros por `ms` e para. Usado pela "janela acompanha a porta". */
+    /** Max do WINDOW_POS numa área (getCarPropertyConfig.getMaxValue). null se indisponível. */
+    private fun maxPos(m: Any, id: Int, area: Int): Int? = try {
+        val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
+        (cfg.javaClass.getMethod("getMaxValue", Int::class.javaPrimitiveType).invoke(cfg, area) as? Number)?.toInt()
+    } catch (_: Throwable) { null }
+
+    /**
+     * Abre os vidros em `pct`% (10..100). Caminho preferido: WINDOW_POS = pct% do máximo da área
+     * (posição absoluta). Fallback: WINDOW_MOVE por tempo proporcional (pct → até 3 s) e para.
+     */
+    fun setWindowPct(ctx: Context, pct: Int): Boolean {
+        val m = manager(ctx) ?: return false
+        val p = pct.coerceIn(10, 100)
+        val posId = resolveIds()["WINDOW_POS"]
+        if (posId != null) {
+            var ok = false
+            for (a in AREAS_JANELA) {
+                val mx = maxPos(m, posId, a) ?: continue
+                if (mx > 0 && setInt(m, posId, a, Math.round(mx * p / 100f))) ok = true
+            }
+            if (ok) return true
+        }
+        // Fallback: movimento por tempo (vidros sem WINDOW_POS utilizável).
+        val moveId = resolveIds()["WINDOW_MOVE"] ?: return false
+        if (!moverVidros(m, moveId, 1)) return false
+        val ms = (p / 100f * 3000f).toLong().coerceIn(300, 3000)
+        try { Thread.sleep(ms) } catch (_: Throwable) {}
+        moverVidros(m, moveId, 0)
+        return true
+    }
+
+    /** Compat.: abre uma fresta por `ms` (usado pelo legado). Prefira setWindowPct. */
     fun crackWindows(ctx: Context, ms: Int): Boolean {
         val m = manager(ctx) ?: return false
         val id = resolveIds()["WINDOW_MOVE"] ?: return false
@@ -118,14 +151,16 @@ object CarGeely {
             }
             "fan" -> {
                 val fid = id["HVAC_FAN_SPEED"] ?: return "ERRO sem HVAC_FAN_SPEED"
+                // EX2: HVAC_FAN_SPEED é global (área 0).
                 var ok = false
-                for (a in intArrayOf(0, 0x01, 0x04, 0x31, 0x49)) if (setInt(m, fid, a, n.coerceIn(1, 7))) { ok = true; break }
+                for (a in intArrayOf(0, 0x01, 0x04)) if (setInt(m, fid, a, n.coerceIn(1, 7))) { ok = true; break }
                 if (ok) "ok ventilação $n" else "ERRO ventilação não aceitou (área?)"
             }
             "temp" -> {
                 val tid = id["HVAC_TEMPERATURE_SET"] ?: return "ERRO sem HVAC_TEMPERATURE_SET"
+                // EX2: 2 zonas (0x1 esq, 0x4 dir). Aplica nas duas.
                 var ok = false
-                for (a in intArrayOf(0, 0x01, 0x04, 0x31, 0x49)) if (setFloat(m, tid, a, n.coerceIn(16, 33).toFloat())) { ok = true; break }
+                for (a in AREAS_TEMP) if (setFloat(m, tid, a, n.coerceIn(16, 33).toFloat())) ok = true
                 if (ok) "ok temperatura $n" else "ERRO temperatura não aceitou (área?)"
             }
             "lock", "unlock" -> {
@@ -141,6 +176,7 @@ object CarGeely {
                 val dir = when (n) { 1 -> 1; 2 -> -1; else -> 0 }
                 if (moverVidros(m, wid, dir)) "ok vidros ${when (n) { 1 -> "abrindo"; 2 -> "fechando"; else -> "parado" }}" else "ERRO vidros não aceitaram"
             }
+            "win_pct" -> if (setWindowPct(ctx, n)) "ok vidros em $n%" else "ERRO vidros não aceitaram (%)"
             "flash", "find" -> "ERRO $c ainda não mapeado no Geely (ver Diagnóstico Geely)"
             else -> "ERRO comando desconhecido: $c"
         }

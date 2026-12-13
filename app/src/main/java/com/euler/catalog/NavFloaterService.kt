@@ -25,7 +25,7 @@ import android.widget.TextView
  * Alguns apps caem numa tela sem saída e os apps vão acumulando em segundo plano, pesando a central.
  * Este overlay põe uma barrinha flutuante com:
  *   modo "nav"   → ◀ Voltar · ⌂ Início · ▣ Recentes  (via AccessibilityService = o guardião)
- *   modo "close" → ⌂ Início · ✕ Fechar apps          (Home + mata apps em 2º plano pelo shell)
+ *   modo "close" → ◀ Voltar · ⌂ Início · ✕ Fechar tudo (Voltar/Home + mata apps pelo shell)
  *
  * Ligado/desligado pela tela de Configurações do carro (Store.navFloater / navModo).
  */
@@ -64,8 +64,9 @@ class NavFloaterService : android.app.Service() {
         val row = LinearLayout(this); row.orientation = LinearLayout.HORIZONTAL; row.gravity = Gravity.CENTER
         fun add(v: View) { val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT); lp.leftMargin = dp(6); lp.rightMargin = dp(6); row.addView(v, lp) }
         if (modo == "close") {
+            add(pill("◀") { acao(AccessibilityService.GLOBAL_ACTION_BACK) })
             add(pill("⌂") { acaoHome() })
-            add(pill("✕ apps") { fecharApps() })
+            add(pill("✕") { fecharApps() })
         } else {
             add(pill("◀") { acao(AccessibilityService.GLOBAL_ACTION_BACK) })
             add(pill("⌂") { acaoHome() })

@@ -568,12 +568,12 @@ class MainActivity : Activity() {
                     .setNegativeButton("Cancelar", null).show()
                 Unit
             },
-            "🚗 Diagnóstico Geely (android.car: áreas de ar/janela/porta/seta + câmera)" to {
+            "🚗 Diagnóstico Geely (android.car: áreas de ar/janela/porta/seta + câmera + varredura)" to {
                 toast("Diagnóstico Geely iniciado…")
                 Thread {
                     val t = try { GeelyDiag.rodar(applicationContext) } catch (e: Throwable) { "Diagnóstico Geely falhou: ${e.message}" }
-                    try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) {}
-                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                    val ok = try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) { false }
+                    runOnUiThread { toast(if (ok) "Enviado ao painel ✓ (aba Diagnóstico)" else "NÃO foi ao painel ✗ — mostrando aqui"); showDiagnostic(t) }
                 }.start(); Unit
             },
             "🖼 Testar papel de parede (prova + manda ao painel)" to {
@@ -1117,11 +1117,14 @@ class MainActivity : Activity() {
         }
 
         // Projeção no cluster (opcional, via ADB). Abre a tela de configuração.
-        val cl = Button(this); cl.text = "⤢ Projeção no cluster"; styleBtn(cl, SURFACE2, TEXT)
-        cl.background = rounded(SURFACE2, 10, 1, BORDER); cl.setTextColor(TEXT)
-        val clp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); clp.topMargin = dp(8); cl.layoutParams = clp
-        cl.setOnClickListener { showClusterSettings() }
-        container.addView(cl)
+        // Nos Geely (ECARX) o cluster não é acessível — esconde o botão.
+        if (!Store.isGeely(this)) {
+            val cl = Button(this); cl.text = "⤢ Projeção no cluster"; styleBtn(cl, SURFACE2, TEXT)
+            cl.background = rounded(SURFACE2, 10, 1, BORDER); cl.setTextColor(TEXT)
+            val clp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); clp.topMargin = dp(8); cl.layoutParams = clp
+            cl.setOnClickListener { showClusterSettings() }
+            container.addView(cl)
+        }
 
         // Esconder/mostrar barras (superior e inferior) da multimídia — modo imersivo, via ADB.
         val barsHidden = Store.barsHidden(this)
@@ -1142,8 +1145,8 @@ class MainActivity : Activity() {
         }
         container.addView(bars)
 
-        // Configurações do carro (botões flutuantes, janela acompanha a porta, câmera na seta…)
-        val cfg = Button(this); cfg.text = "⚙ Configurações do carro"; styleBtn(cfg, SURFACE2, TEXT)
+        // Funções extras do carro (botões flutuantes, janela acompanha a porta, câmera na seta…)
+        val cfg = Button(this); cfg.text = if (Store.isGeely(this)) "⚙ Funções extras Geely" else "⚙ Configurações do carro"; styleBtn(cfg, SURFACE2, TEXT)
         cfg.background = rounded(SURFACE2, 10, 1, BORDER); cfg.setTextColor(TEXT)
         val cfglp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); cfglp.topMargin = dp(8); cfg.layoutParams = cfglp
         cfg.setOnClickListener { showCarSettings() }
@@ -1367,10 +1370,16 @@ class MainActivity : Activity() {
     }
 
     private fun enqueueAll(entries: List<AppEntry>) {
+        // "Instalar todos" não baixa apps grandes (>500 MB) — esses são instalados manualmente, um a um.
+        val LIMITE_AUTO = 500_000_000L
+        val faltantes = entries.filter { !isInstalled(it.pkg) || lockedInstaller.contains(it.pkg) }
+        val grandes = faltantes.filter { it.size > LIMITE_AUTO }
         // Garante o FIFA 26 antes do GTA na fila (evita o bug de gráficos) e não interrompe o "Instalar todos" com aviso.
-        entries.filter { !isInstalled(it.pkg) || lockedInstaller.contains(it.pkg) }
+        faltantes.filter { it.size <= LIMITE_AUTO }
             .sortedBy { when (it.pkg) { PKG_FIFA -> 0; PKG_GTA -> 2; else -> 1 } }
             .forEach { enqueue(it, true) }
+        if (grandes.isNotEmpty())
+            toast("${grandes.size} app(s) grande(s) (>500 MB) ficam de fora — instale manualmente: ${grandes.joinToString(", ") { it.name }}")
     }
 
     /** Instalador do Android: mostra "Liberado" (Unlock instalado) ou "Travado" (instalador da BYD). */
@@ -1824,7 +1833,7 @@ class MainActivity : Activity() {
 
     private fun showCarSettings() {
         container.removeAllViews()
-        container.addView(headerView("Configurações do carro"))
+        container.addView(headerView(if (Store.isGeely(this)) "Funções extras Geely" else "Configurações do carro"))
 
         fun card(): LinearLayout {
             val c = LinearLayout(this); c.orientation = LinearLayout.VERTICAL
@@ -1843,7 +1852,7 @@ class MainActivity : Activity() {
         // ───── Botões flutuantes de navegação ─────
         val c1 = card()
         c1.addView(tv("Botões flutuantes", 14.5f, TEXT, true))
-        c1.addView(tv("Voltar / Início / Recentes na tela, para carros que não têm esses botões. Ou um botão para fechar apps abertos.", 12.5f, MUTED).apply { setPadding(0, dp(4), 0, dp(12)) })
+        c1.addView(tv("Voltar e Início ficam sempre na tela, para centrais sem esses botões. O terceiro botão você escolhe.", 12.5f, MUTED).apply { setPadding(0, dp(4), 0, dp(12)) })
         val navOn = Store.navFloater(this)
         val navToggle = botao(if (navOn) "✓ Botões flutuantes ligados" else "Ligar botões flutuantes", navOn)
         navToggle.setOnClickListener {
@@ -1858,41 +1867,47 @@ class MainActivity : Activity() {
         }
         c1.addView(navToggle)
         if (navOn) {
-            c1.addView(tv("O que os botões fazem", 12f, MUTED, true).apply { setPadding(0, dp(16), 0, dp(8)) })
+            c1.addView(tv("O terceiro botão", 12f, MUTED, true).apply { setPadding(0, dp(16), 0, dp(8)) })
             val modo = Store.navModo(this)
-            val bNav = botao(if (modo == "nav") "● Voltar + Início + Recentes" else "Voltar + Início + Recentes", modo == "nav")
+            val bNav = botao(if (modo == "nav") "● Voltar · Início · Recentes" else "Voltar · Início · Recentes", modo == "nav")
             bNav.setOnClickListener { Store.setNavModo(this, "nav"); NavFloaterService.aplicar(this); showCarSettings() }
             c1.addView(bNav)
-            val bClose = botao(if (modo == "close") "● Fechar apps abertos" else "Fechar apps abertos", modo == "close").apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8) }
+            val bClose = botao(if (modo == "close") "● Voltar · Início · Fechar tudo" else "Voltar · Início · Fechar tudo", modo == "close").apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(8) }
             bClose.setOnClickListener { Store.setNavModo(this, "close"); NavFloaterService.aplicar(this); showCarSettings() }
             c1.addView(bClose)
+            c1.addView(tv("\"Fechar tudo\" encerra todos os apps abertos de uma vez.", 11.5f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
         }
         container.addView(c1)
 
         // ───── Janela acompanha a porta ─────
         val c2 = card()
         c2.addView(tv("Janela acompanha a porta", 14.5f, TEXT, true))
-        c2.addView(tv("Ao destrancar/abrir a porta, o vidro abre uma fresta para aliviar a pressão. (Geely e carros compatíveis.)", 12.5f, MUTED).apply { setPadding(0, dp(4), 0, dp(12)) })
+        c2.addView(tv("Ao destrancar/abrir a porta, o vidro abre para aliviar a pressão e o calor.", 12.5f, MUTED).apply { setPadding(0, dp(4), 0, dp(12)) })
         val jpOn = Store.janelaPorta(this)
         val jpToggle = botao(if (jpOn) "✓ Ligado" else "Ligar", jpOn)
         jpToggle.setOnClickListener { Store.setJanelaPorta(this, !Store.janelaPorta(this)); DoorWatcher.aplicar(this); showCarSettings() }
         c2.addView(jpToggle)
         if (jpOn) {
-            c2.addView(tv("Quanto o vidro abre", 12f, MUTED, true).apply { setPadding(0, dp(16), 0, dp(8)) })
-            val ms = Store.janelaAberturaMs(this)
-            val presets = listOf("Pouca" to 500, "Média" to 900, "Muita" to 1500)
-            val rowp = LinearLayout(this); rowp.orientation = LinearLayout.HORIZONTAL
-            for ((i, p) in presets.withIndex()) {
-                val sel = ms == p.second || (i == 1 && ms !in presets.map { it.second })
-                val b = botao(p.first, sel, full = false)
-                val blp = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f); if (i > 0) blp.leftMargin = dp(8); b.layoutParams = blp
-                b.setOnClickListener { Store.setJanelaAberturaMs(this, p.second); showCarSettings() }
-                rowp.addView(b)
-            }
-            c2.addView(rowp)
+            val lblRow = LinearLayout(this); lblRow.orientation = LinearLayout.HORIZONTAL
+            lblRow.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(16) }
+            val lbl = tv("Abertura do vidro", 12f, MUTED, true)
+            lbl.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            val pctLbl = tv("${Store.janelaAberturaPct(this)}%", 14f, GREEN, true)
+            lblRow.addView(lbl); lblRow.addView(pctLbl)
+            c2.addView(lblRow)
+            val sb = android.widget.SeekBar(this)
+            sb.max = 9  // 10 passos: 10..100%
+            sb.progress = (Store.janelaAberturaPct(this) / 10) - 1
+            sb.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, fromUser: Boolean) { pctLbl.text = "${(p + 1) * 10}%" }
+                override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+                override fun onStopTrackingTouch(s: android.widget.SeekBar?) { Store.setJanelaAberturaPct(this@MainActivity, (s!!.progress + 1) * 10) }
+            })
+            c2.addView(sb)
             val teste = Button(this); teste.text = "Testar agora"; styleBtn(teste, SURFACE2, TEXT); teste.background = rounded(SURFACE2, 9, 1, BORDER)
             teste.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(10) }
-            teste.setOnClickListener { toast("Abrindo uma fresta…"); Thread { try { CarGeely.crackWindows(applicationContext, Store.janelaAberturaMs(applicationContext)) } catch (_: Throwable) {} }.start() }
+            teste.setOnClickListener { val pct = (sb.progress + 1) * 10; Store.setJanelaAberturaPct(this, pct); toast("Abrindo o vidro $pct%…"); Thread { try { CarGeely.setWindowPct(applicationContext, pct) } catch (_: Throwable) {} }.start() }
             c2.addView(teste)
         }
         container.addView(c2)
@@ -1900,7 +1915,7 @@ class MainActivity : Activity() {
         // ───── Câmera ao ligar a seta ─────
         val c3 = card()
         c3.addView(tv("Câmera ao ligar a seta", 14.5f, TEXT, true))
-        c3.addView(tv("Mostra a câmera traseira/lateral automaticamente ao acionar a seta. (Geely/Song com EVS.)", 12.5f, MUTED).apply { setPadding(0, dp(4), 0, dp(12)) })
+        c3.addView(tv("Ao acionar a seta, mostra a câmera do lado correspondente — seta à direita abre a câmera direita; seta à esquerda, a esquerda.", 12.5f, MUTED).apply { setPadding(0, dp(4), 0, dp(12)) })
         val csOn = Store.camSeta(this)
         val csToggle = botao(if (csOn) "✓ Ligado" else "Ligar", csOn)
         csToggle.setOnClickListener { Store.setCamSeta(this, !Store.camSeta(this)); DoorWatcher.aplicar(this); showCarSettings() }

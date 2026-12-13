@@ -19,15 +19,24 @@ object CarCamera {
     private const val PIP_SHOW = "br.com.central.dualdashcam.action.SHOW_REAR_PIP"
     private const val PIP_HIDE = "br.com.central.dualdashcam.action.HIDE_REAR_PIP"
 
-    fun openRear(ctx: Context): Boolean {
+    fun openRear(ctx: Context): Boolean = openSide(ctx, 0)
+
+    /**
+     * Abre a câmera do lado da seta. side: 1=direita, 2=esquerda, 0=traseira/padrão
+     * (VehicleTurnSignal: RIGHT=1, LEFT=2). O app de AVM da ECARX mostra a visão surround; passamos
+     * o lado como extra (best-effort) — se ele não honrar, abre a surround mesmo assim.
+     */
+    fun openSide(ctx: Context, side: Int): Boolean {
         val c = ctx.applicationContext
-        // 1) activity de AVM/estacionamento da ECARX
+        val lado = when (side) { 1 -> "right"; 2 -> "left"; else -> "rear" }
+        // 1) activity de AVM/estacionamento da ECARX, com dica de lado (vários nomes de extra).
         try {
             val i = Intent().setClassName(PARKING, PARKING_ACT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            i.putExtra("side", lado); i.putExtra("camera", lado); i.putExtra("view", lado); i.putExtra("position", side)
             c.startActivity(i); return true
         } catch (_: Throwable) {}
         // 2) PiP do DualDashcam (se instalado)
-        try { c.sendBroadcast(Intent(PIP_SHOW)); return true } catch (_: Throwable) {}
+        try { c.sendBroadcast(Intent(PIP_SHOW).putExtra("side", lado)); return true } catch (_: Throwable) {}
         return false
     }
 

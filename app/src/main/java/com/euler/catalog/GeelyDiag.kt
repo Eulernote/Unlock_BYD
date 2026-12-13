@@ -45,6 +45,46 @@ object GeelyDiag {
             sb.append("\n")
         }
 
+        // Janelas: min/max de cada área (necessário p/ abrir em %).
+        sb.append("\n──────── JANELAS (WINDOW_POS min/max por área) ────────\n")
+        val winId = resolveId(idCls, "WINDOW_POS")
+        if (winId == null) sb.append("• WINDOW_POS: (sem id)\n")
+        else {
+            val areas = areaIds(m, winId)
+            if (areas == null) sb.append("• WINDOW_POS: config indisponível\n")
+            else for (a in areas) sb.append("• área 0x").append(Integer.toHexString(a))
+                .append(": min=").append(minVal(m, winId, a) ?: "—")
+                .append(" max=").append(maxVal(m, winId, a) ?: "—")
+                .append(" atual=").append(readAny(m, winId, a) ?: "—").append("\n")
+        }
+
+        // Props vendor que ainda procuramos (drive mode / regen / seta vendor do Sapo).
+        sb.append("\n──────── VENDOR (drive mode / regen / seta — do Sapo) ────────\n")
+        for ((nome, id) in listOf("DRIVE_MODE?" to 570491136, "REGEN?" to 537003264, "TURN_SIGNAL_vendor?" to 557883909)) {
+            val areas = areaIds(m, id)
+            if (areas == null) sb.append("• ").append(nome).append(" (0x").append(Integer.toHexString(id)).append("): não existe neste carro\n")
+            else {
+                val alvos = if (areas.isEmpty()) intArrayOf(0) else areas
+                sb.append("• ").append(nome).append(" (0x").append(Integer.toHexString(id)).append(") áreas=")
+                    .append(alvos.joinToString(",") { "0x" + Integer.toHexString(it) })
+                    .append(" val=").append(alvos.joinToString(" ") { readAny(m, id, it) ?: "—" }).append("\n")
+            }
+        }
+
+        // Varredura ampla: TODAS as propriedades que o carro expõe (p/ achar o que falta).
+        sb.append("\n──────── TODAS AS PROPRIEDADES DISPONÍVEIS ────────\n")
+        val todas = propertyList(m)
+        if (todas == null) sb.append("(getPropertyList indisponível)\n")
+        else {
+            sb.append(todas.size).append(" propriedades (até 100):\n")
+            for (id in todas.sorted().take(100)) {
+                val nome = idName(idCls, id)
+                sb.append("  0x").append(Integer.toHexString(id))
+                if (nome != null) sb.append(" ").append(nome)
+                sb.append("\n")
+            }
+        }
+
         sb.append("\n──────── CÂMERA (caminho ECARX/EVS) ────────\n")
         val pm = ctx.packageManager
         for (p in listOf("com.ecarx.parking", "br.com.central.dualdashcam")) {
@@ -70,6 +110,33 @@ object GeelyDiag {
     }
 
     private fun resolveId(cls: Class<*>?, nome: String): Int? = try { cls?.getField(nome)?.getInt(null) } catch (_: Throwable) { null }
+
+    /** min/max de uma propriedade numa área (getCarPropertyConfig.getMinValue/getMaxValue). */
+    private fun minVal(m: Any, id: Int, area: Int): String? = try {
+        val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
+        (cfg.javaClass.getMethod("getMinValue", Int::class.javaPrimitiveType).invoke(cfg, area))?.toString()
+    } catch (_: Throwable) { null }
+    private fun maxVal(m: Any, id: Int, area: Int): String? = try {
+        val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
+        (cfg.javaClass.getMethod("getMaxValue", Int::class.javaPrimitiveType).invoke(cfg, area))?.toString()
+    } catch (_: Throwable) { null }
+
+    /** Lista de todos os prop IDs que o carro expõe (getPropertyList → CarPropertyConfig.getPropertyId). */
+    private fun propertyList(m: Any): List<Int>? = try {
+        val lst = m.javaClass.getMethod("getPropertyList").invoke(m) as? List<*> ?: return null
+        lst.mapNotNull { cfg -> try { (cfg!!.javaClass.getMethod("getPropertyId").invoke(cfg) as? Number)?.toInt() } catch (_: Throwable) { null } }
+    } catch (_: Throwable) { null }
+
+    /** Nome do prop id pela VehiclePropertyIds (se houver método getName; senão varre os campos). */
+    private fun idName(cls: Class<*>?, id: Int): String? {
+        if (cls == null) return null
+        try {
+            val nm = cls.getMethod("toString", Int::class.javaPrimitiveType).invoke(null, id) as? String
+            if (!nm.isNullOrBlank() && !nm.startsWith("0x") && nm != id.toString()) return nm
+        } catch (_: Throwable) {}
+        try { for (f in cls.fields) if (f.type == Int::class.javaPrimitiveType && f.getInt(null) == id) return f.name } catch (_: Throwable) {}
+        return null
+    }
 
     /** Áreas da propriedade via getCarPropertyConfig(id).getAreaIds(). null = sem config. */
     private fun areaIds(m: Any, id: Int): IntArray? {

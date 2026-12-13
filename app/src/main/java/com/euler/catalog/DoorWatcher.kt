@@ -48,15 +48,16 @@ class DoorWatcher : android.app.Service() {
                         val aberta = pos > 0
                         val antes = portaAberta[a] ?: false
                         if (aberta && !antes) {
-                            // porta acabou de abrir → fresta nos vidros (uma vez)
-                            try { CarGeely.crackWindows(app, Store.janelaAberturaMs(app)) } catch (_: Throwable) {}
+                            // porta acabou de abrir → abre os vidros em X% (uma vez)
+                            try { CarGeely.setWindowPct(app, Store.janelaAberturaPct(app)) } catch (_: Throwable) {}
                         }
                         portaAberta[a] = aberta
                     }
                 }
                 if (Store.camSeta(app)) {
+                    // TURN_SIGNAL_STATE: 1=direita, 2=esquerda, 0=nenhuma → abre a câmera do lado.
                     val seta = CarGeely.readInt(app, "TURN_SIGNAL_STATE", 0) ?: 0
-                    if (seta != 0 && setaAnterior == 0 && !camAberta) { if (CarCamera.openRear(app)) camAberta = true }
+                    if (seta != 0 && setaAnterior == 0 && !camAberta) { if (CarCamera.openSide(app, seta)) camAberta = true }
                     else if (seta == 0 && setaAnterior != 0 && camAberta) { CarCamera.hideRear(app); camAberta = false }
                     setaAnterior = seta
                 }

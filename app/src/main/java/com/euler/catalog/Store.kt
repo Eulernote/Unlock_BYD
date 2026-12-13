@@ -204,9 +204,12 @@ object Store {
     /** "Janela acompanha a porta": abrir uma fresta ao abrir/destravar, pra aliviar pressão. */
     fun janelaPorta(ctx: Context): Boolean = prefs(ctx).getBoolean("win_door", false)
     fun setJanelaPorta(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("win_door", v).apply() }
-    /** Quanto o vidro abre (ms de movimento ≈ tamanho da fresta). 300..3000, padrão 900. */
+    /** Quanto o vidro abre (ms de movimento ≈ tamanho da fresta). 300..3000, padrão 900. (legado/fallback) */
     fun janelaAberturaMs(ctx: Context): Int = prefs(ctx).getInt("win_door_ms", 900).coerceIn(300, 3000)
     fun setJanelaAberturaMs(ctx: Context, ms: Int) { prefs(ctx).edit().putInt("win_door_ms", ms.coerceIn(300, 3000)).apply() }
+    /** Quanto o vidro abre, em % (10..100, de 10 em 10). Padrão 30%. */
+    fun janelaAberturaPct(ctx: Context): Int = prefs(ctx).getInt("win_door_pct", 30).coerceIn(10, 100).let { (it / 10) * 10 }
+    fun setJanelaAberturaPct(ctx: Context, pct: Int) { prefs(ctx).edit().putInt("win_door_pct", pct.coerceIn(10, 100).let { (it / 10) * 10 }).apply() }
     /** Câmera traseira/lateral automática ao ligar a seta. */
     fun camSeta(ctx: Context): Boolean = prefs(ctx).getBoolean("cam_signal", false)
     fun setCamSeta(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("cam_signal", v).apply() }
