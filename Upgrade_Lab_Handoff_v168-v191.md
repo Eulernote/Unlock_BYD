@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v217 (14.84)** (câmera Geely ao vivo via bdstar + seta correta). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v218 (14.85)** (câmera Geely ao vivo + no painel). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -624,6 +624,20 @@ Os dois GRAVAM/mostram as câmeras do Geely. Caminho real (o que falta no nosso)
 2. Rodar o **Diagnóstico Geely** novo: confirmar `bdstar.render.engine` DISPONÍVEL e o valor da seta vendor ao ligar seta esq/dir.
 3. "Funções extras Geely" → câmera na seta: ligar seta e ver se abre o lado correto.
 > Depois disso: **gravação no Geely** = reaproveitar a engine do RecCam trocando a fonte (AVMCamera/bmmcamera → Surface do MediaCodec anexada pelo BdstarEvs, previewType "dvr").
+
+---
+
+## Q. v218 (14.85) — CÂMERA DO GEELY NO PAINEL DO CLIENTE (WebRTC) — BUILDADO + painel no ar
+Agora dá pra ver as câmeras do Geely pelo painel do cliente, igual ao BYD, pelo MESMO caminho WebRTC — só trocando a fonte dos quadros.
+- **LiveCam (app):** no Geely (`isGeely` + bdstar disponível) alimenta o pipeline WebRTC com o `bdstar.render.engine`: envolve a SurfaceTexture do WebRTC numa `Surface` e chama `BdstarEvs.attach(surface, previewType, cameraId)`. `listCams`→`g:avm/g:rvc/g:left/g:right`; `selectCam`→`openBdstar`; Surface liberada no `closeAvm`.
+- **MonitorService** já encaminhava `cam`/`camera`/`stop`/`mic` sem travar por grupo → Geely chega na LiveCam sem mudança.
+- **Painel (cliente.js, no ar no main):** aba Câmeras já aparece pra todos; adicionei os rótulos `g:avm`=Todas, `g:rvc`=Ré, `g:left`=Esquerda, `g:right`=Direita no `CAMN`.
+- Entregue `Upgrade_Lab_v218.apk`. Frota intacta.
+
+### Validar no carro + painel
+1. Carro na v218; no painel do cliente → aba **Câmeras** → **Ver ao vivo** → chips Todas/Ré/Esquerda/Direita.
+2. Se vier preto: rodar Diagnóstico Geely (confirma bdstar) e ver qual cameraId/previewType responde; ajustar `openBdstar` (hoje avm/rvc; laterais usam previewType "avm").
+> Depois: gravação no Geely reaproveita o mesmo `BdstarEvs` anexado à input surface do MediaCodec (RecCam), previewType "dvr".
 
 ---
 

@@ -1392,7 +1392,7 @@ function onOffer(L,sdp){dropPc(L);var pc=new RTCPeerConnection({iceServers:L.ice
  pc.setRemoteDescription({type:'offer',sdp:sdp}).then(function(){return pc.createAnswer();}).then(function(a){return pc.setLocalDescription(a);})
   .then(function(){return gathered(pc,2500);}).then(function(){if(L.done||L.pc!==pc)return;L.ws.send(JSON.stringify({t:'answer',sdp:pc.localDescription.sdp}));ov(L.i,'Conectando o vídeo…');})
   .catch(function(e){ov(L.i,'Erro ao abrir o vídeo: '+(e&&e.message||e));});}
-var CAMN={'v:360':'Todas','v:front':'Frente','v:rear':'Ré','v:left':'Esquerda','v:right':'Direita',rvs:'Ré',rear:'Ré',front:'Frente',pano_h:'Todas','pano_l':'Todas',byd_apa:'Todas',apa:'Todas',rf:'Direita',dms:'Motorista',face:'Rosto'};
+var CAMN={'v:360':'Todas','v:front':'Frente','v:rear':'Ré','v:left':'Esquerda','v:right':'Direita',rvs:'Ré',rear:'Ré',front:'Frente',pano_h:'Todas','pano_l':'Todas',byd_apa:'Todas',apa:'Todas',rf:'Direita',dms:'Motorista',face:'Rosto','g:avm':'Todas','g:rvc':'Ré','g:left':'Esquerda','g:right':'Direita'};
 function camName(k){return CAMN[k]||(k.indexOf('id:')===0?('Câmera '+k.slice(3)):k);}
 function pickCam(i,j,full){var L=LIVE;if(!L||L.i!==i)return;if(full)openFull(i);if(j!=null&&L.cams)L.want=L.cams[j];var sz=($('sz-'+i)||{}).value||'auto';
  try{L.ws.send(JSON.stringify({t:'cam',cam:L.want||L.cam||'auto',size:sz}));}catch(e){}ov(i,'Trocando de câmera…');setTimeout(function(){if(LIVE===L&&L.pc&&L.pc.connectionState==='connected')ov(i,'');},2500);}
