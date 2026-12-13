@@ -93,10 +93,12 @@ object CarGeely {
     }
 
     /** Max do WINDOW_POS numa área (getCarPropertyConfig.getMaxValue). null se indisponível. */
-    private fun maxPos(m: Any, id: Int, area: Int): Int? = try {
-        val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
-        (cfg.javaClass.getMethod("getMaxValue", Int::class.javaPrimitiveType).invoke(cfg, area) as? Number)?.toInt()
-    } catch (_: Throwable) { null }
+    private fun maxPos(m: Any, id: Int, area: Int): Int? {
+        return try {
+            val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
+            (cfg.javaClass.getMethod("getMaxValue", Int::class.javaPrimitiveType).invoke(cfg, area) as? Number)?.toInt()
+        } catch (_: Throwable) { null }
+    }
 
     /**
      * Abre os vidros em `pct`% (10..100). Caminho preferido: WINDOW_POS = pct% do máximo da área

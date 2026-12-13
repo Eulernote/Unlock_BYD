@@ -112,20 +112,26 @@ object GeelyDiag {
     private fun resolveId(cls: Class<*>?, nome: String): Int? = try { cls?.getField(nome)?.getInt(null) } catch (_: Throwable) { null }
 
     /** min/max de uma propriedade numa área (getCarPropertyConfig.getMinValue/getMaxValue). */
-    private fun minVal(m: Any, id: Int, area: Int): String? = try {
-        val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
-        (cfg.javaClass.getMethod("getMinValue", Int::class.javaPrimitiveType).invoke(cfg, area))?.toString()
-    } catch (_: Throwable) { null }
-    private fun maxVal(m: Any, id: Int, area: Int): String? = try {
-        val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
-        (cfg.javaClass.getMethod("getMaxValue", Int::class.javaPrimitiveType).invoke(cfg, area))?.toString()
-    } catch (_: Throwable) { null }
+    private fun minVal(m: Any, id: Int, area: Int): String? {
+        return try {
+            val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
+            (cfg.javaClass.getMethod("getMinValue", Int::class.javaPrimitiveType).invoke(cfg, area))?.toString()
+        } catch (_: Throwable) { null }
+    }
+    private fun maxVal(m: Any, id: Int, area: Int): String? {
+        return try {
+            val cfg = m.javaClass.getMethod("getCarPropertyConfig", Int::class.javaPrimitiveType).invoke(m, id) ?: return null
+            (cfg.javaClass.getMethod("getMaxValue", Int::class.javaPrimitiveType).invoke(cfg, area))?.toString()
+        } catch (_: Throwable) { null }
+    }
 
     /** Lista de todos os prop IDs que o carro expõe (getPropertyList → CarPropertyConfig.getPropertyId). */
-    private fun propertyList(m: Any): List<Int>? = try {
-        val lst = m.javaClass.getMethod("getPropertyList").invoke(m) as? List<*> ?: return null
-        lst.mapNotNull { cfg -> try { (cfg!!.javaClass.getMethod("getPropertyId").invoke(cfg) as? Number)?.toInt() } catch (_: Throwable) { null } }
-    } catch (_: Throwable) { null }
+    private fun propertyList(m: Any): List<Int>? {
+        return try {
+            val lst = m.javaClass.getMethod("getPropertyList").invoke(m) as? List<*> ?: return null
+            lst.mapNotNull { cfg -> try { (cfg!!.javaClass.getMethod("getPropertyId").invoke(cfg) as? Number)?.toInt() } catch (_: Throwable) { null } }
+        } catch (_: Throwable) { null }
+    }
 
     /** Nome do prop id pela VehiclePropertyIds (se houver método getName; senão varre os campos). */
     private fun idName(cls: Class<*>?, id: Int): String? {
