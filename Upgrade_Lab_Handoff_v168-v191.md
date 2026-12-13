@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v214 (14.81)** (lote Geely "tudo que temos"). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v215 (14.82)** (freeform novo atrás de gatilho). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -554,6 +554,22 @@ Aplica no app tudo o que o garimpo do Sapo (I) + o Diagnóstico Geely no carro (
 3. Bounds largura cheia (BORDA_X=0), só topo/baixo p/ limpar as barras (ler altura real das barras).
 4. Para app aberto pelo launcher da BYD (fora da nossa UI): ao detectar na acessibilidade, **relançar** via startActivity+ActivityOptions (não `am`).
 5. Opcional: `cmd car_service enable-uxr false` p/ destravar em movimento sem depender de freeform.
+
+---
+
+## M. v215 (14.82) — FREEFORM NOVO atrás de gatilho (13/12) — BUILDADO, aguardando teste
+Aplica a reescrita da seção L, **mas desligada por padrão** — a v215 se comporta igual à v214 até ligar o gatilho.
+- `Store.freeformNovo` (OFF por padrão). Gatilho no menu oculto: **"🪟 Freeform NOVO (ActivityOptions + backdrop) — LIGAR/DESLIGAR"**.
+- **Com OFF:** idêntico à v214 (conversão por `am start --windowingMode`/`am task resize`).
+- **Com ON:** `Freeform.onForeground` chama `lancarNovo` → `BackdropActivity.show` (prima o stack, windowingMode 5) → `delay 150ms` → `startActivity(app, ActivityOptions.makeBasic().setLaunchBounds(Rect(0, barraTopo, larguraCheia, altura-barraBaixo)).setLaunchWindowingMode(5))`. Lateral 0 (largura cheia); topo/baixo lidos de `status_bar_height`/`navigation_bar_height` (fallback 48px).
+- `BackdropActivity.kt` nova + entrada no Manifest (resizeable, excludeFromRecents, Translucent).
+- Entregue `Upgrade_Lab_v215.apk` (canal de teste). Frota intacta; nada em dist/ nem app_version.json.
+
+### Validar no Song (Google)
+1. Instalar v215, abrir um app da loja → deve abrir como na v214 (nada mudou ainda).
+2. Menu oculto → "🪟 Freeform NOVO — LIGAR". Abrir um app da loja (ex.: Every Cine) → deve abrir em freeform largura cheia, começando abaixo das barras.
+3. Testar nos carros que NUNCA pegavam o freeform — é o teste decisivo do método novo.
+4. Se quebrar, clicar de novo p/ desligar (volta ao modo v214).
 
 ---
 
