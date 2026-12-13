@@ -163,6 +163,18 @@ object Freeform {
         }
     }
 
+    /**
+     * v216 — aplica o estado de UXR (restrição de direção) conforme Store.uxrOff.
+     * uxrOff=true → `enable-uxr false` (desliga o aviso de "carro andando"); false → `enable-uxr true`.
+     * Mesmo comando do MestreBYD. Independente do freeform. Reaplica no boot (pode resetar ao reiniciar).
+     */
+    fun aplicarUxr(ctx: Context): String {
+        val v = if (Store.uxrOff(ctx)) "false" else "true"
+        return try {
+            AdbShell.run(ctx, "cmd car_service enable-uxr $v 2>&1; echo UBYD_FIM", 10000).output
+        } catch (t: Throwable) { "erro: ${t.message}" }
+    }
+
     /** Altura da barra de status (px) pelos recursos do sistema; 0 se não achar. */
     private fun barTop(ctx: Context): Int = try {
         val id = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")

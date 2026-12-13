@@ -60,6 +60,8 @@ class AutostartService : AccessibilityService() {
         // aplicado por evento, em onForeground, quando um app da loja abre.
         if (Store.isGoogle(applicationContext)) {
             try { Freeform.autoLiberar(applicationContext) } catch (_: Throwable) {}
+            // v216: se o cliente desligou o aviso de movimento, reaplica no boot (o UXR pode resetar ao reiniciar).
+            if (Store.uxrOff(applicationContext)) Thread { try { Freeform.aplicarUxr(applicationContext) } catch (_: Throwable) {} }.start()
         }
         // BATIMENTO: enquanto este serviço de acessibilidade estiver vinculado (o sistema o mantém e
         // o RE-VINCULA sozinho mesmo nesta ROM), garante o MonitorService vivo a cada 25 s. É o que

@@ -204,6 +204,11 @@ object Store {
     /** "Janela acompanha a porta": abrir uma fresta ao abrir/destravar, pra aliviar pressão. */
     fun janelaPorta(ctx: Context): Boolean = prefs(ctx).getBoolean("win_door", false)
     fun setJanelaPorta(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("win_door", v).apply() }
+    /** v216: desabilitar o aviso de "não pode usar com o carro andando" (UXR). OFF por padrão —
+     *  liga pelo gatilho do menu oculto, independente do freeform novo. */
+    fun uxrOff(ctx: Context): Boolean = prefs(ctx).getBoolean("uxr_off", false)
+    fun setUxrOff(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("uxr_off", v).apply() }
+
     /** v215: freeform NOVO (ActivityOptions + backdrop). OFF por padrão — liga pelo gatilho do menu oculto.
      *  Com OFF, o comportamento é idêntico ao da v214 (conversão por am start/task resize). */
     fun freeformNovo(ctx: Context): Boolean = prefs(ctx).getBoolean("freeform_novo", false)

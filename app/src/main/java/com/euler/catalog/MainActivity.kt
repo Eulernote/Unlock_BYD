@@ -593,6 +593,17 @@ class MainActivity : Activity() {
                     "Freeform NOVO DESLIGADO — voltou ao modo da v214 (conversão por am/resize)."
                 android.app.AlertDialog.Builder(this).setTitle("Freeform novo").setMessage(msg).setPositiveButton("OK", null).show(); Unit
             },
+            "🚗 Desabilitar aviso de movimento (enable-uxr) — LIGAR/DESLIGAR" to {
+                val off = !Store.uxrOff(this)
+                Store.setUxrOff(this, off)
+                toast(if (off) "Desabilitando aviso de movimento…" else "Reativando aviso de movimento…")
+                Thread {
+                    val r = try { Freeform.aplicarUxr(applicationContext) } catch (e: Throwable) { "erro: ${e.message}" }
+                    val msg = (if (off) "Aviso de movimento DESLIGADO (enable-uxr false)." else "Aviso de movimento RELIGADO (enable-uxr true).") +
+                        "\n\nResposta do carro:\n$r"
+                    runOnUiThread { android.app.AlertDialog.Builder(this).setTitle("Aviso de movimento").setMessage(msg).setPositiveButton("OK", null).show() }
+                }.start(); Unit
+            },
             "♻ Reexibir TODOS os apps (recuperar ocultos)" to {
                 toast("Reexibindo todos os apps ocultos…")
                 Thread {
