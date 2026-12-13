@@ -55,8 +55,8 @@ class DoorWatcher : android.app.Service() {
                     }
                 }
                 if (Store.camSeta(app)) {
-                    // TURN_SIGNAL_STATE: 1=direita, 2=esquerda, 0=nenhuma → abre a câmera do lado.
-                    val seta = CarGeely.readInt(app, "TURN_SIGNAL_STATE", 0) ?: 0
+                    // BCM_TURN_LEVER_STATUS (vendor): 1=esquerda, 2=direita, 0=nenhuma → abre o lado.
+                    val seta = CarGeely.readTurnVendor(app)
                     if (seta != 0 && setaAnterior == 0 && !camAberta) { if (CarCamera.openSide(app, seta)) camAberta = true }
                     else if (seta == 0 && setaAnterior != 0 && camAberta) { CarCamera.hideRear(app); camAberta = false }
                     setaAnterior = seta

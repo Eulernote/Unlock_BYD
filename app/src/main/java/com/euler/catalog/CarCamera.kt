@@ -22,25 +22,31 @@ object CarCamera {
     fun openRear(ctx: Context): Boolean = openSide(ctx, 0)
 
     /**
-     * Abre a câmera do lado da seta. side: 1=direita, 2=esquerda, 0=traseira/padrão
-     * (VehicleTurnSignal: RIGHT=1, LEFT=2). O app de AVM da ECARX mostra a visão surround; passamos
-     * o lado como extra (best-effort) — se ele não honrar, abre a surround mesmo assim.
+     * Abre a câmera do lado da seta. side: 1=esquerda, 2=direita, 0=traseira
+     * (BCM_TURN_LEVER_STATUS / TurnSignalMonitor do DualDashcam: LEFT=1, RIGHT=2).
+     * Caminho preferido: bdstar.render.engine (visão real, por lado) na nossa própria tela.
+     * Fallback: activity de AVM da ECARX (mostra a surround inteira).
      */
     fun openSide(ctx: Context, side: Int): Boolean {
         val c = ctx.applicationContext
-        val lado = when (side) { 1 -> "right"; 2 -> "left"; else -> "rear" }
-        // 1) activity de AVM/estacionamento da ECARX, com dica de lado (vários nomes de extra).
+        // 1) bdstar.render.engine → nossa GeelyCamActivity (lado certo).
+        if (BdstarEvs.isAvailable()) {
+            try { GeelyCamActivity.openSide(c, side); return true } catch (_: Throwable) {}
+        }
+        // 2) activity de AVM/estacionamento da ECARX (fallback, surround inteira).
+        val lado = when (side) { 1 -> "left"; 2 -> "right"; else -> "rear" }
         try {
             val i = Intent().setClassName(PARKING, PARKING_ACT).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             i.putExtra("side", lado); i.putExtra("camera", lado); i.putExtra("view", lado); i.putExtra("position", side)
             c.startActivity(i); return true
         } catch (_: Throwable) {}
-        // 2) PiP do DualDashcam (se instalado)
+        // 3) PiP do DualDashcam (se instalado)
         try { c.sendBroadcast(Intent(PIP_SHOW).putExtra("side", lado)); return true } catch (_: Throwable) {}
         return false
     }
 
     fun hideRear(ctx: Context) {
+        try { GeelyCamActivity.fecharSeAberta() } catch (_: Throwable) {}
         try { ctx.applicationContext.sendBroadcast(Intent(PIP_HIDE)) } catch (_: Throwable) {}
     }
 }

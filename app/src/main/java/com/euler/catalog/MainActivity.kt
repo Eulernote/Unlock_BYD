@@ -593,6 +593,11 @@ class MainActivity : Activity() {
                     "Freeform NOVO DESLIGADO — voltou ao modo da v214 (conversão por am/resize)."
                 android.app.AlertDialog.Builder(this).setTitle("Freeform novo").setMessage(msg).setPositiveButton("OK", null).show(); Unit
             },
+            "📷 Ver câmeras Geely (bdstar EVS: AVM/traseira/laterais)" to {
+                if (!BdstarEvs.isAvailable())
+                    toast("bdstar.render.engine indisponível neste carro — rode o Diagnóstico Geely")
+                GeelyCamActivity.open(applicationContext, "avm", "avm"); Unit
+            },
             "🚗 Desabilitar aviso de movimento (enable-uxr) — LIGAR/DESLIGAR" to {
                 val off = !Store.uxrOff(this)
                 Store.setUxrOff(this, off)

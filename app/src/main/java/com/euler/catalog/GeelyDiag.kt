@@ -97,6 +97,25 @@ object GeelyDiag {
         } catch (_: Throwable) { false }
         sb.append("• MainAvmActivity resolve: ").append(if (act) "sim" else "não").append("\n")
 
+        // Caminho REAL de câmera (centinela/DualDashcam): serviço bdstar.render.engine.
+        sb.append("\n──────── CÂMERA bdstar.render.engine (mostrar/gravar) ────────\n")
+        sb.append("• bdstar.render.engine: ").append(if (BdstarEvs.isAvailable()) "DISPONÍVEL ✅" else "indisponível").append("\n")
+        for (svc in listOf("bdstar.render.engine", "evsengine", "car_service")) {
+            val b = try {
+                val sm = Class.forName("android.os.ServiceManager")
+                sm.getDeclaredMethod("getService", String::class.java).invoke(null, svc) != null
+            } catch (_: Throwable) { false }
+            sb.append("  - serviço ").append(svc).append(": ").append(if (b) "existe" else "não").append("\n")
+        }
+        sb.append("• previewTypes conhecidos: avm, rvc, dvr · cameraIds: avm, left, right, rvc\n")
+
+        // Seta: comparar prop vendor (usado pelo DualDashcam) vs padrão.
+        sb.append("\n──────── SETA (seta → câmera do lado) ────────\n")
+        val tv = try { readAny(m, 557883909, 0) ?: "—" } catch (_: Throwable) { "—" }
+        val tp = try { readAny(m, 289408008, 0) ?: "—" } catch (_: Throwable) { "—" }
+        sb.append("• VENDOR BCM_TURN_LEVER (0x2140A205): ").append(tv).append("  (1=esq, 2=dir — é o que usamos)\n")
+        sb.append("• padrão TURN_SIGNAL_STATE (0x11400408): ").append(tp).append("\n")
+
         sb.append("\n================ FIM ================\n")
         return sb.toString()
     }

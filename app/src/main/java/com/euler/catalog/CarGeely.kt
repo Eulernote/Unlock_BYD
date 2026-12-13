@@ -92,6 +92,19 @@ object CarGeely {
         return ok
     }
 
+    /**
+     * Lê a seta pelo prop VENDOR BCM_TURN_LEVER_STATUS (557883909 = 0x2140A205), área global.
+     * Confirmado no TurnSignalMonitor do DualDashcam: 0=nenhuma, 1=esquerda, 2=direita.
+     * Mais confiável que o TURN_SIGNAL_STATE padrão (que no EX2 ficou em 0).
+     */
+    fun readTurnVendor(ctx: Context): Int {
+        val m = manager(ctx) ?: return 0
+        return try {
+            (m.javaClass.getMethod("getIntProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+                .invoke(m, 557883909, 0) as? Int) ?: 0
+        } catch (_: Throwable) { 0 }
+    }
+
     /** Max do WINDOW_POS numa área (getCarPropertyConfig.getMaxValue). null se indisponível. */
     private fun maxPos(m: Any, id: Int, area: Int): Int? {
         return try {
