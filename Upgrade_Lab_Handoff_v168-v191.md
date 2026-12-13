@@ -432,7 +432,7 @@ Novos: `CarGeely.kt`, `NavFloaterService.kt`, `DoorWatcher.kt`, `CarCamera.kt`, 
 | ENV_OUTSIDE_TEMPERATURE | `291505923` | 0x11600703 | temp externa |
 | PERF_VEHICLE_SPEED | `289408000` | 0x11400400 | |
 | PERF_ODOMETER | `289408001` | 0x11400401 | |
-| **WINDOW_POS** (vidros) | `322964416` | 0x13410B10 | set val **10** = abre, **0** = fecha |
+| **WINDOW_POS** (vidros) | `322964416` | 0x13400BC0 | set val **10** = abre, **0** = fecha |
 | **DOOR_POS** (gatilho porta) | `373295872` | 0x16400B00 | registerCallback p/ "janela acompanha a porta" |
 | **Seta/turn-signal** (gatilho câmera) | `557883909` | 0x2140A205 | **vendor** — gatilho do rear cam |
 | AEB observer | `557858874` | 0x2140403A | vendor (não precisamos) |
@@ -442,7 +442,7 @@ Novos: `CarGeely.kt`, `NavFloaterService.kt`, `DoorWatcher.kt`, `CarCamera.kt`, 
 ### I.2 ÁREAS — a lição mais importante
 O Sapo **NÃO hardcoda área**; ele **sonda** as áreas candidatas e usa a que responde (e cacheia). Replicar isso no `CarGeely.kt` (hoje chuta a área):
 - **HVAC (temp/fan/power):** itera áreas via `getCarPropertyConfig(id).getAreaIds()` e usa a 1ª válida. Para fan, loga "nenhuma área respondeu HVAC_FAN_SPEED" quando falha — ou seja, tenta várias.
-- **Vidros (WINDOW_POS 0x13410B10):** áreas por vidro = `{16, 64, 256, 1024}` (0x10, 0x40, 0x100, 0x400) = diant-esq, diant-dir, tras-esq, tras-dir.
+- **Vidros (WINDOW_POS 0x13400BC0):** áreas por vidro = `{16, 64, 256, 1024}` (0x10, 0x40, 0x100, 0x400) = diant-esq, diant-dir, tras-esq, tras-dir.
 - **DRIVE_MODE:** tenta áreas `{0, 1, 0x1000000}` (= `{0,1,16777216}`), usa a 1ª válida.
 - **REGEN:** tenta áreas `{0, 1}`.
 
@@ -469,7 +469,47 @@ Bônus: `pause_audio_on_door` — porta do motorista (área 1) abre → `input k
 ### I.7 "Otimização de vídeo"
 Continua **não localizada no dex** como mecanismo de vídeo real — só há `ExSapoCast` (decoder de cast) e o rótulo no `resources.arsc`. Provavelmente é marketing / nome do cast. Não há ganho a replicar aqui.
 
-> **Resumo p/ aplicar no app:** no `CarGeely.kt` trocar os chutes de área por **sonda de áreas** (getAreaIds, usa a 1ª que responde, cacheia) e usar os IDs/valores desta seção; no `DoorWatcher.kt` usar WINDOW_POS=0x13410B10 (10/0) + mapa porta→vidro `1→16,4→64,16→256,64→1024`; `CarCamera.kt` já está no caminho certo (`com.ecarx.parking/.MainAvmActivity`). **Ainda assim rodar o Diagnóstico Geely no carro p/ confirmar quais áreas existem neste EX2 antes de ligar por padrão.**
+> **Resumo p/ aplicar no app:** no `CarGeely.kt` trocar os chutes de área por **sonda de áreas** (getAreaIds, usa a 1ª que responde, cacheia) e usar os IDs/valores desta seção; no `DoorWatcher.kt` usar WINDOW_POS=0x13400BC0 (10/0) + mapa porta→vidro `1→16,4→64,16→256,64→1024`; `CarCamera.kt` já está no caminho certo (`com.ecarx.parking/.MainAvmActivity`). **Ainda assim rodar o Diagnóstico Geely no carro p/ confirmar quais áreas existem neste EX2 antes de ligar por padrão.**
+
+---
+
+## J. RESULTADO DO DIAGNÓSTICO GEELY NO CARRO (12/12 22:08 — CONFIRMADO)
+Carro **1C39-B52B** · IHU629G · SDK 28 · grupo=geely · `✅ CarPropertyManager aberto`. **Bate com o garimpo do Sapo (seção I), com bônus.**
+
+| Prop | id | áreas REAIS no carro | valor |
+|---|---|---|---|
+| HVAC_POWER_ON | 0x15200510 | 0x0 (global) | false |
+| HVAC_AC_ON | 0x15200505 | 0x0 | false |
+| HVAC_FAN_SPEED | 0x15400500 | 0x0 | 0 |
+| **HVAC_TEMPERATURE_SET** | 0x15600503 | **0x1, 0x4** (2 zonas: esq/dir) | 0 |
+| HVAC_TEMPERATURE_CURRENT | 0x15600502 | **não existe** neste carro | — |
+| **WINDOW_POS** | **0x13400BC0** | **0x10,0x40,0x100,0x400**,0x10000,0x20000 | 0 (6 áreas: 4 vidros + teto/2) |
+| WINDOW_MOVE | 0x13400BC1 | mesmas 6 | 0 |
+| DOOR_LOCK | 0x16200B02 | **não existe** | — |
+| **DOOR_POS** | 0x16400B00 | **0x1,0x4,0x10,0x40**,0x20000000 | 2 (fechadas) |
+| **TURN_SIGNAL_STATE** | **0x11400408** | **0x0 (global, PADRÃO AOSP)** | 0 |
+| EV_BATTERY_LEVEL | 0x11600309 | 0x0 | 150000.0 (raw) |
+| INFO_EV_BATTERY_CAPACITY | 0x11600106 | 0x0 | 150000.0 |
+| RANGE_REMAINING | 0x11600308 | 0x0 | 0 (carro parado) |
+| PERF_ODOMETER | 0x11600204 | 0x0 | 0 (carro parado) |
+| IGNITION_STATE | 0x11400409 | 0x0 | **4 = ligado** |
+
+**Câmera:** `com.ecarx.parking: instalado` · `br.com.central.dualdashcam: ausente` · **`MainAvmActivity resolve: sim`** → caminho do `CarCamera.kt` validado.
+
+### Ajustes que o diagnóstico define (aplicar no `CarGeely.kt`/`DoorWatcher.kt` na próxima versão)
+1. **Temp:** usar `HVAC_TEMPERATURE_SET 0x15600503` áreas **0x1 (esq) e 0x4 (dir)** — não é global, são 2 zonas. `HVAC_TEMPERATURE_CURRENT` não existe (ler cabine por outra via ou omitir).
+2. **Vidros:** `WINDOW_POS 0x13400BC0`; vidros = áreas 0x10/0x40/0x100/0x400 (as 6 incluem teto solar 0x10000 e +1). Correção: no handoff o hex estava errado (era 0x13410B10) — o valor decimal 322964416 do Sapo = 0x13400BC0, confirmado.
+3. **Seta/câmera:** usar o **`TURN_SIGNAL_STATE` PADRÃO 0x11400408 (global)** em vez do vendor 0x2140A205 do Sapo — este carro tem o padrão. Ler o valor (esq/dir) e abrir a câmera do lado correspondente.
+4. **DOOR_LOCK ausente** → trava fica indisponível neste carro (só via shell/API se houver outro caminho).
+5. **Cluster inacessível** confirmado → **esconder o botão de cluster nos Geely**.
+
+### Pedidos do Euler p/ a tela do app (12/12, a implementar na próxima versão — NÃO compilado)
+- Criar botão **"Funções extras Geely"** no menu; as 3 opções (botões flutuantes, janela-porta, câmera-seta) ficam dentro dele.
+- **Botão de cluster some nos Geely.**
+- **"Instalar todos os apps"** não inclui apps **>500 MB** (esses são manuais).
+- **Janela acompanha a porta:** porcentagem de **10% a 100%, de 10 em 10%** (não mais só 10%; nem os presets Pouca/Média/Muita).
+- **Câmera na seta:** tirar o rótulo "(Geely/Song EVS)" do texto; abre a câmera do lado da seta.
+- **Botões flutuantes:** Voltar+Início fixos, 3º botão alterna Recentes ↔ Fechar tudo.
 
 ---
 
