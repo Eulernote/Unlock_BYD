@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v215 (14.82)** (freeform novo atrás de gatilho). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v216 (14.83)** (freeform novo + enable-uxr, ambos atrás de gatilho). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -570,6 +570,16 @@ Aplica a reescrita da seção L, **mas desligada por padrão** — a v215 se com
 2. Menu oculto → "🪟 Freeform NOVO — LIGAR". Abrir um app da loja (ex.: Every Cine) → deve abrir em freeform largura cheia, começando abaixo das barras.
 3. Testar nos carros que NUNCA pegavam o freeform — é o teste decisivo do método novo.
 4. Se quebrar, clicar de novo p/ desligar (volta ao modo v214).
+
+---
+
+## N. v216 (14.83) — gatilho independente: desabilitar aviso de movimento (13/12) — BUILDADO
+Dois gatilhos independentes no menu oculto, cada um testável sozinho:
+- **"🪟 Freeform NOVO …"** (v215) — inalterado.
+- **"🚗 Desabilitar aviso de movimento (enable-uxr) — LIGAR/DESLIGAR"** (NOVO): `Store.uxrOff` (OFF por padrão). Liga → `Freeform.aplicarUxr` roda `cmd car_service enable-uxr false` (desliga a restrição de direção do Android Automotive — some o "não pode usar com o carro andando"); desliga → `enable-uxr true`. Reaplica no boot (AutostartService) se ligado, porque o UXR pode resetar ao reiniciar. Mesmo comando do MestreBYD.
+- Entregue `Upgrade_Lab_v216.apk`. Frota intacta.
+
+Nota de arquitetura (confirmada): como o cliente abre o app pelo launcher da BYD e o guardião só age depois, **os dois métodos de freeform têm um instante inicial em tela cheia**; o freeform novo melhora a CONFIABILIDADE (reparenta via ActivityOptions, sem o fecha/reabre), e o `enable-uxr false` é o que mata o aviso de movimento nesse instante. Eliminar o instante cheio de vez exigiria abrir os apps pela nossa própria tela/dock (não feito).
 
 ---
 
