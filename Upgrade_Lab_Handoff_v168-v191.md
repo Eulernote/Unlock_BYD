@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v216 (14.83)** (freeform novo + enable-uxr, ambos atrás de gatilho). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v217 (14.84)** (câmera Geely ao vivo via bdstar + seta correta). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -607,6 +607,23 @@ Os dois GRAVAM/mostram as câmeras do Geely. Caminho real (o que falta no nosso)
 2. **Câmera na seta correta:** vendor 557883909, esq=1/dir=2, cameraId "left"/"right".
 3. **Sentinela (Slice C):** centinela usa CAR_SPEED/CAR_POWERTRAIN — modelo pronto.
 4. Adicionar ao Diagnóstico Geely: checar se `bdstar.render.engine` existe (ServiceManager) e listar previewTypes/cameraIds que respondem.
+
+---
+
+## P. v217 (14.84) — CÂMERA DO GEELY ao vivo (bdstar.render.engine) + seta correta — BUILDADO
+- **`BdstarEvs.kt`** (novo): anexa a câmera do Geely a uma Surface via serviço `bdstar.render.engine` (ServiceManager + transact(2) com previewType/cameraId) — caminho do centinela/DualDashcam. É a base para mostrar E depois gravar.
+- **`GeelyCamActivity.kt`** (novo): visualização ao vivo em SurfaceView; botões AVM/Traseira/Esquerda/Direita + fechar. previewType avm/rvc/dvr, cameraId avm/left/right/rvc.
+- **CarCamera.openSide:** no Geely abre a GeelyCamActivity no lado certo (fallback = activity AVM da ECARX). `hideRear` fecha a view.
+- **Câmera na seta CORRIGIDA:** `CarGeely.readTurnVendor` lê o prop VENDOR `557883909` (BCM_TURN_LEVER_STATUS, **esq=1, dir=2**) em vez do padrão 289408008 (que no EX2 ficava 0) — corrige o lado invertido do v214.
+- **GeelyDiag ampliado:** checa `bdstar.render.engine`/`evsengine`/`car_service`, lista previewTypes/cameraIds conhecidos, e compara o valor da seta vendor vs padrão.
+- Botão de teste no menu oculto **"📷 Ver câmeras Geely (bdstar EVS)"**. GeelyCamActivity no Manifest (fullscreen).
+- Entregue `Upgrade_Lab_v217.apk`. Frota intacta.
+
+### Validar no carro
+1. Menu oculto → **"📷 Ver câmeras Geely"**: deve mostrar a câmera; testar os botões AVM/Traseira/Esquerda/Direita (quais cameraIds respondem).
+2. Rodar o **Diagnóstico Geely** novo: confirmar `bdstar.render.engine` DISPONÍVEL e o valor da seta vendor ao ligar seta esq/dir.
+3. "Funções extras Geely" → câmera na seta: ligar seta e ver se abre o lado correto.
+> Depois disso: **gravação no Geely** = reaproveitar a engine do RecCam trocando a fonte (AVMCamera/bmmcamera → Surface do MediaCodec anexada pelo BdstarEvs, previewType "dvr").
 
 ---
 
