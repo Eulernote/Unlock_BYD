@@ -535,4 +535,26 @@ Aplica no app tudo o que o garimpo do Sapo (I) + o Diagnóstico Geely no carro (
 
 ---
 
+## L. FREEFORM — por que o nosso é intermitente (garimpo Taskbar 6.2.2 + MestreBYD 2.0, 13/12)
+**Descoberta decisiva:** não é a setting (`enable_freeform_support`) nem reboot (Euler reiniciou 3x/aplicou 3x, não entrou), nem a borda, nem o tamanho da tela. É o **método de lançamento**.
+
+**Como Taskbar E MestreBYD fazem (os dois iguais, funcionam em TODOS os carros):**
+1. **Abrem o app eles mesmos** com `startActivity(intent, ActivityOptions.makeBasic().setLaunchBounds(rect).setLaunchWindowingMode(5).toBundle())` — modo freeform + bounds vão JUNTO no lançamento, pela API (setLaunchWindowingMode é hidden → via reflection). **Não** usam `am start --windowingMode` como caminho principal.
+2. **Backdrop/activity de apoio ANTES de abrir o app:** MestreBYD sobe uma `BackdropActivity` (fullscreen, sem animação) → `delay(150ms)` → aí lança o app em freeform. Taskbar mantém uma `InvisibleActivityFreeform` viva. Isso "prima" o stack de freeform; sem isso, o lançamento cai em fullscreen de forma imprevisível.
+3. **Bounds = largura cheia, só topo/baixo:** `Rect(0, statusBarH, larguraCheia, altura - navBarH)` (MestreBYD FreeformLauncher linha 446). **Lateral = 0.** Depois aplica um % de tamanho (30–100, centralizado); em 100% é o rect cheio só descontando as barras.
+4. MestreBYD ainda roda `cmd car_service enable-uxr false` (desliga a restrição de direção — caminho direto p/ "trava em movimento") e `am start --user N --windowingMode 5` como alternativa via ADB local.
+
+**Por que o NOSSO (Freeform.kt) é intermitente:** nós deixamos o cliente abrir o app pelo launcher da BYD e, DEPOIS (evento de acessibilidade), tentamos **converter** a tarefa já aberta em fullscreen com `am start --windowingMode 5` + `am task resize`. Converter depois do fato é o que falha: em muitas ROMs o `am --windowingMode` é ignorado e o resize corre contra o relançamento; sem backdrop, cai em fullscreen. Quando por acaso já existe um stack de freeform, funciona; senão, não. Daí "mesma versão, uns sim, uns não".
+
+**Resposta à pergunta do Euler:** SIM — borda só em cima e embaixo basta (lateral 0). O que segura em freeform não é a borda, é o modo de lançamento. As barras do Google: nem o Taskbar as remove — ele só posiciona a janela abaixo delas (mesmo caminho pra nós).
+
+### Plano de reescrita do freeform (próxima versão, a autorizar)
+1. Lançar o app NÓS MESMOS: `startActivity(launchIntent, ActivityOptions.makeBasic().setLaunchBounds(Rect(0, topo, w, h-baixo)).setLaunchWindowingMode(5))` (setLaunchWindowingMode via reflection), no lugar de `am start --windowingMode`/`am task resize`.
+2. Adicionar uma **BackdropActivity** (fullscreen, sem anim) + delay ~150ms antes de lançar — ou activity invisível em freeform p/ primar o stack.
+3. Bounds largura cheia (BORDA_X=0), só topo/baixo p/ limpar as barras (ler altura real das barras).
+4. Para app aberto pelo launcher da BYD (fora da nossa UI): ao detectar na acessibilidade, **relançar** via startActivity+ActivityOptions (não `am`).
+5. Opcional: `cmd car_service enable-uxr false` p/ destravar em movimento sem depender de freeform.
+
+---
+
 *Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
