@@ -583,4 +583,31 @@ Nota de arquitetura (confirmada): como o cliente abre o app pelo launcher da BYD
 
 ---
 
+## O. CÂMERA DO GEELY — garimpo centinela (com.bilang042.aureseyes v1.1) + DualDashcam (br.com.central.dualdashcam v0.7.6), 13/12
+Os dois GRAVAM/mostram as câmeras do Geely. Caminho real (o que falta no nosso):
+
+### Caminho da câmera (bdstar.render.engine) — como mostrar E gravar no Geely
+- Serviço do sistema **`bdstar.render.engine`** via `ServiceManager.getService("bdstar.render.engine")` (reflection).
+- Anexa a câmera a uma **Surface**: `binder.transact(2, parcel, ...)` (TRANSACTION_SET_PREVIEW_PARAM=2) com: interfaceToken `"bdstar.render.engine"`, o **SurfaceProducer** da Surface (lido do Parcel da Surface, offset ~12), `previewType` e `cameraId` (C-strings alinhadas em 4).
+- **previewType:** `DVR`, `AVM`, `RVC`. **cameraId:** `"avm"`, **`"left"`, `"right"`** (as laterais existem por nome!).
+- Gravação: a Surface = `MediaCodec.createInputSurface()` (`video/avc`, DVR 1920x800, bitrate configurável) → grava em clipes (DvrService/DvrClip). Se não vêm frames: `stop evsengine; sleep 1; start evsengine` e reanexa.
+- Permissões usadas: CAR_DVR, CAR_EXTERIOR_LIGHTS (setas), CAR_SPEED/CAR_POWERTRAIN (sentinela).
+
+### Câmera na seta — CORREÇÃO do que fizemos
+- DualDashcam `TurnSignalMonitor` usa o prop **VENDOR `557883909` (0x2140A205, BCM_TURN_LEVER_STATUS)** com **ESQUERDA=1, DIREITA=2**, registerCallback/getIntProperty.
+- **No nosso v214 usamos o prop PADRÃO (289408008) e mapeamento 1=direita/2=esquerda → provavelmente INVERTIDO, e o padrão pode ficar sempre 0.** Corrigir: ler o vendor 557883909, esq=1/dir=2, e abrir a câmera do lado via bdstar cameraId "left"/"right".
+
+### Verificação do que fizemos (resposta ao Euler)
+- **Mostrar câmera:** hoje só abrimos `com.ecarx.parking/.MainAvmActivity` — mostra a AVM inteira, não o lado, não embute na nossa UI. Funciona como atalho, mas não é o caminho dos apps que gravam.
+- **Gravar no Geely:** NÃO temos — o RecCam é só BYD (bmmcamera). Para gravar no Geely precisa do caminho bdstar.render.engine acima (um "RecCam Geely").
+- **Seta:** prop/lado provavelmente errados (ver acima).
+
+### Útil para adotar
+1. **RecCam Geely** via bdstar.render.engine → Surface do MediaCodec (reaproveita quase toda a engine de clipes/armazenamento do RecCam atual; só troca a FONTE da câmera).
+2. **Câmera na seta correta:** vendor 557883909, esq=1/dir=2, cameraId "left"/"right".
+3. **Sentinela (Slice C):** centinela usa CAR_SPEED/CAR_POWERTRAIN — modelo pronto.
+4. Adicionar ao Diagnóstico Geely: checar se `bdstar.render.engine` existe (ServiceManager) e listar previewTypes/cameraIds que respondem.
+
+---
+
 *Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
