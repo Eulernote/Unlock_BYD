@@ -62,6 +62,7 @@ object LiveCam {
     private var track: VideoTrack? = null
     private var helper: SurfaceTextureHelper? = null
     private var avm: Any? = null
+    private var bdSurface: android.view.Surface? = null   // Geely: Surface do bdstar.render.engine
     private var camLabel = ""
     @Volatile private var viewKey = ""   // "" = imagem inteira; "v:front"... = recorte de uma câmera do 360
     private var camKey = ""              // o que o celular escolheu (tag real ou "v:...")
@@ -507,7 +508,11 @@ object LiveCam {
     private fun panoTag(): String? = PANO_ORDER.firstOrNull { cameraId(it) >= 0 }
     private fun isStrip() = camH > 0 && camW.toFloat() / camH > 2.5f
 
+    /** Geely usa o serviço de render bdstar (não a AVMCamera da BYD). */
+    private fun isGeelyCam(): Boolean = try { appCtx?.let { Store.isGeely(it) && BdstarEvs.isAvailable() } ?: false } catch (_: Throwable) { false }
+
     fun listCams(): List<String> {
+        if (isGeelyCam()) return listOf("g:avm", "g:rvc", "g:left", "g:right")
         val out = ArrayList<String>(); val ids = HashSet<Int>()
         if (panoTag() != null) out.addAll(listOf("v:360", "v:front", "v:rear", "v:left", "v:right"))
         for (t in PRIORITY + arrayOf("dms", "face", "d954_h_m", "d954_h_s", "d954_l_m", "d954_l_s")) {
@@ -568,6 +573,7 @@ object LiveCam {
 
     /** Escolhe câmera real ou visão do 360 (frente/ré/esquerda/direita/360) sem reabrir a câmera à toa. */
     private fun selectCam(want0: String, size: String) {
+        if (isGeelyCam()) { openBdstar(want0, size); return }
         val pano = panoTag()
         val want = if ((want0 == "auto" || want0.isBlank()) && pano != null) "v:360" else want0
         if (want.startsWith("v:")) {
@@ -595,6 +601,30 @@ object LiveCam {
         } else {
             val ow = minOf(w, OUT_W); source?.adaptOutputFormat(ow, (ow.toLong() * h / w).toInt().coerceAtLeast(90) / 2 * 2, OUT_FPS)
         }
+    }
+
+    /**
+     * Geely: alimenta o pipeline WebRTC com a câmera do bdstar.render.engine.
+     * Envolve a MESMA SurfaceTexture do WebRTC numa Surface e anexa pelo BdstarEvs — daí os quadros
+     * seguem pro painel igual ao BYD, só trocando a fonte. want: "g:avm/rvc/left/right".
+     */
+    private fun openBdstar(want: String, size: String) {
+        val h = helper ?: throw IllegalStateException("pipeline")
+        val cam = when (want.removePrefix("g:")) { "left" -> "left"; "right" -> "right"; "rvc" -> "rvc"; else -> "avm" }
+        val prev = if (cam == "rvc") "rvc" else "avm"
+        var w = 1280; var hh = 720
+        val m = Regex("^(\\d+)x(\\d+)$").find(size)
+        if (m != null) { w = m.groupValues[1].toInt(); hh = m.groupValues[2].toInt() }
+        // Libera a Surface anterior (troca de câmera) e monta a nova sobre a SurfaceTexture do WebRTC.
+        try { bdSurface?.release() } catch (_: Throwable) {}
+        h.setTextureSize(w, hh)
+        val st: SurfaceTexture = h.surfaceTexture
+        st.setDefaultBufferSize(w, hh)
+        val surf = android.view.Surface(st)
+        bdSurface = surf
+        if (!BdstarEvs.attach(surf, prev, cam)) throw IllegalStateException("bdstar.render.engine não aceitou a câmera '$cam'")
+        camW = w; camH = hh; camLabel = want; viewKey = ""; camKey = want; sizeMode = if (m != null) size else "auto"
+        Log.i(TAG, "câmera Geely $cam/$prev ${w}x$hh (bdstar) aberta")
     }
 
     private fun openAvm(want: String, size: String) {
@@ -639,6 +669,8 @@ object LiveCam {
     }
 
     private fun closeAvm() {
+        try { bdSurface?.release() } catch (_: Throwable) {}
+        bdSurface = null
         val o = avm ?: return
         avm = null
         val c = o.javaClass
