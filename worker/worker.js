@@ -388,8 +388,7 @@ async function handle(request, env){
       const b = await request.json().catch(()=>({}));
       const id = String(b.id||'').trim();
       if(!id) return json({ok:false}, 400);
-      const c = await getCar(env, id);
-      if(!c) return json({ok:false});
+      // Grava o diagnóstico mesmo de carro não-cadastrado (ex.: carro de teste), pra não se perder.
       const type = ['crash','mic','pronuncia','info','teste','completo'].indexOf(String(b.type)) >= 0 ? String(b.type) : 'info';
       const text = String(b.text||'').slice(0, 9000);
       if(!text) return json({ok:false});

@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v213 (14.80)** (lote Geely). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v214 (14.81)** (lote Geely "tudo que temos"). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -510,6 +510,28 @@ Carro **1C39-B52B** · IHU629G · SDK 28 · grupo=geely · `✅ CarPropertyManag
 - **Janela acompanha a porta:** porcentagem de **10% a 100%, de 10 em 10%** (não mais só 10%; nem os presets Pouca/Média/Muita).
 - **Câmera na seta:** tirar o rótulo "(Geely/Song EVS)" do texto; abre a câmera do lado da seta.
 - **Botões flutuantes:** Voltar+Início fixos, 3º botão alterna Recentes ↔ Fechar tudo.
+
+---
+
+## K. v214 (14.81) — LOTE GEELY "tudo que temos" (12/12, Opus 4.8) — BUILDADO, aguardando teste no carro
+Aplica no app tudo o que o garimpo do Sapo (I) + o Diagnóstico Geely no carro (J) confirmaram. **Tudo OFF por padrão; frota BYD intacta.** Nada em `dist/` nem `app_version.json`.
+
+- **"Funções extras Geely":** o botão "Configurações do carro" vira **"⚙ Funções extras Geely"** no grupo geely (header da tela também). Dentro: botões flutuantes, janela-porta, câmera-seta.
+- **Botão de cluster some nos Geely:** "⤢ Projeção no cluster" só aparece quando `!isGeely` (cluster ECARX inacessível).
+- **`CarGeely.kt` com IDs/áreas reais do EX2:** `HVAC_FAN_SPEED=0x15400500` (global), `HVAC_TEMPERATURE_SET` nas **2 zonas 0x1/0x4**, `WINDOW_POS=0x13400BC0`/`WINDOW_MOVE=0x13400BC1`, vidros nas áreas 0x10/0x40/0x100/0x400.
+- **Janela acompanha a porta = 10–100% (de 10 em 10):** `Store.janelaAberturaPct` (padrão 30). `CarGeely.setWindowPct` usa **WINDOW_POS = pct% do máximo da área** (lê `getMaxValue`); fallback WINDOW_MOVE por tempo proporcional. Slider na tela + "Testar agora". (cmd `win_pct` no CarGeely.)
+- **Câmera na seta pelo lado:** `TURN_SIGNAL_STATE` **padrão 0x11400408** (1=dir, 2=esq); `CarCamera.openSide` abre `com.ecarx.parking/.MainAvmActivity` passando o lado como extra (best-effort — se o app não honrar, abre a surround). Sem rótulo "EVS" no texto.
+- **Botões flutuantes:** Voltar+Início fixos; 3º alterna **Recentes ↔ Fechar tudo** (modo "close" agora inclui Voltar+Início+Fechar).
+- **"Instalar todos os que faltam" pula apps >500 MB** (`enqueueAll`), avisa quais ficaram de fora (instalar manual).
+- **GeelyDiag ampliado:** além do que já tinha — **WINDOW_POS min/max por área** (p/ confirmar o %), **props vendor** (DRIVE_MODE 0x22010100, REGEN 0x20020500, seta vendor 0x2140A205), e **lista completa de propriedades** que o carro expõe (até 100) p/ achar o que falta. Agora **avisa no toast se foi ou não ao painel**.
+
+### Painel (worker, no ar no main)
+- `/api/diag` agora **grava o diagnóstico mesmo de carro não-cadastrado** (antes rejeitava com `ok:false` se o carId não estivesse na frota — provável motivo do diagnóstico do Geely de teste não ter aparecido). Assim todo diagnóstico/varredura consta no painel p/ facilitar o envio ao chat.
+
+### A confirmar no carro (próximo teste)
+- Câmera na seta: se o `MainAvmActivity` **troca de lado** pelos extras (senão abre a surround; ver se precisa de outro mecanismo).
+- Janela %: se `WINDOW_POS` tem `getMaxValue` útil (a varredura nova mostra min/max); senão cai no fallback por tempo.
+- Rodar o GeelyDiag de novo e **conferir se chegou ao painel** (toast "Enviado ✓").
 
 ---
 
