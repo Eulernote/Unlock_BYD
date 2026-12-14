@@ -111,6 +111,8 @@ object GoogleScan {
         val shellOk = BooleanArray(1)
         etapa("SISTEMA") { sistema(r) }
         etapa("SHELL (ADB LOCAL)") { shellOk[0] = shell(r) }
+        var vid: VeiculoId.Resultado? = null
+        etapa("IDENTIFICAÇÃO DO VEÍCULO (códigos do sistema)") { vid = identificacao(r, shellOk[0]) }
         etapa("DEVICE OWNER") { deviceOwner(r, shellOk[0], varredura, atuar) }
         etapa("FUNÇÕES QUE NO BYD SIMPLES USAM DEVICE OWNER — PELO SHELL") { semDono(r, shellOk[0], atuar) }
         val car = CarProps(r.app, shellOk[0])
@@ -121,7 +123,7 @@ object GoogleScan {
         etapa("TELEMETRIA") { telemetria(r, car) }
         etapa("CÂMERAS") { cameras(r, varredura, shellOk[0]) }
         etapa("MICROFONE") { microfone(r) }
-        etapa("LOCALIZAÇÃO (serve p/ mapa ao vivo?)") { localizacao(r, varredura) }
+        etapa("LOCALIZAÇÃO (serve p/ mapa ao vivo?)") { localizacao(r, varredura, shellOk[0]) }
         etapa("CLUSTER / TELAS") { telas(r) }
         etapa("PAPEL DE PAREDE") { papel(r, shellOk[0]) }
         etapa("SEGUNDO PLANO / INÍCIO AUTOMÁTICO") { segundoPlano(r, shellOk[0]) }
@@ -133,12 +135,26 @@ object GoogleScan {
             etapa("DESCOBERTA: CLASSES DA BYD / AUTOMOTIVE NO SISTEMA") { classes(r) }
         }
         try { car.fechar() } catch (_: Throwable) {}
+        // v225: função que falhou num carro que declara NÃO ter o equipamento não é defeito → ➖
+        vid?.let { v ->
+            val semAr = VeiculoId.tem(v, "EXIST_AC") == false
+            val semVidro = VeiculoId.tem(v, "EXIST_CAR_WINDOW", "EXIST_CAR_COMMAND_WINDOW") == false
+            for (i in r.resumo.indices) {
+                val ln = r.resumo[i]
+                if (ln.status == "❌" && ((ln.area == "Ar" && semAr) || (ln.area == "Vidros" && semVidro)))
+                    r.resumo[i] = Linha(ln.area, ln.item, "➖", "carro informa que não tem este equipamento (EXIST_*)")
+            }
+        }
 
         val head = StringBuilder()
         head.append("================ ").append(if (varredura) "VARREDURA COMPLETA DO VEÍCULO" else "DIAGNÓSTICO COMPLETO — VERSÃO GOOGLE").append(" ================\n")
-        head.append("Carro ").append(Store.carId(r.app)).append(" · ").append(ts).append(" · v").append(vc(r.app))
+        val modeloCad = try { Store.prefs(r.app).getString("model", "") ?: "" } catch (_: Throwable) { "" }
+        head.append("Carro ").append(Store.carId(r.app))
+            .append(" · ").append(modeloCad.ifBlank { "modelo não cadastrado" })
+            .append(" · ").append(ts).append(" · v").append(vc(r.app))
             .append(if (atuar) " · com acionamento" else " · só leitura").append('\n')
-        head.append("\nRESUMO (✅ funciona · ❌ não funciona · ⚠️ parcial/sem confirmação · 🔎 alternativa achada)\n")
+        vid?.let { head.append(it.linhaId(Store.carId(r.app))).append('\n') }
+        head.append("\nRESUMO (✅ funciona · ❌ não funciona · ⚠️ parcial/sem confirmação · 🔎 alternativa achada · ➖ carro não tem)\n")
         for (a in r.resumo.map { it.area }.distinct()) {
             head.append("• ").append(a).append(": ")
             head.append(r.resumo.filter { it.area == a }.joinToString("  ") { "${it.status} ${it.item}" }).append('\n')
@@ -775,10 +791,46 @@ object GoogleScan {
         return head + r.sb.toString()
     }
 
+    // ---------------------------------------------------------------- identificação (v225)
+
+    private fun identificacao(r: Rel, shellOk: Boolean): VeiculoId.Resultado {
+        val v = VeiculoId.coletar(r.app, shellOk)
+        r.l("Modelo no cadastro do app: ${v.cadastrado.ifBlank { "(não cadastrado)" }}")
+        for ((k, x) in v.props) r.l("  $k = ${x.ifBlank { "—" }.take(160)}")
+        for ((k, x) in v.global) r.l("  global $k = ${x.ifBlank { "—" }.take(160)}")
+        val codigo = listOf(v.props["ro.vehicle.type.value"], v.global["KEY_VOICE_CARMODE"]).any { !it.isNullOrBlank() }
+        if (codigo) r.ok("Identificação", "código do modelo", "ro.vehicle.type.value=${v.props["ro.vehicle.type.value"].orEmpty().ifBlank { "—" }} · voz=${v.global["KEY_VOICE_CARMODE"].orEmpty().ifBlank { "—" }}")
+        else r.no("Identificação", "código do modelo", "nem ro.vehicle.type.value nem KEY_VOICE_CARMODE — só a plataforma (${v.props["ro.product.model"].orEmpty().ifBlank { "?" }})")
+        r.l("Equipamentos declarados (EXIST_*, via ${v.existFonte}):")
+        if (v.exist.isEmpty()) r.av("Identificação", "equipamentos (EXIST_*)", "o carro não publica essas chaves")
+        else {
+            for ((k, x) in v.exist) r.l("  ${if (x == "1" || x.equals("true", true)) "tem" else "NÃO tem"}: ${VeiculoId.nomeEquip(k)} ($k=$x)")
+            r.ok("Identificação", "equipamentos (EXIST_*)", "${v.exist.size} chaves")
+        }
+        r.l(v.linhaId(Store.carId(r.app)))
+        return v
+    }
+
     // ---------------------------------------------------------------- localização
 
     @SuppressLint("MissingPermission")
-    private fun localizacao(r: Rel, varredura: Boolean) {
+    private fun localizacao(r: Rel, varredura: Boolean, shellOk: Boolean = false) {
+        // v225: posição gravada pelo sistema em props (não precisa de permissão) — reserva p/ mapa ao vivo
+        try {
+            r.l("Posição gravada pelo sistema (getprop):")
+            var achouProp = false
+            for (p in VeiculoId.posicoesProp(r.app, shellOk)) {
+                if (p.bruto.isBlank()) { r.l("  ${p.fonte}: vazio/inacessível"); continue }
+                r.l("  ${p.fonte} [${p.canal}] = ${p.bruto.take(120)}" +
+                    (if (p.lat != null) " → ${"%.5f".format(p.lat)},${"%.5f".format(p.lon)}" else "") +
+                    (p.idadeS?.let { " · gravada há ${it}s" } ?: ""))
+                if (p.lat != null && p.idadeS != null && p.idadeS in 0L..600L) {
+                    achouProp = true
+                    r.achou("Localização", "posição pelo getprop (${p.fonte}, canal ${p.canal})", "atualizada há ${p.idadeS}s — repetir andando p/ ver se acompanha")
+                }
+            }
+            if (!achouProp) r.l("  nenhuma posição recente nas props (pode só gravar ao desligar; repetir com o carro andando)")
+        } catch (t: Throwable) { r.l("getprop posição: ${err(t)}") }
         val fine = temPerm(r.app, android.Manifest.permission.ACCESS_FINE_LOCATION)
         r.l("Permissão de localização precisa: $fine · segundo plano: ${temPerm(r.app, "android.permission.ACCESS_BACKGROUND_LOCATION")}")
         if (!fine) { r.no("Localização", "permissão de localização", "não concedida — sem ela nenhum provedor entrega posição"); return }
