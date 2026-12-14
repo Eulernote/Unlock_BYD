@@ -155,22 +155,41 @@ class NavFloaterService : android.app.Service() {
     }
 
     /**
-     * Fecha os apps abertos de verdade: volta pra home e dá force-stop nos apps de TERCEIROS
-     * que estão na lista de recentes (am kill-all só limpa 2º plano, não fecha o que está aberto).
-     * Nunca mexe no nosso pacote nem no launcher/SystemUI.
+     * Fecha os apps abertos de verdade. Volta pra Home e então:
+     *  1) DENTRO do app (sem ADB — funciona no Chery): killBackgroundProcesses em cada app de terceiros.
+     *     Depois da Home o app que estava aberto vira 2º plano e é encerrado. Permissão normal
+     *     KILL_BACKGROUND_PROCESSES; não precisa de Device Owner.
+     *  2) Reforço via shell quando houver ADB-TCP: force-stop dos apps de terceiros nos recentes.
+     * Nunca mexe no nosso pacote, no launcher nem no sistema.
      */
     private fun fecharApps() {
         acaoHome()
-        val me = packageName
-        val cmd = "me=$me\n" +
-            "tp=\$(pm list packages -3 2>/dev/null | sed 's/package://')\n" +
-            "rec=\$( (dumpsys activity recents 2>/dev/null; dumpsys activity activities 2>/dev/null) | grep -oE 'cmp=[A-Za-z0-9._]+/' | sed 's/cmp=//;s#/##' | sort -u)\n" +
-            "for p in \$rec; do\n" +
-            "  case \" \$tp \" in *\" \$p \"*) if [ \"\$p\" != \"\$me\" ]; then am force-stop \"\$p\"; fi;; esac\n" +
-            "done\n" +
-            "am kill-all 2>/dev/null\n" +
-            "echo UBYD_OK"
-        Thread { try { AdbShell.run(applicationContext, cmd, 12000) } catch (_: Throwable) {} }.start()
+        Thread {
+            try { Thread.sleep(500) } catch (_: Throwable) {}  // deixa o app aberto cair pra 2º plano
+            // 1) caminho in-process (Chery e qualquer carro)
+            try {
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+                val me = packageName
+                for (pi in packageManager.getInstalledPackages(0)) {
+                    val ai = pi.applicationInfo ?: continue
+                    val sys = (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                    val upd = (ai.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                    val p = pi.packageName
+                    if (p == me || (sys && !upd)) continue   // pula o sistema (não atualizado) e nós mesmos
+                    try { am.killBackgroundProcesses(p) } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {}
+            // 2) reforço via shell (carros com ADB-TCP): force-stop dos recentes
+            val cmd = "me=$packageName\n" +
+                "tp=\$(pm list packages -3 2>/dev/null | sed 's/package://')\n" +
+                "rec=\$( (dumpsys activity recents 2>/dev/null; dumpsys activity activities 2>/dev/null) | grep -oE 'cmp=[A-Za-z0-9._]+/' | sed 's/cmp=//;s#/##' | sort -u)\n" +
+                "for p in \$rec; do\n" +
+                "  case \" \$tp \" in *\" \$p \"*) if [ \"\$p\" != \"\$me\" ]; then am force-stop \"\$p\"; fi;; esac\n" +
+                "done\n" +
+                "am kill-all 2>/dev/null\n" +
+                "echo UBYD_OK"
+            try { AdbShell.run(applicationContext, cmd, 12000) } catch (_: Throwable) {}
+        }.start()
     }
 
     private fun remover() {
