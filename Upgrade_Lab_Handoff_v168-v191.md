@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v221 (14.88)** (fechar tudo por acessibilidade + diag navegação). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v222 (14.89)** (diag navegação completo). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -666,6 +666,17 @@ No Chery o `killBackgroundProcesses` não fechou (só fez Home). Como recentes f
 
 ### Próximo: rodar o "🧭 Diagnóstico de navegação" no Chery
 Com o resultado (nome real do botão "limpar tudo" e os ids de sistema), afino os `PADROES_LIMPAR`/viewIds no `acharLimparTudo` para o fechar-tudo pegar nesse carro.
+
+---
+
+## U. v222 (14.89) — diagnóstico de navegação completo + esclarecimento do caminho por carro (14/12)
+Esclarecimento importante (corrige entendimento anterior): **a acessibilidade/guardião NÃO depende de ADB em runtime** — o ADB/DO só LIGA o serviço uma vez; depois ele roda sozinho. Logo o "fechar tudo" por acessibilidade (abrir recentes + clicar limpar-tudo) é o caminho que serve nos **Chery** (sem ADB, guardião ligado manualmente/por DO), e também em Mini/BYD simples/Google/Geely.
+- O **Mini** (BYD, tem ADB+guardião+botão de encerrar tudo no multitarefa) não fechou os apps nem por force-stop (ADB) nem por clique — provável: não sabemos como ESSE carro nomeia o botão "limpar tudo". O diagnóstico resolve isso.
+- **`dumpNavSignals` ampliado:** reporta modelo, **Device Owner sim/não**, **ADB-TCP responde ou não**, e o caminho de "fechar tudo" que serve ali — além de `getSystemActions` e dump de tela/recentes (texto/desc/viewId) com tentativa de achar o limpar-tudo. Roda por acessibilidade, serve em todos os grupos.
+- Entregue `Upgrade_Lab_v222.apk`. Frota intacta.
+
+### PRÓXIMO PASSO (bloqueia o fechar-tudo): rodar "🧭 Diagnóstico de navegação" no Mini e num Chery
+Com o nome real do botão "limpar tudo" de cada um, afino `acharLimparTudo`/`PADROES_LIMPAR` e o fechar-tudo passa a pegar. Sem esses dados é chute.
 
 ---
 
