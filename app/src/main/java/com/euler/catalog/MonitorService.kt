@@ -70,6 +70,7 @@ class MonitorService : Service() {
         }
     }
     private var wakeLock: android.os.PowerManager.WakeLock? = null
+    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     @Volatile private var teleRelatado = false
     @Volatile private var teleLastSoc = -1.0   // v181: p/ inferir carga pela subida do soc
     private var beat = 0
@@ -93,6 +94,7 @@ class MonitorService : Service() {
             if (!running) return
             if (Vigia.armed(applicationContext)) {
                 try { if (wakeLock?.isHeld != true) wakeLock?.acquire() } catch (_: Exception) {}
+                try { if (wifiLock?.isHeld != true) wifiLock?.acquire() } catch (_: Exception) {}
                 Thread {
                     val r = try { CarCtl.local(applicationContext, "wake") } catch (e: Exception) { "erro ${e.message}" }
                     if (r.substringBefore(" ·") != Vigia.wakeLast.substringBefore(" ·")) VLog.add(applicationContext, "wake: $r")
@@ -102,6 +104,7 @@ class MonitorService : Service() {
             } else {
                 Vigia.wakeOk = false
                 try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+                try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Exception) {}
             }
             ui.postDelayed(this, 20_000)
         }
@@ -209,7 +212,19 @@ class MonitorService : Service() {
         ui.postDelayed(checkTick, 25_000)
         ui.postDelayed(teleTick, 5_000)
         ui.postDelayed(posTick, 22_000)
-        try { wakeLock = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "UnlockBYD:vigia").apply { setReferenceCounted(false) } } catch (_: Exception) {}
+        try {
+            wakeLock = (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "UnlockBYD:vigia").apply { setReferenceCounted(false) }
+            if (wakeLock?.isHeld != true) wakeLock?.acquire()
+        } catch (_: Exception) {}
+        // v224: WifiLock — mantém o WiFi 100% ativo em 2º plano/tela apagada (como o Electro).
+        // Sem ele, o WiFi entra em economia quando o app sai da frente e o websocket morre → carro
+        // "offline até abrir o app". Mantido enquanto o serviço roda; solto no onDestroy.
+        try {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as android.net.wifi.WifiManager
+            @Suppress("DEPRECATION")
+            wifiLock = wm.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "UnlockBYD:wifi").apply { setReferenceCounted(false) }
+            if (wifiLock?.isHeld != true) wifiLock?.acquire()
+        } catch (_: Exception) {}
         ui.postDelayed(wakeTick, 8_000)
         ui.postDelayed(acTick, 6_000)
         try { aplicaGravacao() } catch (_: Throwable) {}
@@ -308,6 +323,7 @@ class MonitorService : Service() {
         try { scrRx?.let { unregisterReceiver(it) } } catch (_: Exception) {}
         ui.removeCallbacksAndMessages(null)
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
+        try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Exception) {}
         try { netCb?.let { (getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager).unregisterNetworkCallback(it) } } catch (_: Exception) {}
         try { ws?.close(1000, "off") } catch (_: Exception) {}
         ws = null; connected = false

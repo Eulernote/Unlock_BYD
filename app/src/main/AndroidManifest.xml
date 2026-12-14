@@ -8,6 +8,7 @@
          ("Check failed: !env->ExceptionCheck()" em NetworkMonitorAutoDetect.getNetworkState). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <!-- Assistente: achar apps nativos do BYD (rádio, configurações) pelo nome visível. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
