@@ -269,6 +269,118 @@ class AutostartService : AccessibilityService() {
         return Rect(0, 0, dm.widthPixels, dm.heightPixels)
     }
 
+    // ───────── NAVEGAÇÃO: diagnóstico + "fechar tudo" por acessibilidade (sem ADB) ─────────
+
+    private fun nomeAcaoGlobal(id: Int): String = when (id) {
+        1 -> " = VOLTAR (BACK)"; 2 -> " = INÍCIO (HOME)"; 3 -> " = RECENTES (multitarefa)"
+        4 -> " = Notificações"; 5 -> " = Ajustes rápidos"; 6 -> " = Menu energia"
+        7 -> " = Dividir tela"; 8 -> " = Bloquear tela"; 9 -> " = Captura de tela"
+        else -> ""
+    }
+
+    private val PADROES_LIMPAR = listOf(
+        "limpar tudo", "fechar tudo", "limpar", "apagar tudo", "remover tudo", "fechar todos",
+        "clear all", "clearall", "close all", "remove all", "dismiss all",
+        "清除全部", "全部清除", "一键清理", "清空", "关闭全部", "关闭所有"
+    )
+
+    private fun descreveNo(n: AccessibilityNodeInfo): String {
+        val t = n.text?.toString()?.trim().orEmpty()
+        val d = n.contentDescription?.toString()?.trim().orEmpty()
+        val vid = try { n.viewIdResourceName ?: "" } catch (_: Throwable) { "" }
+        val cls = n.className?.toString()?.substringAfterLast('.') ?: ""
+        val b = Rect(); n.getBoundsInScreen(b)
+        val flags = buildString { if (n.isClickable) append("C"); if (n.isScrollable) append("S"); if (n.isFocusable) append("F") }
+        return "• [$cls] txt='$t' desc='$d' id='$vid' $flags $b"
+    }
+
+    /** Dump de nós com texto/desc/id/clicável — para descobrir como o carro nomeia cada botão. */
+    private fun dumpNos(root: AccessibilityNodeInfo, sb: StringBuilder, max: Int) {
+        var n = 0
+        bfs(root) { node ->
+            if (n >= max) return@bfs
+            val t = node.text?.toString()?.trim().orEmpty()
+            val d = node.contentDescription?.toString()?.trim().orEmpty()
+            val vid = try { node.viewIdResourceName ?: "" } catch (_: Throwable) { "" }
+            if (node.isClickable || t.isNotEmpty() || d.isNotEmpty() || vid.isNotEmpty()) {
+                sb.append(descreveNo(node)).append("\n"); n++
+            }
+        }
+        if (n == 0) sb.append("(sem nós visíveis)\n")
+    }
+
+    /** Diagnóstico de navegação → texto para o painel. Revela os nomes dos sinais do carro. */
+    fun dumpNavSignals(): String {
+        val sb = StringBuilder()
+        sb.append("🧭 DIAGNÓSTICO DE NAVEGAÇÃO\n")
+        sb.append("grupo=").append(Store.grupo(applicationContext)).append(" sdk=").append(android.os.Build.VERSION.SDK_INT).append("\n")
+        sb.append("\n── Ações de sistema (getSystemActions) ──\n")
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                val acts = systemActions
+                if (acts.isEmpty()) sb.append("(vazio)\n")
+                for (a in acts) sb.append("• id=").append(a.id).append("  label='").append(a.label ?: "").append("'").append(nomeAcaoGlobal(a.id)).append("\n")
+            } else sb.append("(só API 30+)\n")
+        } catch (e: Throwable) { sb.append("erro: ").append(e.message).append("\n") }
+
+        sb.append("\n── Tela atual ──\n")
+        val r0 = rootInActiveWindow
+        sb.append("pkg=").append(r0?.packageName ?: "?").append("\n")
+        if (r0 != null) dumpNos(r0, sb, 50)
+
+        sb.append("\n── Recentes (após abrir multitarefa) ──\n")
+        try {
+            ui.post { try { performGlobalAction(GLOBAL_ACTION_RECENTS) } catch (_: Throwable) {} }
+            Thread.sleep(1100)
+            val r1 = rootInActiveWindow
+            sb.append("pkg=").append(r1?.packageName ?: "?").append("\n")
+            if (r1 != null) {
+                dumpNos(r1, sb, 60)
+                val lim = acharLimparTudo(r1)
+                sb.append(if (lim != null) "→ ACHEI possível 'limpar tudo': ${descreveNo(lim)}\n" else "→ não achei botão de 'limpar tudo' por texto/id conhecido\n")
+            }
+            ui.post { try { performGlobalAction(GLOBAL_ACTION_BACK) } catch (_: Throwable) {} }
+        } catch (e: Throwable) { sb.append("erro recentes: ").append(e.message).append("\n") }
+
+        sb.append("\n================ FIM ================\n")
+        return sb.toString()
+    }
+
+    private fun acharLimparTudo(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var achou: AccessibilityNodeInfo? = null
+        bfs(root) { node ->
+            if (achou != null) return@bfs
+            val t = node.text?.toString()?.lowercase()?.trim().orEmpty()
+            val d = node.contentDescription?.toString()?.lowercase()?.trim().orEmpty()
+            val vid = (try { node.viewIdResourceName ?: "" } catch (_: Throwable) { "" }).lowercase()
+            val porTexto = PADROES_LIMPAR.any { t == it || d == it || t.contains(it) || d.contains(it) }
+            val porId = listOf("clearall", "clear_all", "dismiss_all", "dismissall", "clear", "delete_all", "closeall", "clean").any { vid.contains(it) }
+            if (porTexto || porId) achou = node
+        }
+        return achou
+    }
+
+    /** "Fechar tudo" por acessibilidade: abre recentes e clica no limpar-tudo. Sem ADB. */
+    fun fecharTudoAcess(onResult: (Boolean) -> Unit) {
+        Thread {
+            var ok = false
+            try {
+                ui.post { try { performGlobalAction(GLOBAL_ACTION_RECENTS) } catch (_: Throwable) {} }
+                Thread.sleep(900)
+                val root = rootInActiveWindow
+                val alvo = if (root != null) acharLimparTudo(root) else null
+                if (alvo != null) {
+                    val clk = clickableAncestor(alvo) ?: alvo
+                    ok = try { clk.performAction(AccessibilityNodeInfo.ACTION_CLICK) } catch (_: Throwable) { false }
+                    if (!ok) { val b = Rect(); alvo.getBoundsInScreen(b); ok = tocar(b) }
+                    Thread.sleep(300)
+                    ui.post { try { performGlobalAction(GLOBAL_ACTION_HOME) } catch (_: Throwable) {} }
+                }
+            } catch (_: Throwable) {}
+            onResult(ok)
+        }.start()
+    }
+
     private fun bfs(root: AccessibilityNodeInfo, visit: (AccessibilityNodeInfo) -> Unit) {
         val q = ArrayDeque<AccessibilityNodeInfo>()
         q.add(root)

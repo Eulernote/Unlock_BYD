@@ -593,6 +593,18 @@ class MainActivity : Activity() {
                     "Freeform NOVO DESLIGADO — voltou ao modo da v214 (conversão por am/resize)."
                 android.app.AlertDialog.Builder(this).setTitle("Freeform novo").setMessage(msg).setPositiveButton("OK", null).show(); Unit
             },
+            "🧭 Diagnóstico de navegação (voltar/início/recentes/fechar tudo) → painel" to {
+                val svc = AutostartService.instance
+                if (svc == null) { toast("Acessibilidade (guardião) não está ativa — ligue antes"); }
+                else {
+                    toast("Lendo os sinais de navegação…")
+                    Thread {
+                        val t = try { svc.dumpNavSignals() } catch (e: Throwable) { "falhou: ${e.message}" }
+                        val ok = try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) { false }
+                        runOnUiThread { toast(if (ok) "Enviado ao painel ✓" else "NÃO foi ao painel ✗"); showDiagnostic(t) }
+                    }.start()
+                }; Unit
+            },
             "📷 Ver câmeras Geely (bdstar EVS: AVM/traseira/laterais)" to {
                 if (!BdstarEvs.isAvailable())
                     toast("bdstar.render.engine indisponível neste carro — rode o Diagnóstico Geely")

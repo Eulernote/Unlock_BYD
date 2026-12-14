@@ -163,6 +163,16 @@ class NavFloaterService : android.app.Service() {
      * Nunca mexe no nosso pacote, no launcher nem no sistema.
      */
     private fun fecharApps() {
+        // 1) Acessibilidade (sem ADB): abre recentes e clica no "limpar tudo" — caminho p/ Chery.
+        val svc = AutostartService.instance
+        if (svc != null) {
+            svc.fecharTudoAcess { ok -> if (!ok) fecharAppsFallback() }
+            return
+        }
+        fecharAppsFallback()
+    }
+
+    private fun fecharAppsFallback() {
         acaoHome()
         Thread {
             try { Thread.sleep(500) } catch (_: Throwable) {}  // deixa o app aberto cair pra 2º plano
