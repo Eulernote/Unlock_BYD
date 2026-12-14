@@ -313,7 +313,18 @@ class AutostartService : AccessibilityService() {
     fun dumpNavSignals(): String {
         val sb = StringBuilder()
         sb.append("🧭 DIAGNÓSTICO DE NAVEGAÇÃO\n")
-        sb.append("grupo=").append(Store.grupo(applicationContext)).append(" sdk=").append(android.os.Build.VERSION.SDK_INT).append("\n")
+        sb.append("grupo=").append(Store.grupo(applicationContext)).append(" sdk=").append(android.os.Build.VERSION.SDK_INT)
+            .append(" modelo=").append(android.os.Build.MODEL).append("\n")
+        val dOwner = try {
+            val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+            dpm.isDeviceOwnerApp(packageName)
+        } catch (_: Throwable) { false }
+        sb.append("Device Owner: ").append(if (dOwner) "SIM" else "não").append("\n")
+        sb.append("Acessibilidade (guardião): ATIVA (este diagnóstico roda por ela, sem ADB)\n")
+        val adb = try { AdbShell.run(applicationContext, "echo UBYD_OK", 3500).output.contains("UBYD_OK") } catch (_: Throwable) { false }
+        sb.append("ADB-TCP local: ").append(if (adb) "responde" else "NÃO responde (sem depuração)").append("\n")
+        sb.append("→ 'Fechar tudo' neste carro vai por: ")
+            .append(if (adb) "ADB (force-stop) + acessibilidade" else "ACESSIBILIDADE (recentes + limpar-tudo)").append("\n")
         sb.append("\n── Ações de sistema (getSystemActions) ──\n")
         try {
             if (android.os.Build.VERSION.SDK_INT >= 30) {
