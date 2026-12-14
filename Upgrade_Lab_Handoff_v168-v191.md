@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v218 (14.85)** (câmera Geely ao vivo + no painel). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v219 (14.86)** (floaters arrastáveis + fechar tudo). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -638,6 +638,14 @@ Agora dá pra ver as câmeras do Geely pelo painel do cliente, igual ao BYD, pel
 1. Carro na v218; no painel do cliente → aba **Câmeras** → **Ver ao vivo** → chips Todas/Ré/Esquerda/Direita.
 2. Se vier preto: rodar Diagnóstico Geely (confirma bdstar) e ver qual cameraId/previewType responde; ajustar `openBdstar` (hoje avm/rvc; laterais usam previewType "avm").
 > Depois: gravação no Geely reaproveita o mesmo `BdstarEvs` anexado à input surface do MediaCodec (RecCam), previewType "dvr".
+
+---
+
+## R. v219 (14.86) — botões flutuantes arrastáveis + "fechar tudo" corrigido (14/12) — BUILDADO
+Dois ajustes pedidos após teste no Mini:
+- **Arrastar (long-press):** `NavFloaterService.wireTouch` em cada botão — toque curto executa a ação, **pressionar e segurar** entra em modo arrastar e move a barra toda; a posição é salva (`Store.navFloaterPos`) e restaurada. Corrige o arrastar que não funcionava (o antigo `ACTION_DOWN` retornava `false` e os botões consumiam o toque, então nunca chegava MOVE).
+- **"Fechar tudo" de verdade:** antes só `am kill-all` (limpa 2º plano, não fecha o que está aberto). Agora dá **force-stop nos apps de terceiros da lista de recentes** (via dumpsys recents/activities ∩ `pm list packages -3`), nunca no nosso pacote/launcher/SystemUI, e ainda `am kill-all`. Tudo pelo `AdbShell` (shell único do projeto; exige ADB-TCP ligado no carro).
+- Entregue `Upgrade_Lab_v219.apk`. Frota intacta.
 
 ---
 
