@@ -705,4 +705,19 @@ Deixar o carro ligado com o app em 2º plano (sem abrir), ver no painel se fica 
 
 ---
 
+## X. VARREDURA: IDENTIFICAÇÃO DO VEÍCULO (14/12) — CÓDIGO PRONTO NA BRANCH `varredura-id`, NÃO COMPILADO
+Origem: SetEdit (tabelas Settings + getprop) num Song Pro Flex Google. Feito em cima da v224 (assistente-voz), em branch separada **`varredura-id`** (não dispara build). Entra na próxima versão quando o Euler autorizar (juntar com o que estiver em andamento na assistente-voz).
+- **`VeiculoId.kt` (novo):** lê `ro.product.model`, `ro.vehicle.type`, `ro.vehicle.type.value`, fingerprint, gbClient, MCU, `sys.car.protocol`; da tabela Global `KEY_VOICE_CARMODE`, `device_name`, e as chaves **`EXIST_*`** (equipamentos que o carro declara ter). Gera a linha fixa `ID-VEICULO|carro=|cadastro=|prod=|vtipo=|vvalor=|voz=|gb=|android=|exist=`.
+- **GoogleScan:** etapa nova "IDENTIFICAÇÃO DO VEÍCULO"; cabeçalho mostra o **modelo cadastrado** (ou "modelo não cadastrado") + a linha ID-VEICULO; falha de Ar/Vidros num carro que declara não ter o equipamento vira **➖** em vez de ❌.
+- **Localização reserva:** lê `persist.sys.cache.location` (`gps_<lon>_<lat>_<alt>_<epochMs>`) e `persist.sys.gpsinfo(.only)` por reflexão e, se vazio, por shell; marca 🔎 se a posição tem < 10 min. Falta ver se atualiza com o carro andando.
+
+### TABELA CÓDIGO → MODELO (regra do Euler: atualizar sozinho a cada diagnóstico recebido; AVISAR se dois modelos diferentes tiverem o mesmo código → aí aborta a ideia do botão automático)
+| Modelo | prod | vtipo | vvalor | voz (KEY_VOICE_CARMODE) | Android | Fonte |
+|---|---|---|---|---|---|---|
+| Song Pro Flex (Google) | BYD100F | DiLink100_5.0UI | 38 | car_100F_014F_1_0_8 | 14 | SetEdit 14/12 |
+
+Plano: com a tabela preenchida pela frota, entra no 1º uso o botão "Analisar meu veículo" (mostra "Detectei: X, confirmar?"; desconhecido → escolha manual).
+
+---
+
 *Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
