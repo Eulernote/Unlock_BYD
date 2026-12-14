@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v222 (14.89)** (diag navegação completo). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v223 (14.90)** (fechar tudo por posição do ícone). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -677,6 +677,18 @@ Esclarecimento importante (corrige entendimento anterior): **a acessibilidade/gu
 
 ### PRÓXIMO PASSO (bloqueia o fechar-tudo): rodar "🧭 Diagnóstico de navegação" no Mini e num Chery
 Com o nome real do botão "limpar tudo" de cada um, afino `acharLimparTudo`/`PADROES_LIMPAR` e o fechar-tudo passa a pegar. Sem esses dados é chute.
+
+---
+
+## V. v223 (14.90) — "fechar tudo" acha o botão de limpar por POSIÇÃO (14/12) — BUILDADO
+Diagnóstico do Mini (BYD simples, SDK 29) revelou: o botão "limpar tudo" dos recentes é um ÍCONE clicável SEM texto/desc/id — `[ImageView] CF Rect(600,580-680,638)` (centralizado, embaixo, abaixo dos cards). Por isso o reconhecimento por texto não achava. E o force-stop por ADB matava o processo mas deixava o card → o app revivia (ex.: YouTube continuava tocando).
+- **`acharLimparTudo` ganhou fallback geométrico:** na tela de recentes (guard por pacote systemui/recent/launcher), pega o ícone clicável **centralizado e na parte de baixo** (ignora os "x" de cada card, que ficam no topo). Clica nele → limpa a lista de verdade (encerra as tarefas).
+- `getSystemActions` é API 30+; esses carros são SDK 29, então essa parte vem vazia — o que vale é o dump dos nós (que deu o retângulo do botão).
+- Entregue `Upgrade_Lab_v223.apk`.
+
+### Validar
+- Mini: "fechar tudo" deve agora limpar os recentes (YouTube para de tocar). Se não, rodar de novo o "🧭 Diagnóstico de navegação" (agora ele marca o candidato geométrico) e me mandar.
+- Chery: rodar o diagnóstico p/ confirmar o mesmo padrão (ícone centralizado embaixo) — provável que o mesmo fallback já pegue.
 
 ---
 
