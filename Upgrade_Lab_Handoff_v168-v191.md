@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v220 (14.87)** (fechar tudo sem ADB p/ Chery). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v221 (14.88)** (fechar tudo por acessibilidade + diag navegação). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -655,6 +655,17 @@ Os botões flutuantes são principalmente para Chery (sem botão de voltar / sem
 - **Nav (voltar/home/recentes)** já funcionava por acessibilidade (o guardião), sem ADB.
 - Nota: Device Owner não é necessário para fechar apps; `killBackgroundProcesses` basta. DO continua útil para instalação silenciosa etc.
 - Entregue `Upgrade_Lab_v220.apk`. Frota intacta.
+
+---
+
+## T. v221 (14.88) — "fechar tudo" por acessibilidade + diagnóstico de navegação (14/12) — BUILDADO
+No Chery o `killBackgroundProcesses` não fechou (só fez Home). Como recentes funciona lá, o caminho é abrir recentes e clicar no "limpar tudo" — mas cada carro nomeia isso diferente.
+- **`AutostartService.dumpNavSignals`:** diagnóstico que vai ao painel com (a) `getSystemActions()` — os nomes/ids dos sinais que o carro expõe (voltar/início/recentes/notificações/…), (b) dump dos nós da tela atual e (c) dos recentes (texto/contentDescription/viewId) + tentativa de localizar o botão "limpar tudo". Menu oculto: **"🧭 Diagnóstico de navegação → painel"**. (Roda só com a acessibilidade/guardião ativa — não dá p/ ir no FullDiag, que roda via app_process sem acessibilidade.)
+- **`fecharTudoAcess`:** abre recentes e clica no "limpar tudo" por padrões PT/EN/CN (texto/desc) ou viewId (clear_all/dismiss_all/…). Sem ADB. O NavFloater usa isso primeiro; fallback = Home + killBackgroundProcesses + force-stop por shell.
+- Entregue `Upgrade_Lab_v221.apk`. Frota intacta.
+
+### Próximo: rodar o "🧭 Diagnóstico de navegação" no Chery
+Com o resultado (nome real do botão "limpar tudo" e os ids de sistema), afino os `PADROES_LIMPAR`/viewIds no `acharLimparTudo` para o fechar-tudo pegar nesse carro.
 
 ---
 
