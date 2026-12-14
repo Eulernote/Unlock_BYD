@@ -720,4 +720,12 @@ Plano: com a tabela preenchida pela frota, entra no 1º uso o botão "Analisar m
 
 ---
 
+## Y. v226 (14.93) — SOBREPOSIÇÃO + PEDIDO DO ACESSO REMOTO COM RESERVAS (14/12) — BUILDADO, canal de teste
+Dolphin GS: o painel mostrou "não consegui mostrar o pedido na central (sobreposição bloqueada)" — o appops do shell não rodou (sem ADB local?) e a janela Permitir/Negar não abriu.
+- **MainActivity.garantirSobreposicao (onResume, carro ativado, 1x por abertura):** sem a permissão → tenta `AdbShell.grantOverlay`; se continuar sem, diálogo explicando e botão que abre `ACTION_MANAGE_OVERLAY_PERMISSION` no nosso pacote (igual Electro/Taskbar).
+- **RemoteScreen.mostrarPedido:** tenta 1) sobreposição comum, 2) janela do guardião (`AutostartService.instance`, `TYPE_ACCESSIBILITY_OVERLAY`), 3) `RemoteConsentActivity` (nova, tela própria). Se tudo falhar, o erro ao painel lista o motivo de cada caminho.
+- Validar no GS: pedir acesso remoto com a sobreposição desligada → deve aparecer pelo guardião ou pela tela própria; depois de Permitir, conferir se a captura (RemoteCaptureActivity) abre.
+
+---
+
 *Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
