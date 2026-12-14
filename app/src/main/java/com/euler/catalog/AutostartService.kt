@@ -368,7 +368,25 @@ class AutostartService : AccessibilityService() {
             val porId = listOf("clearall", "clear_all", "dismiss_all", "dismissall", "clear", "delete_all", "closeall", "clean").any { vid.contains(it) }
             if (porTexto || porId) achou = node
         }
-        return achou
+        if (achou != null) return achou
+        // Só tenta o fallback geométrico na tela de recentes/systemui (evita clique errado em outra tela).
+        val pkg = root.packageName?.toString()?.lowercase() ?: ""
+        if (!(pkg.contains("systemui") || pkg.contains("recent") || pkg.contains("launcher"))) return null
+        // Fallback geométrico: no systemui o "limpar tudo" costuma ser um ÍCONE clicável (sem texto/id),
+        // centralizado e na parte de baixo da tela de recentes (ex.: Mini → Rect 600,580-680,638).
+        // Pega o ícone clicável mais embaixo, centralizado, pequeno — ignora os "x" de cada card (ficam no topo).
+        val sr = screenRect(); val cx = sr.width() / 2; val sh = sr.height()
+        var melhor: AccessibilityNodeInfo? = null; var melhorY = -1
+        bfs(root) { node ->
+            if (!node.isClickable) return@bfs
+            val b = Rect(); node.getBoundsInScreen(b)
+            if (b.width() <= 0 || b.height() <= 0) return@bfs
+            val centrado = Math.abs(b.centerX() - cx) < sr.width() * 0.18
+            val embaixo = b.centerY() > sh * 0.55
+            val iconish = b.width() < sr.width() * 0.30 && b.height() < sh * 0.30
+            if (centrado && embaixo && iconish && b.centerY() > melhorY) { melhor = node; melhorY = b.centerY() }
+        }
+        return melhor
     }
 
     /** "Fechar tudo" por acessibilidade: abre recentes e clica no limpar-tudo. Sem ADB. */
