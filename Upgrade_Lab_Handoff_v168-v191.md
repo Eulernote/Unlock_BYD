@@ -705,7 +705,7 @@ Deixar o carro ligado com o app em 2º plano (sem abrir), ver no painel se fica 
 
 ---
 
-## X. VARREDURA: IDENTIFICAÇÃO DO VEÍCULO (14/12) — CÓDIGO PRONTO NA BRANCH `varredura-id`, NÃO COMPILADO
+## X. v225 (14.92) — VARREDURA: IDENTIFICAÇÃO DO VEÍCULO (14/12) — BUILDADO, no canal de teste (assistente-voz)
 Origem: SetEdit (tabelas Settings + getprop) num Song Pro Flex Google. Feito em cima da v224 (assistente-voz), em branch separada **`varredura-id`** (não dispara build). Entra na próxima versão quando o Euler autorizar (juntar com o que estiver em andamento na assistente-voz).
 - **`VeiculoId.kt` (novo):** lê `ro.product.model`, `ro.vehicle.type`, `ro.vehicle.type.value`, fingerprint, gbClient, MCU, `sys.car.protocol`; da tabela Global `KEY_VOICE_CARMODE`, `device_name`, e as chaves **`EXIST_*`** (equipamentos que o carro declara ter). Gera a linha fixa `ID-VEICULO|carro=|cadastro=|prod=|vtipo=|vvalor=|voz=|gb=|android=|exist=`.
 - **GoogleScan:** etapa nova "IDENTIFICAÇÃO DO VEÍCULO"; cabeçalho mostra o **modelo cadastrado** (ou "modelo não cadastrado") + a linha ID-VEICULO; falha de Ar/Vidros num carro que declara não ter o equipamento vira **➖** em vez de ❌.
