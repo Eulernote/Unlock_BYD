@@ -204,6 +204,11 @@ object Store {
     /** "Janela acompanha a porta": abrir uma fresta ao abrir/destravar, pra aliviar pressão. */
     fun janelaPorta(ctx: Context): Boolean = prefs(ctx).getBoolean("win_door", false)
     fun setJanelaPorta(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("win_door", v).apply() }
+    /** v219: posição salva dos botões flutuantes (offset do canto inferior-direito, em px). */
+    fun navFloaterX(ctx: Context): Int = prefs(ctx).getInt("navf_x", (16 * ctx.resources.displayMetrics.density).toInt())
+    fun navFloaterY(ctx: Context): Int = prefs(ctx).getInt("navf_y", (90 * ctx.resources.displayMetrics.density).toInt())
+    fun setNavFloaterPos(ctx: Context, x: Int, y: Int) { prefs(ctx).edit().putInt("navf_x", x).putInt("navf_y", y).apply() }
+
     /** v216: desabilitar o aviso de "não pode usar com o carro andando" (UXR). OFF por padrão —
      *  liga pelo gatilho do menu oculto, independente do freeform novo. */
     fun uxrOff(ctx: Context): Boolean = prefs(ctx).getBoolean("uxr_off", false)

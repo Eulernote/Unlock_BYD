@@ -32,6 +32,8 @@ import android.widget.TextView
 class NavFloaterService : android.app.Service() {
     private lateinit var wm: WindowManager
     private var bar: View? = null
+    private var lp: WindowManager.LayoutParams? = null
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -54,8 +56,57 @@ class NavFloaterService : android.app.Service() {
         val pad = dp(10); b.setPadding(pad + dp(4), pad, pad + dp(4), pad)
         val bg = GradientDrawable(); bg.setColor(Color.parseColor("#CC1C2430")); bg.cornerRadius = dp(14).toFloat()
         b.background = bg
-        b.setOnClickListener { onClick() }
+        wireTouch(b, onClick)   // toque = clique; pressionar e segurar = arrastar a barra toda
         return b
+    }
+
+    /**
+     * Toque curto executa a ação; pressionar e segurar (long-press) entra em modo arrastar e
+     * reposiciona a barra inteira. Precisa estar em cada botão porque eles consomem o toque.
+     */
+    private fun wireTouch(v: View, onTap: () -> Unit) {
+        val slop = dp(12)
+        val longMs = 350L
+        var downX = 0f; var downY = 0f
+        var startX = 0; var startY = 0
+        var dragging = false; var moved = false
+        var longRun: Runnable? = null
+        v.setOnTouchListener { _, ev ->
+            val p = lp ?: return@setOnTouchListener false
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX; downY = ev.rawY; startX = p.x; startY = p.y
+                    dragging = false; moved = false
+                    longRun = Runnable {
+                        dragging = true
+                        try { v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } catch (_: Throwable) {}
+                    }
+                    ui.postDelayed(longRun!!, longMs)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val ddx = ev.rawX - downX; val ddy = ev.rawY - downY
+                    if (!dragging && (Math.abs(ddx) > slop || Math.abs(ddy) > slop)) {
+                        moved = true; longRun?.let { ui.removeCallbacks(it) }
+                    }
+                    if (dragging) {
+                        // gravity BOTTOM|END: x cresce para a esquerda, y cresce para cima.
+                        p.x = (startX - ddx).toInt().coerceAtLeast(0)
+                        p.y = (startY - ddy).toInt().coerceAtLeast(0)
+                        bar?.let { try { wm.updateViewLayout(it, p) } catch (_: Throwable) {} }
+                    }
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    longRun?.let { ui.removeCallbacks(it) }
+                    if (dragging) { Store.setNavFloaterPos(applicationContext, p.x, p.y) }
+                    else if (!moved && ev.actionMasked == MotionEvent.ACTION_UP) onTap()
+                    dragging = false
+                    true
+                }
+                else -> false
+            }
+        }
     }
 
     private fun mostrar() {
@@ -74,25 +125,14 @@ class NavFloaterService : android.app.Service() {
         }
         val type = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                    else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-        val lp = WindowManager.LayoutParams(
+        val p = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
             type, WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT)
-        lp.gravity = Gravity.BOTTOM or Gravity.END
-        lp.x = dp(16); lp.y = dp(90)
-        // arrastar pra reposicionar
-        var dx = 0; var dy = 0; var ix = 0f; var iy = 0f
-        row.setOnTouchListener { _, ev ->
-            when (ev.action) {
-                MotionEvent.ACTION_DOWN -> { dx = lp.x; dy = lp.y; ix = ev.rawX; iy = ev.rawY; false }
-                MotionEvent.ACTION_MOVE -> {
-                    lp.x = (dx - (ev.rawX - ix)).toInt().coerceAtLeast(0)
-                    lp.y = (dy - (ev.rawY - iy)).toInt().coerceAtLeast(0)
-                    try { wm.updateViewLayout(row, lp) } catch (_: Throwable) {}; true
-                }
-                else -> false
-            }
-        }
-        try { wm.addView(row, lp); bar = row } catch (_: Throwable) { stopSelf() }
+        p.gravity = Gravity.BOTTOM or Gravity.END
+        p.x = Store.navFloaterX(this); p.y = Store.navFloaterY(this)
+        lp = p
+        // O arrastar é tratado em cada botão (wireTouch): pressionar e segurar move a barra.
+        try { wm.addView(row, p); bar = row } catch (_: Throwable) { stopSelf() }
     }
 
     private fun acao(action: Int) {
@@ -114,10 +154,23 @@ class NavFloaterService : android.app.Service() {
         }
     }
 
-    /** Fecha apps abertos: volta pra home e mata processos em 2º plano pelo shell (am kill-all). */
+    /**
+     * Fecha os apps abertos de verdade: volta pra home e dá force-stop nos apps de TERCEIROS
+     * que estão na lista de recentes (am kill-all só limpa 2º plano, não fecha o que está aberto).
+     * Nunca mexe no nosso pacote nem no launcher/SystemUI.
+     */
     private fun fecharApps() {
         acaoHome()
-        Thread { try { AdbShell.run(applicationContext, "am kill-all 2>&1; echo ok", 8000) } catch (_: Throwable) {} }.start()
+        val me = packageName
+        val cmd = "me=$me\n" +
+            "tp=\$(pm list packages -3 2>/dev/null | sed 's/package://')\n" +
+            "rec=\$( (dumpsys activity recents 2>/dev/null; dumpsys activity activities 2>/dev/null) | grep -oE 'cmp=[A-Za-z0-9._]+/' | sed 's/cmp=//;s#/##' | sort -u)\n" +
+            "for p in \$rec; do\n" +
+            "  case \" \$tp \" in *\" \$p \"*) if [ \"\$p\" != \"\$me\" ]; then am force-stop \"\$p\"; fi;; esac\n" +
+            "done\n" +
+            "am kill-all 2>/dev/null\n" +
+            "echo UBYD_OK"
+        Thread { try { AdbShell.run(applicationContext, cmd, 12000) } catch (_: Throwable) {} }.start()
     }
 
     private fun remover() {
