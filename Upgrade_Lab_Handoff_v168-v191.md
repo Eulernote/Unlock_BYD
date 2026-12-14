@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v223 (14.90)** (fechar tudo por posição do ícone). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v224 (14.91)** (WifiLock — online em 2º plano). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -689,6 +689,19 @@ Diagnóstico do Mini (BYD simples, SDK 29) revelou: o botão "limpar tudo" dos r
 ### Validar
 - Mini: "fechar tudo" deve agora limpar os recentes (YouTube para de tocar). Se não, rodar de novo o "🧭 Diagnóstico de navegação" (agora ele marca o candidato geométrico) e me mandar.
 - Chery: rodar o diagnóstico p/ confirmar o mesmo padrão (ícone centralizado embaixo) — provável que o mesmo fallback já pegue.
+
+---
+
+## W. v224 (14.91) — CARRO ONLINE EM 2º PLANO: WifiLock (garimpo Electro/Sentry) — BUILDADO — PRIORIDADE
+Problema central (BYD simples/Dolphin Mini): carro com internet aparece OFFLINE no painel até abrir o app; o app não fica rodando em 2º plano mantendo o websocket. A correção anterior (WorkManager/AlarmManager, depois JobScheduler) não resolveu.
+- **Causa achada decompilando o Electro:** o `MainService` dele segura **WakeLock + WifiLock** (e usa AccessibilityService como âncora + RestarterJobService + BootReceiver — tudo nativo). Nós tínhamos tudo isso MENOS o **WifiLock**. Sem WifiLock, com o app em 2º plano/tela apagada o WiFi entra em economia e o websocket morre → só reconecta ao abrir o app.
+- **Sentry = `com.byd.monitor`** (app da BYD, target 35) usa DEVICE_POWER/BYDAUTO_POWER_SET (permissões de sistema) p/ manter a central acordada — não dá p/ replicar 1:1 sem assinatura BYD, mas já temos o Vigia (CarCtl wake/wakeUpMcu) fazendo o equivalente.
+- **Correção v224:** `MonitorService` cria e segura um **WifiLock WIFI_MODE_FULL_HIGH_PERF** enquanto roda; adquirido no onCreate e acompanhando o Vigia (solta junto com o WakeLock quando a central vai dormir p/ poupar 12V). WakeLock agora adquirido já no onCreate. Permissão CHANGE_WIFI_STATE adicionada.
+- Camadas que já existiam e continuam: vigia externo por shell (reinicia MonitorService se o processo morre, via `am start-foreground-service`, + reafirma acessibilidade), AutostartService (acessibilidade, re-vincula no boot), KeepAliveJob (JobScheduler persistente), BootReceiver, START_STICKY. Faltava só manter o WiFi vivo.
+- Entregue `Upgrade_Lab_v224.apk`. Frota intacta.
+
+### Validar no Mini
+Deixar o carro ligado com o app em 2º plano (sem abrir), ver no painel se fica ONLINE; apagar a tela e conferir se continua. Se ainda cair, pegar o log do guardião/VLog pra ver se o processo está sendo morto (aí é camada de ressurreição) ou se é a rede (aí é lock/rede).
 
 ---
 
