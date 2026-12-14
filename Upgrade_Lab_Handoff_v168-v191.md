@@ -352,7 +352,7 @@ Arquivos de memória relevantes (conta do Euler):
 `worker/worker.js` viewer: ao conectar, **tela cheia** no `#rm-box` (sai só quando a conexão cai) + botão **⛶**; e zera `jitterBufferTarget`/`playoutDelayHint` do receiver (menos delay do vídeo). Euler: fullscreen automático não dispara sozinho (bloqueio de gesto do navegador), mas pelo ⛶ funciona e **está suficiente**.
 
 ## B. ESTADO ATUAL (vivo no git)
-- `assistente-voz` HEAD = **v219 (14.86)** (floaters arrastáveis + fechar tudo). Build de teste em `apk-teste`.
+- `assistente-voz` HEAD = **v220 (14.87)** (fechar tudo sem ADB p/ Chery). Build de teste em `apk-teste`.
 - `main` HEAD = acesso remoto + **este handoff**.
 - **Frota em produção NÃO atualizada** por v212/v213 (sem mexer em `dist/` nem `app_version.json`).
 
@@ -646,6 +646,15 @@ Dois ajustes pedidos após teste no Mini:
 - **Arrastar (long-press):** `NavFloaterService.wireTouch` em cada botão — toque curto executa a ação, **pressionar e segurar** entra em modo arrastar e move a barra toda; a posição é salva (`Store.navFloaterPos`) e restaurada. Corrige o arrastar que não funcionava (o antigo `ACTION_DOWN` retornava `false` e os botões consumiam o toque, então nunca chegava MOVE).
 - **"Fechar tudo" de verdade:** antes só `am kill-all` (limpa 2º plano, não fecha o que está aberto). Agora dá **force-stop nos apps de terceiros da lista de recentes** (via dumpsys recents/activities ∩ `pm list packages -3`), nunca no nosso pacote/launcher/SystemUI, e ainda `am kill-all`. Tudo pelo `AdbShell` (shell único do projeto; exige ADB-TCP ligado no carro).
 - Entregue `Upgrade_Lab_v219.apk`. Frota intacta.
+
+---
+
+## S. v220 (14.87) — "fechar tudo" sem ADB (Chery) — BUILDADO
+Os botões flutuantes são principalmente para Chery (sem botão de voltar / sem multitarefa) que **não pegam ADB local, mas aceitam Device Owner**.
+- **"Fechar tudo" agora funciona sem ADB:** `fecharApps` vai pra Home e dá `ActivityManager.killBackgroundProcesses` em cada app de terceiros (o app aberto vira 2º plano após a Home e é encerrado). Usa a permissão **normal** `KILL_BACKGROUND_PROCESSES` (adicionada ao Manifest) — **não precisa de Device Owner nem ADB**. Mantém o force-stop via shell como reforço quando há ADB-TCP.
+- **Nav (voltar/home/recentes)** já funcionava por acessibilidade (o guardião), sem ADB.
+- Nota: Device Owner não é necessário para fechar apps; `killBackgroundProcesses` basta. DO continua útil para instalação silenciosa etc.
+- Entregue `Upgrade_Lab_v220.apk`. Frota intacta.
 
 ---
 
