@@ -113,6 +113,13 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- v226: pedido do acesso remoto em tela própria (quando a sobreposição está bloqueada) -->
+        <activity
+            android:name=".RemoteConsentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity
             android:name=".MainActivity"
             android:exported="true">

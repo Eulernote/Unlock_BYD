@@ -99,8 +99,50 @@ object RemoteScreen {
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
 
     private fun mostrarPedido() {
-        val c = app ?: return
+        val app0 = app ?: return
         removerDialogo()
+        // v226: 3 caminhos p/ mostrar o pedido. 1) sobreposição comum (precisa SYSTEM_ALERT_WINDOW);
+        // 2) janela do guardião (acessibilidade, TYPE_ACCESSIBILITY_OVERLAY — não precisa de sobreposição);
+        // 3) tela própria (RemoteConsentActivity). O Dolphin GS bloqueou o 1 (sem shell p/ o appops).
+        val podeSobrepor = try { Build.VERSION.SDK_INT < 23 || android.provider.Settings.canDrawOverlays(app0) } catch (_: Throwable) { false }
+        val guardiao = AutostartService.instance
+        val caminhos = ArrayList<Pair<String, Context>>()
+        if (podeSobrepor) caminhos += "sobreposição" to app0
+        if (guardiao != null && Build.VERSION.SDK_INT >= 22) caminhos += "guardião (acessibilidade)" to (guardiao as Context)
+        val falhas = ArrayList<String>()
+        if (!podeSobrepor) falhas += "sobreposição sem permissão"
+        if (guardiao == null) falhas += "guardião desligado"
+        for ((nome, c) in caminhos) {
+            val tipo = if (nome.startsWith("guardião")) WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY else tipoJanela()
+            val erro = montarPedido(c, tipo)
+            if (erro == null) { CrashReport.teste(app0, "Acesso remoto: pedido exibido por $nome", true, ""); return }
+            falhas += "$nome: $erro"
+        }
+        // 3) tela própria
+        try {
+            pedidoNaTela = true
+            app0.startActivity(Intent(app0, RemoteConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+                .putExtra("admin", admin))
+            CrashReport.teste(app0, "Acesso remoto: pedido exibido em tela própria", true, falhas.joinToString(" · "))
+            main.postDelayed({ if (pedidoNaTela) { RemoteConsentActivity.fechar(); responder(false, "O motorista não respondeu em 60 s.") } }, 60_000)
+            return
+        } catch (t: Throwable) { pedidoNaTela = false; falhas += "tela própria: ${t.message}" }
+        Log.w(TAG, "pedido: ${falhas.joinToString()}")
+        enviar(JSONObject().put("t", "error").put("msg", "não consegui mostrar o pedido na central (${falhas.joinToString(" · ")})"))
+    }
+
+    @Volatile private var pedidoNaTela = false
+    private var dialogoWm: WindowManager? = null
+
+    /** Chamado pela RemoteConsentActivity. */
+    fun respostaDaTela(ok: Boolean) {
+        if (!pedidoNaTela) return
+        pedidoNaTela = false
+        main.post { responder(ok) }
+    }
+
+    /** Monta a caixa Permitir/Negar numa janela do contexto dado. Retorna null se mostrou, ou o erro. */
+    private fun montarPedido(c: Context, tipo: Int): String? {
         val wm = c.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val box = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; setPadding(48, 40, 48, 36); setBackgroundColor(Color.parseColor("#F21C2430"))
@@ -121,21 +163,24 @@ object RemoteScreen {
         linha.addView(negar, LinearLayout.LayoutParams(0, 120, 1f).apply { marginEnd = 24 })
         linha.addView(permitir, LinearLayout.LayoutParams(0, 120, 1f))
         box.addView(linha, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        val lp = WindowManager.LayoutParams(900, WindowManager.LayoutParams.WRAP_CONTENT, tipoJanela(),
+        val lp = WindowManager.LayoutParams(900, WindowManager.LayoutParams.WRAP_CONTENT, tipo,
             WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_DIM_BEHIND, PixelFormat.TRANSLUCENT)
         lp.gravity = Gravity.CENTER; lp.dimAmount = 0.5f
-        try { wm.addView(box, lp); dialogo = box } catch (t: Throwable) {
+        try { wm.addView(box, lp); dialogo = box; dialogoWm = wm } catch (t: Throwable) {
             Log.w(TAG, "overlay: ${t.message}")
-            enviar(JSONObject().put("t", "error").put("msg", "não consegui mostrar o pedido na central (sobreposição bloqueada)"))
-            return
+            return "${t.javaClass.simpleName}: ${t.message?.take(80)}"
         }
         main.postDelayed({ if (dialogo === box) responder(false, "O motorista não respondeu em 60 s.") }, 60_000)
+        return null
     }
 
     private fun removerDialogo() {
+        if (pedidoNaTela) { pedidoNaTela = false; RemoteConsentActivity.fechar() }
         val d = dialogo ?: return
         dialogo = null
-        try { (app?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.removeView(d) } catch (_: Throwable) {}
+        val wm = dialogoWm ?: (app?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)
+        dialogoWm = null
+        try { wm?.removeView(d) } catch (_: Throwable) {}
     }
 
     private fun responder(ok: Boolean, msg: String? = null) {
@@ -427,4 +472,41 @@ class RemoteCaptureActivity : Activity() {
         finish()
         overridePendingTransition(0, 0)
     }
+}
+
+/** v226: pedido Permitir/Negar em tela própria — último recurso quando nem a sobreposição nem o
+ *  guardião (acessibilidade) conseguem mostrar a janela. */
+class RemoteConsentActivity : Activity() {
+    companion object {
+        @Volatile private var atual: RemoteConsentActivity? = null
+        fun fechar() { val a = atual ?: return; a.runOnUiThread { try { a.finish() } catch (_: Throwable) {} } }
+    }
+    private var respondeu = false
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        atual = this
+        val admin = intent.getStringExtra("admin").orEmpty().ifBlank { "A Upgrade Lab" }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(48, 40, 48, 36); setBackgroundColor(Color.parseColor("#1C2430"))
+            gravity = Gravity.CENTER
+        }
+        box.addView(TextView(this).apply { text = "📲"; textSize = 34f; gravity = Gravity.CENTER })
+        box.addView(TextView(this).apply {
+            text = "$admin está solicitando acesso remoto ao seu carro"
+            textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, 12, 0, 8)
+        })
+        box.addView(TextView(this).apply {
+            text = "A Upgrade Lab vai ver a tela da central e poder tocar nela para dar suporte. Você pode encerrar a qualquer momento."
+            textSize = 15f; setTextColor(Color.parseColor("#AAB4BF")); gravity = Gravity.CENTER; setPadding(0, 0, 0, 24)
+        })
+        val linha = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        linha.addView(Button(this).apply { text = "Negar"; textSize = 18f; setOnClickListener { resp(false) } },
+            LinearLayout.LayoutParams(0, 120, 1f).apply { marginEnd = 24 })
+        linha.addView(Button(this).apply { text = "Permitir"; textSize = 18f; setTextColor(Color.parseColor("#04201D")); setBackgroundColor(Color.parseColor("#19C3B0")); setOnClickListener { resp(true) } },
+            LinearLayout.LayoutParams(0, 120, 1f))
+        box.addView(linha, LinearLayout.LayoutParams(900, LinearLayout.LayoutParams.WRAP_CONTENT))
+        setContentView(box)
+    }
+    private fun resp(ok: Boolean) { respondeu = true; RemoteScreen.respostaDaTela(ok); finish() }
+    override fun onDestroy() { if (atual === this) atual = null; super.onDestroy() }
 }

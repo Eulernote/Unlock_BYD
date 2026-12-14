@@ -35,6 +35,9 @@ import java.net.URL
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipFile
 
+/** pedido de sobreposição já feito nesta abertura do app (v226) */
+@Volatile private var sobreposicaoPedida = false
+
 class MainActivity : Activity() {
 
     private val ACTION_INSTALL = "com.euler.catalog.INSTALL_STATUS"
@@ -164,7 +167,31 @@ class MainActivity : Activity() {
     private fun startPolling() { poller.removeCallbacks(pollRunnable); poller.postDelayed(pollRunnable, 30_000) }
     private fun stopPolling() { poller.removeCallbacks(pollRunnable) }
 
-    override fun onResume() { super.onResume(); if (Store.isOnboarded(this)) startPolling(); refreshInstalledStates() }
+    override fun onResume() { super.onResume(); if (Store.isOnboarded(this)) { startPolling(); garantirSobreposicao() }; refreshInstalledStates() }
+
+    /** v226: a sobreposição (exibir sobre outros apps) é necessária p/ o pedido do acesso remoto, botões
+     *  flutuantes e cluster. 1º tenta liberar sozinho pelo shell (appops); se não der, abre a tela do
+     *  Android já no Upgrade Lab — igual ao Electro/Taskbar. Uma vez por abertura do app. */
+    private fun garantirSobreposicao() {
+        if (canOverlay() || sobreposicaoPedida) return
+        sobreposicaoPedida = true
+        Thread {
+            try { AdbShell.grantOverlay(applicationContext) } catch (_: Throwable) {}
+            runOnUiThread {
+                if (canOverlay() || isFinishing) return@runOnUiThread
+                try {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Permitir exibição sobre outros apps")
+                        .setMessage("O Upgrade Lab precisa aparecer sobre outros aplicativos para o suporte remoto (pedido de Permitir/Negar), os botões flutuantes e o cluster.\n\nNa próxima tela, ligue \"Permitir exibição em outros aplicativos\" e volte.")
+                        .setPositiveButton("Abrir") { _, _ ->
+                            try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName"))) }
+                            catch (_: Throwable) { try { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION)) } catch (_: Throwable) { toast("Abra Configurações › Apps › Upgrade Lab › Sobrepor outros apps") } }
+                        }
+                        .setNegativeButton("Agora não", null).show()
+                } catch (_: Throwable) {}
+            }
+        }.start()
+    }
     override fun onPause() { super.onPause(); stopPolling(); pararVinc() }
 
     // ---------- helpers de UI ----------
