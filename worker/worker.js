@@ -1305,7 +1305,7 @@ function askDelete(id){var c=cars.filter(function(x){return x.id===id;})[0];
 var CHUNK=50*1024*1024;
 var FREE_BYTES=10*1024*1024*1024,usedKeys=null;
 /* chaves usadas pela loja: catálogo do painel (R2) + catálogo antigo do GitHub (carros na v12) */
-function catKeys(cat,set){(cat&&cat.apps||[]).forEach(function(a){[a.url,a.icon,a.lock_url].forEach(function(u){var k=urlKey(u);if(k)set[k]=1;});
+function catKeys(cat,set){(cat&&cat.apps||[]).forEach(function(a){[a.url,a.url_a9,a.icon,a.lock_url].forEach(function(u){var k=urlKey(u);if(k)set[k]=1;});
  (a.extras||[]).forEach(function(x){var k=urlKey(x.url);if(k)set[k]=1;});});}
 function loadUsed(){var set={};
  var p1=api('/api/catalog').then(function(r){catKeys(r.catalog,set);});
@@ -1451,6 +1451,8 @@ function catEdit(i){catEditIdx=i;catAutoIcon=null;var a=i>=0?CAT.apps[i]:{name:'
  if(a.lock_url)h+='<div class="fnote">Este é o <b>instalador do Android</b> (Unlock). Ao travar um carro, ele é trocado automaticamente pelo instalador da BYD. Pode editar nome, descrição, plano e grupos.</div>';
  h+='<label>Arquivo do app (APK / XAPK)</label><div class="box">'+(a.url?'<div class="hint" style="margin:0 0 8px">Atual: <b>'+esc(urlKey(a.url)||a.url)+'</b> — envie outro só se for trocar a versão.</div>':'')
   +'<input type="file" id="cf-apk" accept=".apk,.xapk,.apks" onchange="catPickApk()" style="font-size:12.5px;color:var(--muted)"><div class="hint" id="cf-apk-info"></div></div>';
+ if(!a.lock_url)h+='<label>APK para Android 9 ou menor (opcional — ex.: Geely)</label><div class="box">'+(a.url_a9?'<div class="hint" style="margin:0 0 8px">Atual: <b>'+esc(urlKey(a.url_a9)||a.url_a9)+'</b> <span class="chk"><input type="checkbox" id="cf-a9del">remover</span></div>':'')
+  +'<input type="file" id="cf-apk9" accept=".apk" style="font-size:12.5px;color:var(--muted)"><div class="hint">Mesmo pacote, versão mais antiga. Carros com Android 9 ou menor (app v229+) baixam este no lugar do principal.</div></div>';
  h+='<div class="row2"><div><label>Nome na loja *</label><input type="text" id="cf-name" value="'+esc(a.name)+'"></div>'
   +'<div><label>Pacote *</label><input type="text" id="cf-pkg" value="'+esc(a.package)+'" placeholder="preenchido sozinho ao escolher o APK"'+(i>=0?' readonly style="opacity:.7"':'')+'></div></div>';
  h+='<label>Descrição</label><input type="text" id="cf-desc" value="'+esc(a.desc||'')+'">';
@@ -1507,6 +1509,9 @@ function catSubmit(){if(catSaving)return;
  var extras=(entry.extras||[]).filter(function(x,k){return dels.indexOf(k)<0;});
  var jobs=[];
  if(apk)jobs.push({file:apk,key:'apps/'+apk.name,set:function(u){entry.url=u;entry.build=(orig?(parseInt(orig.build)||0)+1:1);}});
+ var apk9=(document.getElementById('cf-apk9')||{}).files;apk9=apk9&&apk9[0];
+ if(document.getElementById('cf-a9del')&&document.getElementById('cf-a9del').checked&&!apk9){delete entry.url_a9;delete entry.build_a9;}
+ if(apk9)jobs.push({file:apk9,key:'apps/a9_'+apk9.name,set:function(u){entry.url_a9=u;entry.build_a9=(parseInt(entry.build_a9)||0)+1;}});
  if(icon){var ext=(icon.name.split('.').pop()||'png').toLowerCase();jobs.push({file:icon,key:'icons/'+pkg+'.'+ext,set:function(u){entry.icon=u+'?v='+Date.now();}});}
  exFiles.forEach(function(f){jobs.push({file:f,key:'extras/'+pkg+'/'+f.name,set:function(u){extras=extras.filter(function(x){return !(x.nome===f.name&&(x.destino||'download')===dest);});var it={url:u,pasta:pasta,nome:f.name};if(dest!=='download')it.destino=dest;extras.push(it);}});});
  catSaving=true;document.getElementById('cf-save').disabled=true;upTarget='cat';upBar(0);
