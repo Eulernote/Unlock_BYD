@@ -728,4 +728,15 @@ Dolphin GS: o painel mostrou "não consegui mostrar o pedido na central (sobrepo
 
 ---
 
+## Z. v227 (14.94) — CARRO OFFLINE ATÉ ABRIR O APP: SERVIÇO ÓRFÃO (15/12) — BUILDADO, canal de teste (assistente-voz e3891ec)
+Diagnóstico no Dolphin Mini (cadastrado como Song Google), madrugada 15/12: o registro do vigia parou às 21:27:53 sem "encerrado"; a telemetria parou às 21:26. Processo renasceu às 21:37:41 (pela acessibilidade), mas `dumpsys activity services` mostrou **MonitorService com `app=null`**, criado havia 4h20, `restartTime=--`, e **nenhum alarme** do app. O Android ficou com o serviço "pendente" para sempre: `startForegroundService` (batimento da acessibilidade a cada 25 s, alarme, job, abrir o app) não fazia nada. Só fechar pelo multitarefa (mata o processo) resolveu. Espaço livre ok (35 GB), sem crash do app.
+- **MonitorService:** `lastBeat` (uptime) atualizado no onCreate, wakeTick (20 s) e pinger (30 s). `paradoHa()` = segundos sem batimento (>90 s; num processo novo conta desde o início do processo). `destravar()` = `stopService` (derruba o registro pendente) + `sync` em 1,5 s. `reiniciarProcesso()` = alarme do serviço em 3 s + `killProcess` (máx. 1x a cada 10 min, prefs monitor/killAt).
+- **AutostartService.batimento:** se parado → 1ª vez destravar; se seguir parado na 4ª rodada (~75 s) → reiniciar processo.
+- **MainActivity.onResume:** se parado → destravar.
+- **Guardião shell (GUARD_VER=2, `ubyd_wd.ver`):** a cada 30 s procura `app=null` no bloco do MonitorService; 2x seguidas → `am stopservice` + `am start-foreground-service` (o serviço é exported com permissão DUMP, o shell tem). `ensureGuard` troca o guardião antigo pelo novo quando a versão difere.
+- **Loja no hotspot (mesmo carro):** `tec_on` ficou ligado dos testes v187/v188; em wifi o catálogo ia para `http://<gateway>:8787`, a conexão recusada lançava exceção antes da reserva → "Não consegui carregar a lista" sempre. Agora: `catalogJson` tenta o celular com 3 s e cai no servidor em qualquer erro; downloads idem; `TecMode.init` zera `tec_on` (vale só na sessão do "Instalar todos" escolhendo o celular; ao esvaziar a fila volta para a loja).
+- Validar no Mini: VLog deve mostrar "batimento parado → recriando serviço" / "reiniciei o processo" se acontecer de novo, e o guardião "serviço órfão (app=null) -> recriando". Loja deve carregar no hotspot. Depois voltar o cadastro do Mini para o modelo certo.
+
+---
+
 *Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
