@@ -512,7 +512,10 @@ object LiveCam {
     private fun isGeelyCam(): Boolean = try { appCtx?.let { Store.isGeely(it) && BdstarEvs.isAvailable() } ?: false } catch (_: Throwable) { false }
 
     fun listCams(): List<String> {
-        if (isGeelyCam()) return listOf("g:avm", "g:rvc", "g:left", "g:right")
+        // v229: Geely — "Todas/Frente/Esquerda/Direita" saem da imagem de GRAVAÇÃO (dvr) do bdstar, um 2×2
+        // das 4 câmeras que NÃO mexe na 360 da tela do carro (é como o Centinela e o DualDashcam fazem).
+        // A ré continua pelo caminho próprio (rvc), que já funcionava.
+        if (isGeelyCam()) return listOf("v:360", "v:front", "g:rvc", "v:left", "v:right")
         val out = ArrayList<String>(); val ids = HashSet<Int>()
         if (panoTag() != null) out.addAll(listOf("v:360", "v:front", "v:rear", "v:left", "v:right"))
         for (t in PRIORITY + arrayOf("dms", "face", "d954_h_m", "d954_h_s", "d954_l_m", "d954_l_s")) {
@@ -573,7 +576,15 @@ object LiveCam {
 
     /** Escolhe câmera real ou visão do 360 (frente/ré/esquerda/direita/360) sem reabrir a câmera à toa. */
     private fun selectCam(want0: String, size: String) {
-        if (isGeelyCam()) { openBdstar(want0, size); return }
+        if (isGeelyCam()) {
+            val want = when (want0) { "", "auto", "g:avm" -> "v:360"; "g:left" -> "v:left"; "g:right" -> "v:right"; else -> want0 }
+            if (want.startsWith("v:")) {
+                if (camLabel != "g:dvr" || size != sizeMode) openBdstar("g:dvr", size)
+                viewKey = if (want == "v:360") "" else want
+                camKey = want
+            } else { if (camLabel != want || size != sizeMode) openBdstar(want, size) }
+            applyAdapt(); return
+        }
         val pano = panoTag()
         val want = if ((want0 == "auto" || want0.isBlank()) && pano != null) "v:360" else want0
         if (want.startsWith("v:")) {
@@ -610,10 +621,12 @@ object LiveCam {
      */
     private fun openBdstar(want: String, size: String) {
         val h = helper ?: throw IllegalStateException("pipeline")
-        val cam = when (want.removePrefix("g:")) { "left" -> "left"; "right" -> "right"; "rvc" -> "rvc"; else -> "avm" }
-        val prev = if (cam == "rvc") "rvc" else "avm"
-        var w = 1280; var hh = 720
-        val m = Regex("^(\\d+)x(\\d+)$").find(size)
+        // v229: só "rvc" (ré) e "dvr" (2×2 das 4 câmeras, 1920×800). O "avm" era a 360 DA TELA do carro:
+        // anexar nele fazia a 360 piscar e travava a câmera até reiniciar.
+        val cam = if (want == "g:rvc") "rvc" else "avm"
+        val prev = if (want == "g:rvc") "rvc" else "dvr"
+        var w = if (prev == "dvr") 1920 else 1280; var hh = if (prev == "dvr") 800 else 720
+        val m = if (prev == "dvr") null else Regex("^(\\d+)x(\\d+)$").find(size)   // dvr tem tamanho fixo
         if (m != null) { w = m.groupValues[1].toInt(); hh = m.groupValues[2].toInt() }
         // Libera a Surface anterior (troca de câmera) e monta a nova sobre a SurfaceTexture do WebRTC.
         try { bdSurface?.release() } catch (_: Throwable) {}

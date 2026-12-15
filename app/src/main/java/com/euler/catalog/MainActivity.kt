@@ -747,6 +747,12 @@ class MainActivity : Activity() {
                 Thread { val r = AudioMic.probe(applicationContext); runOnUiThread { android.app.AlertDialog.Builder(this).setTitle("Microfone sem câmera").setMessage(r).setPositiveButton("OK", null).show() } }.start()
             },
             "🛡 Ativar guardião pela tela de acessibilidade" to { abrirTelaAcessibilidade() },
+            "📷 Geely: destravar as câmeras (reinicia o motor de câmeras do carro)" to {
+                // v229: o mesmo que o DualDashcam faz quando a imagem trava — sem reiniciar a central.
+                toast("Reiniciando as câmeras…")
+                Thread { val r = try { AdbShell.run(applicationContext, "stop evsengine; sleep 1; start evsengine; echo UBYD_OK", 20000).output } catch (e: Throwable) { "erro ${e.message}" }
+                    runOnUiThread { toast(if (r.contains("UBYD_OK")) "Câmeras reiniciadas ✓" else "Não consegui reiniciar: $r") } }.start(); Unit
+            },
             "📜 Registro do vigia (o que aconteceu ao desligar)" to {
                 toast("Aguarde…")
                 Thread {
