@@ -2194,6 +2194,9 @@ class MainActivity : Activity() {
     }
 
     private fun showDiagnostic(text: String) {
+        // v230: o diagnóstico de navegação abre os recentes/volta — a tela pode já ter fechado quando o
+        // resultado chega (no Geely isso derrubava o app com BadTokenException). Aí só fica no painel.
+        if (isFinishing || isDestroyed) return
         // Fundo branco e texto preto vibrante e em negrito, pra ler/fotografar sem precisar selecionar.
         val tvv = TextView(this); tvv.text = text
         tvv.setTextColor(0xFF000000.toInt()); tvv.textSize = 13f

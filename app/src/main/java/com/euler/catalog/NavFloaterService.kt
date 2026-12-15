@@ -137,7 +137,9 @@ class NavFloaterService : android.app.Service() {
 
     private fun acao(action: Int) {
         val svc = AutostartService.instance
-        if (svc != null) { try { svc.performGlobalAction(action) } catch (_: Throwable) {} }
+        // v230: no Geely a acessibilidade não lê a tela (diagnóstico: pkg=?) — vai direto pelo ADB,
+        // sem abrir os recentes nem arriscar clique em ícone da tela inicial.
+        if (svc != null && !Store.isGeely(applicationContext)) { try { svc.performGlobalAction(action) } catch (_: Throwable) {} }
         else {
             // sem acessibilidade ativa: cai pro keyevent via shell (back=4, recents=187)
             val key = if (action == AccessibilityService.GLOBAL_ACTION_RECENTS) 187 else 4
