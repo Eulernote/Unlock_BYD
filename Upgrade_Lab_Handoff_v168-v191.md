@@ -767,6 +767,9 @@ Diagnóstico no Dolphin Mini (cadastrado como Song Google), madrugada 15/12: o r
    - **Gasolina:** descartar FUEL_LEVEL/INFO_FUEL_CAPACITY e EV_BATTERY_LEVEL quando nível == capacidade (HAL de mentira) → sem gas/gcap → some o ícone.
    - **Nunca responder "ok" sem leitura de volta** nos comandos do Geely (trava/vidro/pisca).
    - Lembrete: o Sapo roda como app de sistema; se alguma escrita vendor for recusada para nós, o diagnóstico tem que mostrar a exceção.
+12. **DIAGNÓSTICOS PEGANDO TUDO (pedido 15/12):**
+   - **Diagnóstico Geely:** ler TODAS as propriedades (não só 100) pelo tipo certo do config (int/float/boolean/string/array) e em todas as áreas; seção "IDs do Sapo" com SOC 0x2140A6ED, odômetro 0x11600204, autonomia 0x11400308, 12 V 0x21408006, trava 0x2140A152/0x2140A621, temperatura 0x25401036, câmbio 0x11400401, pisca 0x11400E13; campo "busca por valor" (o painel informa % e odômetro do carro → lista as propriedades que batem); teste de escrita com leitura de volta (trava, vidro, pisca) mostrando a exceção quando o carro recusar.
+   - **Diagnóstico completo (todos os carros):** batimento do MonitorService e se há serviço órfão; `ssc_whitelist` (global/secure) e se o app está nela; pasta de gravação em uso, permissão de armazenamento, último clipe (hora/tamanho/duração); fonte da ignição e do carregamento e o valor lido; versão do guardião.
 
 ---
 
