@@ -72,6 +72,9 @@ export class CarHub {
       if(!this._batx) this._batx = (await this.ctx.storage.get('batx')) || {};
       const snap = Object.assign({}, this._batx);
       ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc','gas','grange','kmh','otemp','chg','mov','acc'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
+      // v228: leitura com bateria e SEM combustível = carro sem tanque (ou valor falso descartado) → apaga a
+      // gasolina antiga do resumo (o Geely EX2 elétrico mostrava ícone de gasolina por um valor velho).
+      if(num(m.soc) != null && num(m.gas) == null){ delete snap.gas; delete snap.grange; }
       snap.ts = now;
       // Acumuladores de VIDA (bateria usada / tempo dirigindo) p/ Trip A/B — contados NO CARRO (mesmo
       // offline) e reportados aqui; o painel guarda a base no "zerar" e mostra o delta. Só guarda.
@@ -241,11 +244,11 @@ export class CarHub {
       }
       // Gravações (v190): listar/baixar clipes — liberado com permissão de CÂMERA. As respostas do carro
       // (reclist/recmeta/recchunk) voltam pelo repasse genérico carro→viewer.
-      if(m.t === 'rec_list' || m.t === 'recfetch' || m.t === 'recack' || m.t === 'recstop'){
+      if(m.t === 'rec_list' || m.t === 'recfetch' || m.t === 'recack' || m.t === 'recstop' || m.t === 'recthumb'){
         if(!a.cam) return send(ws, {t: 'error', msg: 'Câmeras não liberadas para este carro'});
         if(!car) return send(ws, {t: 'offline'});
         const out = {t: m.t, v: a.vid};
-        if(m.t === 'recfetch') out.f = String(m.f || '').slice(0, 80);
+        if(m.t === 'recfetch' || m.t === 'recthumb') out.f = String(m.f || '').slice(0, 80);
         if(m.t === 'recack') out.seq = Math.round(Number(m.seq));
         return send(car, out);
       }
