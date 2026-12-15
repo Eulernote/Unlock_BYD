@@ -146,7 +146,8 @@ class MonitorService : Service() {
             if (Vigia.armed(applicationContext)) {
                 try { if (wakeLock?.isHeld != true) wakeLock?.acquire() } catch (_: Exception) {}
                 try { if (wifiLock?.isHeld != true) wifiLock?.acquire() } catch (_: Exception) {}
-                Thread {
+                // v229: o Geely não tem a classe de energia da BYD (só gerava "ClassNotFound" no registro).
+                if (!Store.isGeely(applicationContext)) Thread {
                     val r = try { CarCtl.local(applicationContext, "wake") } catch (e: Exception) { "erro ${e.message}" }
                     if (r.substringBefore(" ·") != Vigia.wakeLast.substringBefore(" ·")) VLog.add(applicationContext, "wake: $r")
                     Vigia.wakeLast = r; Vigia.wakeOk = r.startsWith("wakeUpMcu()=")
