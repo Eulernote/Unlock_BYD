@@ -107,7 +107,13 @@ class AutostartService : AccessibilityService() {
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && RemoteScreen.ativo()) {
             val cls = event.className?.toString()?.substringAfterLast('.') ?: ""
             val chave = "$pkg/$cls"
-            if (chave != ultimaTelaRemota) { ultimaTelaRemota = chave; VLog.add(applicationContext, "remoto: tela → $chave") }
+            if (chave != ultimaTelaRemota) {
+                ultimaTelaRemota = chave
+                // v229: a "tela" do systemui que pisca não tem nome — anota o que ela mostra (texto, ids,
+                // tamanho) para saber se é o aviso de gravação/projeção, a barra, um toast etc.
+                val extra = if (pkg.startsWith("com.android.systemui")) try { " [" + descreverJanela(event) + "]" } catch (_: Throwable) { "" } else ""
+                VLog.add(applicationContext, "remoto: tela → $chave$extra")
+            }
         }
         // v179: freeform (carros Google) — quando um app da loja vem para a frente em tela cheia,
         // joga para janela para ele não travar com o carro em movimento. Roda mesmo fora do fluxo de
@@ -123,6 +129,27 @@ class AutostartService : AccessibilityService() {
         if (AUTOSTART_PKGS.none { pkg.startsWith(it) }) return
         if (lastResult == "(ainda não rodou)") lastResult = "tela da BYD aberta ($pkg), procurando o Upgrade Lab…"
         try { tryToggle() } catch (e: Exception) { lastResult = "erro ao ler a tela: ${e.javaClass.simpleName} ${e.message}" }
+    }
+
+    /** v229: resumo curto de uma janela (texto do evento, ids/textos dos primeiros nós e tamanho). */
+    private fun descreverJanela(e: AccessibilityEvent): String {
+        val sb = StringBuilder()
+        val t = (e.text?.joinToString(" ") ?: "").trim(); if (t.isNotEmpty()) sb.append("txt=").append(t.take(60)).append(' ')
+        e.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { sb.append("desc=").append(it.take(40)).append(' ') }
+        val src = e.source
+        if (src != null) {
+            val r = Rect(); src.getBoundsInScreen(r); sb.append("${r.width()}x${r.height()}@${r.left},${r.top} ")
+            var n = 0
+            fun walk(x: AccessibilityNodeInfo?, d: Int) {
+                if (x == null || n >= 6 || d > 4) return
+                val id = x.viewIdResourceName?.substringAfter(":id/")
+                val tx = (x.text ?: x.contentDescription)?.toString()?.trim()
+                if (!id.isNullOrEmpty() || !tx.isNullOrEmpty()) { sb.append(id ?: "").append(if (!tx.isNullOrEmpty()) "=\"${tx.take(25)}\"" else "").append(' '); n++ }
+                for (k in 0 until x.childCount) walk(x.getChild(k), d + 1)
+            }
+            walk(src, 0)
+        }
+        return sb.toString().trim().take(200)
     }
 
     override fun onInterrupt() {}
