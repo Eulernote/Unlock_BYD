@@ -773,4 +773,10 @@ Diagnóstico no Dolphin Mini (cadastrado como Song Google), madrugada 15/12: o r
 
 ---
 
+## AA. v228 (14.95) — CODIFICADA, COMPILA (checar-compilacao OK), NÃO PUBLICADA — branch `v228` (sobre a v227 e3891ec)
+Sentinela ficou para a v229. Feito no app: ssc_whitelist + permissões de armazenamento no guardião (GUARD_VER=3); botão/menu "Ativar guardião" (intent BYD_ACCESSIBILITY, reserva Settings); ignição BYD por BodyworkDevice.getPowerLevel (≥2 = ligado) e tela apagada derruba o ACC salvo; carregando por subida ≥1 ponto em 20 min; clipes de 1 min + Mp4Fast (moov no começo + miniatura JPG + prefs "rec" do último clipe); RecXfer manda kb/th e responde `recthumb`; Geely: SOC 0x2140A6ED, odômetro 0x11600204, autonomia 0x11400308, 12 V 0x21408006, sem gasolina/nível==capacidade, trava 0x2140A152/0x2140A621 com leitura de volta, vidros WINDOW_POS 100/0 com conferência (reserva WINDOW_MOVE), temperatura 0x25401036 área 1, pisca HAZARD_LIGHTS_SWITCH com estado; Device Owner desliga/religa a agenda do Bluetooth quando ela é a única conta; GeelyDiag lê tudo pelo tipo certo + IDs do Sapo + busca por valor (lista completa em partes via CrashReport.sendLongo); FullDiag: seções "SERVIÇO ONLINE / PROTEÇÃO" e "GRAVAÇÕES" (e envio em partes); VLog registra as trocas de tela durante o acesso remoto.
+Painel (commit local em main, AINDA NÃO ENVIADO — envia junto quando o Euler autorizar): gravações redesenhadas (abas Carro ligado/Sentinela, ajustes recolhíveis, cartões com miniatura, botão baixar SVG, mais novo primeiro), botão ⟳ girar/espelhar por câmera salvo no carro (`/c/api/cam-rot`, `camRot`), "Online · aguardando leitura" quando a leitura tem >10 min, hub repassa `recthumb` e apaga gasolina antiga quando a leitura vem com bateria e sem combustível.
+
+---
+
 *Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
