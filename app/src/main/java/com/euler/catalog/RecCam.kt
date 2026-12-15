@@ -55,7 +55,7 @@ object RecCam {
     }
 
     private const val FPS = 15
-    private const val SEG_MS = 5 * 60 * 1000L
+    private const val SEG_MS = 60 * 1000L   // v228: clipes de 1 min (eram 5) — abrem rápido no painel
     private const val KEYFRAME_S = 2
     private const val TILE_W = 720
     private const val TILE_H = 576
@@ -117,6 +117,7 @@ object RecCam {
     private var encoder: MediaCodec? = null
     private var inputSurface: Surface? = null
     private var muxer: MediaMuxer? = null
+    private var segFile: File? = null   // v228: clipe aberto (para o faststart/miniatura ao fechar)
     private var muxTrack = -1
     private var muxStarted = false
     private var segStartMs = 0L
@@ -451,6 +452,7 @@ object RecCam {
         enc.start()
         encoder = enc; inputSurface = surf
 
+        segFile = f
         muxer = MediaMuxer(f.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         muxTrack = -1; muxStarted = false
         segStartMs = System.currentTimeMillis()
@@ -481,7 +483,8 @@ object RecCam {
         try { if (muxStarted) muxer?.stop() } catch (_: Throwable) {}
         try { muxer?.release() } catch (_: Throwable) {}
         muxer = null
-        if (muxStarted) clips++
+        if (muxStarted) { clips++; val f = segFile; val c = appCtx; if (f != null && c != null) Mp4Fast.posProcessar(c, f) }
+        segFile = null
         muxStarted = false; muxTrack = -1
     }
 

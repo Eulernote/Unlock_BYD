@@ -131,6 +131,11 @@ object Telemetry {
             o.put("v12raw", raw)
         }
         if (!o.has("v12")) try { v12Ota(ctx)?.let { (v, _) -> o.put("v12", Math.round(v * 100) / 100.0) } } catch (_: Throwable) {}
+        // v228: IGNIÇÃO pela API do carro (mesmo caminho do EvSound): BodyworkDevice.getPowerLevel
+        // 0=OFF 1=ACC 2=ON 3=OK/READY. Antes vinha só do aviso de ACC salvo, que travava em "ligado".
+        num(body, "getPowerLevel")?.let { lv ->
+            if (!ehSentinela(lv) && lv in 0.0..10.0) { o.put("pwr", lv.toInt()); o.put("acc", if (lv >= 2.0) 1 else 0); o.put("accSrc", "powerLevel") }
+        }
         num(body, "getBatteryVoltageLevel")?.let { o.put("v12lvl", it.toInt()) }
         num(body, "getAutoSystemState")?.let { o.put("sys", it.toInt()) }
         // Este modelo não informa a tensão da 12V; só um aviso de "12V baixa" (registrado para análise).

@@ -42,10 +42,69 @@ object FullDiag {
         secao("TELEMETRIA") { telemetria(app) }
         secao("CLUSTER") { cluster(app, d5) }
         secao("PAPEL DE PAREDE / LAUNCHER") { wallpaperDiag(app) }
+        secao("SERVIÇO ONLINE / PROTEÇÃO (v228)") { vidaServico(app) }
+        secao("GRAVAÇÕES (v228)") { gravacoes(app) }
         secao("FUNÇÕES GERAIS") { gerais(app) }
 
         sb.append("\n================ FIM ================\n")
         return sb.toString()
+    }
+
+    /** v228: batimento do MonitorService, serviço órfão, lista de "não matar" da BYD, guardião, ignição/carga. */
+    private fun vidaServico(app: Context): String {
+        val b = StringBuilder()
+        val parado = try { MonitorService.paradoHa(app) } catch (_: Throwable) { -1L }
+        b.append("Monitoramento ligado: ").append(MonitorService.enabled(app)).append('\n')
+        b.append("Batimento do serviço: ").append(when { parado == 0L -> "ok ✅"; parado > 0 -> "PARADO há ${parado}s ❌"; else -> "?" }).append('\n')
+        val pr = app.getSharedPreferences("monitor", Context.MODE_PRIVATE)
+        val kill = pr.getLong("killAt", 0L)
+        b.append("Último reinício automático do processo: ").append(if (kill > 0) java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.US).format(java.util.Date(kill)) else "nunca").append('\n')
+        val sh = try { AdbShell.run(app,
+            "dumpsys activity services com.euler.catalog 2>/dev/null | grep -A12 '/.MonitorService}' | grep -m1 -E 'app=' ; " +
+            "echo \"ssc global=\$(settings get global ssc_whitelist 2>/dev/null)\"; echo \"ssc secure=\$(settings get secure ssc_whitelist 2>/dev/null)\"; " +
+            "echo \"guardião ver=\$(cat /data/local/tmp/ubyd_wd.ver 2>/dev/null) pid=\$(cat /data/local/tmp/ubyd_wd.pid 2>/dev/null)\"; " +
+            "echo \"bucket=\$(am get-standby-bucket com.euler.catalog 2>/dev/null)\"", 15000).output.trim() } catch (t: Throwable) { "shell indisponível: ${t.message}" }
+        b.append(sh.ifBlank { "shell indisponível" }).append('\n')
+        if (sh.contains("app=null")) b.append("⚠ SERVIÇO ÓRFÃO (app=null) — o guardião/acessibilidade devem recriar\n")
+        val ssc = sh.lines().filter { it.startsWith("ssc ") }
+        val existe = ssc.any { val v = it.substringAfter('=').trim(); v.isNotEmpty() && v != "null" }
+        val dentro = ssc.any { it.contains("com.euler.catalog") }
+        b.append("Na lista de não matar (ssc_whitelist): ").append(when { dentro -> "sim ✅"; existe -> "NÃO (a lista existe)"; else -> "a lista não existe neste carro" }).append('\n')
+        val acs = try { android.provider.Settings.Secure.getString(app.contentResolver, "enabled_accessibility_services") ?: "" } catch (_: Throwable) { "" }
+        b.append("Guardião (acessibilidade): ").append(if (acs.contains("com.euler.catalog/")) "ligado ✅" else "DESLIGADO ❌").append('\n')
+        b.append("Ignição salva (ACC): ").append(Store.accOn(app)).append(" · tela ligada: ")
+            .append(try { (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive } catch (_: Throwable) { "?" }).append('\n')
+        try { val t = Telemetry.read(app)
+            b.append("Leitura agora: acc=").append(t.opt("acc") ?: "—").append(" (fonte ").append(t.opt("accSrc") ?: "MonitorService").append(")")
+                .append(" pwr=").append(t.opt("pwr") ?: "—").append(" chg=").append(t.opt("chg") ?: "—").append(" soc=").append(t.opt("soc") ?: "—")
+                .append(" odo=").append(t.opt("odo") ?: "—").append('\n')
+        } catch (e: Throwable) { b.append("Leitura agora: erro ${e.message}\n") }
+        return b.toString()
+    }
+
+    /** v228: onde está gravando, permissão de armazenamento e último clipe. */
+    private fun gravacoes(app: Context): String {
+        val b = StringBuilder()
+        val root = try { RecCam.recRoot(app, "ligado") } catch (t: Throwable) { null }
+        b.append("Pasta em uso: ").append(root?.absolutePath ?: "?").append('\n')
+        if (root != null && root.absolutePath.contains("/Android/data/")) b.append("⚠ Está na pasta ESCONDIDA do app (sem permissão para /Gravações)\n")
+        val perm = try { app.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
+        b.append("Permissão de armazenamento: ").append(if (perm) "concedida" else "NÃO").append('\n')
+        if (android.os.Build.VERSION.SDK_INT >= 30) b.append("Acesso total a arquivos (Android 11+): ")
+            .append(try { android.os.Environment.isExternalStorageManager() } catch (_: Throwable) { "?" }).append('\n')
+        val r = app.getSharedPreferences("rec", Context.MODE_PRIVATE)
+        val at = r.getLong("last_at", 0L)
+        if (at == 0L) b.append("Último clipe: nenhum registrado (desde a v228)\n")
+        else b.append("Último clipe: ").append(java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.US).format(java.util.Date(at)))
+            .append(" · ").append(r.getLong("last_size", 0) / 1048576).append(" MB · ").append(r.getInt("last_dur", -1)).append(" s · índice no começo=")
+            .append(r.getBoolean("last_fs", false)).append("\n  ").append(r.getString("last_path", "")).append('\n')
+        try {
+            val dias = root?.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.name } ?: emptyList()
+            var n = 0; var bytes = 0L
+            for (d in dias) d.listFiles()?.filter { it.name.endsWith(".mp4") }?.forEach { n++; bytes += it.length() }
+            b.append("Clipes na pasta: ").append(n).append(" · ").append(bytes / 1048576).append(" MB · dias: ").append(dias.take(5).joinToString { it.name }).append('\n')
+        } catch (_: Throwable) {}
+        return b.toString()
     }
 
     /** Roda em thread, mostra pelo callback e ENVIA ao painel adm. */
@@ -53,7 +112,12 @@ object FullDiag {
         val app = ctx.applicationContext
         Thread {
             val txt = try { montar(app, atuar, aoVivo) } catch (t: Throwable) { "Diagnóstico completo falhou: ${t.javaClass.simpleName} ${t.message}" }
-            try { CrashReport.send(app, "completo", txt) } catch (_: Throwable) {}
+            // v228: diagnóstico maior que o limite do painel (9 mil) vai em partes
+            try {
+                if (txt.length <= 8800) CrashReport.send(app, "completo", txt)
+                else { val corte = txt.lastIndexOf('\n', 8500).coerceAtLeast(1)
+                    CrashReport.sendLongo(app, "completo", txt.substring(0, corte), txt.substring(corte), "DIAGNÓSTICO COMPLETO (continuação)") }
+            } catch (_: Throwable) {}
             aoFim?.invoke(txt)
         }.start()
     }

@@ -80,6 +80,19 @@ object CarGeely {
             .invoke(m, id, area, v); true
     } catch (_: Throwable) { false }
 
+    /** v228: igual ao setInt, mas devolve a mensagem de erro do carro (null = aceitou). */
+    private fun setIntErr(m: Any, id: Int, area: Int, v: Int): String? = try {
+        m.javaClass.getMethod("setIntProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            .invoke(m, id, area, v); null
+    } catch (t: Throwable) { val c = (t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t; "${c.javaClass.simpleName}: ${c.message ?: ""}".take(120) }
+
+    // v228: IDs da Geely achados no Sapo (15/12)
+    private const val GEELY_LOCK_A = 0x2140A152      // trava: 1 tranca / 0 destranca (área 0)
+    private const val GEELY_LOCK_B = 0x2140A621      // reserva
+    private const val GEELY_TEMP = 0x25401036        // temperatura (float, área 1, 17–32 °C)
+    private const val HAZARD_SWITCH = 0x11400E13     // pisca-alerta (int)
+    private const val HAZARD_STATE = 0x11400E03
+
     private fun setFloat(m: Any, id: Int, area: Int, v: Float): Boolean = try {
         m.javaClass.getMethod("setFloatProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, Float::class.javaPrimitiveType)
             .invoke(m, id, area, v); true
@@ -172,6 +185,9 @@ object CarGeely {
                 if (ok) "ok ventilação $n" else "ERRO ventilação não aceitou (área?)"
             }
             "temp" -> {
+                // v228: o Sapo escreve a temperatura no vendor 0x25401036 (área 1). Tenta primeiro.
+                val t = n.coerceIn(17, 32).toFloat()
+                if (setFloat(m, GEELY_TEMP, 1, t)) return "ok temperatura $n (0x25401036)"
                 val tid = id["HVAC_TEMPERATURE_SET"] ?: return "ERRO sem HVAC_TEMPERATURE_SET"
                 // EX2: 2 zonas (0x1 esq, 0x4 dir). Aplica nas duas.
                 var ok = false
@@ -179,20 +195,51 @@ object CarGeely {
                 if (ok) "ok temperatura $n" else "ERRO temperatura não aceitou (área?)"
             }
             "lock", "unlock" -> {
-                val lid = id["DOOR_LOCK"] ?: return "ERRO sem DOOR_LOCK"
-                val lock = c == "lock"
-                var ok = false
-                for (a in AREAS_PORTA) if (setBool(m, lid, a, lock)) ok = true
-                if (ok) "ok ${if (lock) "trancado" else "destrancado"} (sem confirmação de leitura)" else "ERRO trava não aceitou"
+                // v228: caminho do Sapo — prop vendor 0x2140A152 (reserva 0x2140A621), 1=tranca 0=destranca,
+                // e CONFIRMA lendo de volta. O DOOR_LOCK padrão não existe no EX2 (antes dava "ok" falso).
+                val lock = c == "lock"; val alvo = if (lock) 1 else 0
+                val erros = ArrayList<String>()
+                for (pid in intArrayOf(GEELY_LOCK_A, GEELY_LOCK_B)) {
+                    val e = setIntErr(m, pid, 0, alvo)
+                    if (e != null) { erros.add("0x%X: %s".format(pid, e)); continue }
+                    Thread.sleep(250)
+                    val lido = getInt(m, pid, 0)
+                    if (lido == alvo) return "ok ${if (lock) "trancado" else "destrancado"} (confirmado 0x%X=%d)".format(pid, lido)
+                    erros.add("0x%X: escrito, leitura=%s".format(pid, lido?.toString() ?: "?"))
+                }
+                "ERRO trava não confirmou — " + erros.joinToString(" · ")
             }
             "win" -> {
-                // win 1=abrir 2=fechar 3=parar (compat. painel)
-                val wid = id["WINDOW_MOVE"] ?: return "ERRO sem WINDOW_MOVE"
-                val dir = when (n) { 1 -> 1; 2 -> -1; else -> 0 }
-                if (moverVidros(m, wid, dir)) "ok vidros ${when (n) { 1 -> "abrindo"; 2 -> "fechando"; else -> "parado" }}" else "ERRO vidros não aceitaram"
+                // win 1=abrir 2=fechar 3=parar (compat. painel). v228: caminho do Sapo — WINDOW_POS
+                // 100=aberto / 0=fechado vidro por vidro, e confere a posição depois. WINDOW_MOVE fica de reserva.
+                if (n == 3) { val wid = id["WINDOW_MOVE"]; if (wid != null) moverVidros(m, wid, 0); return "ok vidros parados" }
+                val pos = id["WINDOW_POS"] ?: return "ERRO sem WINDOW_POS"
+                val alvo = if (n == 1) 100 else 0
+                val antes = AREAS_JANELA.map { getInt(m, pos, it) }
+                val erros = ArrayList<String>()
+                for (a in AREAS_JANELA) setIntErr(m, pos, a, alvo)?.let { erros.add("0x%X: %s".format(a, it)) }
+                Thread.sleep(1500)
+                val depois = AREAS_JANELA.map { getInt(m, pos, it) }
+                if (antes != depois) return "ok vidros ${if (n == 1) "abrindo" else "fechando"} (posição $antes → $depois)"
+                // reserva: movimento
+                val wid = id["WINDOW_MOVE"]
+                if (wid != null && moverVidros(m, wid, if (n == 1) 1 else -1)) {
+                    Thread.sleep(1500)
+                    val d2 = AREAS_JANELA.map { getInt(m, pos, it) }
+                    if (d2 != antes) return "ok vidros ${if (n == 1) "abrindo" else "fechando"} (WINDOW_MOVE, posição $antes → $d2)"
+                }
+                "ERRO vidros não mexeram (posição $antes → $depois)" + if (erros.isNotEmpty()) " · " + erros.joinToString(" · ") else ""
+            }
+            "flash", "find" -> {
+                // v228: pisca-alerta padrão (HAZARD_LIGHTS_SWITCH) por ~6 s, confirmando pelo HAZARD_LIGHTS_STATE.
+                val e = setIntErr(m, HAZARD_SWITCH, 0, 1)
+                if (e != null) return "ERRO pisca não aceitou: $e"
+                Thread.sleep(800)
+                val st = getInt(m, HAZARD_STATE, 0)
+                Thread { try { Thread.sleep(6000); setIntErr(m, HAZARD_SWITCH, 0, 0) } catch (_: Throwable) {} }.start()
+                if (st != null && st != 0) "ok pisca ligado (estado=$st)" else "ERRO pisca escrito mas o estado não mudou (estado=${st ?: "?"})"
             }
             "win_pct" -> if (setWindowPct(ctx, n)) "ok vidros em $n%" else "ERRO vidros não aceitaram (%)"
-            "flash", "find" -> "ERRO $c ainda não mapeado no Geely (ver Diagnóstico Geely)"
             else -> "ERRO comando desconhecido: $c"
         }
     }

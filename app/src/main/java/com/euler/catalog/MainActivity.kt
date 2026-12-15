@@ -283,6 +283,40 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /** v228: o guardião (acessibilidade do Upgrade Lab) está ligado? */
+    private fun guardiaoLigado(): Boolean = try {
+        (android.provider.Settings.Secure.getString(contentResolver, "enabled_accessibility_services") ?: "")
+            .contains("$packageName/")
+    } catch (_: Throwable) { false }
+
+    /** v228: abre a tela de acessibilidade da própria BYD (achada no EvSound) — liga o guardião com um
+     *  toque em carros sem shell/ADB (ex.: Sealion). Reserva: a tela de acessibilidade do Android. */
+    private fun abrirTelaAcessibilidade() {
+        val abriu = try { startActivity(Intent("android.intent.action.BYD_ACCESSIBILITY").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true } catch (_: Throwable) { false }
+        if (!abriu) try { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Throwable) {}
+        toast("Ligue \"Upgrade Lab\" na lista e volte")
+    }
+
+    /** v228: guardião desligado e sem shell para ligá-lo sozinho → oferece a tela da BYD (1x por abertura). */
+    private var ofereceuGuardiao = false
+    private fun oferecerGuardiaoSeFaltar() {
+        if (ofereceuGuardiao || guardiaoLigado()) return
+        ofereceuGuardiao = true
+        Thread {
+            val temShell = try { AdbShell.run(applicationContext, "echo UBYD_SH", 6000).output.contains("UBYD_SH") } catch (_: Throwable) { false }
+            if (temShell || guardiaoLigado()) return@Thread
+            runOnUiThread {
+                try {
+                    android.app.AlertDialog.Builder(this)
+                        .setTitle("Ativar o guardião")
+                        .setMessage("Para o carro ficar sempre online e o app voltar sozinho, ligue \"Upgrade Lab\" na tela de acessibilidade que vai abrir.")
+                        .setPositiveButton("Abrir") { _, _ -> abrirTelaAcessibilidade() }
+                        .setNegativeButton("Agora não", null).show()
+                } catch (_: Throwable) {}
+            }
+        }.start()
+    }
+
     /** Aplica o status vindo do servidor. force=true sempre renderiza; senão só quando muda. */
     private fun applyStatus(status: String, wipe: Boolean, force: Boolean) {
         if (status == "error") {
@@ -295,7 +329,8 @@ class MainActivity : Activity() {
             "active" -> { enterActive()
                 // Abrir o app uma vez já arma o serviço de acessibilidade (sem popup) pro início
                 // automático se auto-curar nas próximas atualizações.
-                Thread { try { Store.ensureAutostartAfterUpdate(applicationContext) } catch (e: Exception) {} }.start() }
+                Thread { try { Store.ensureAutostartAfterUpdate(applicationContext) } catch (e: Exception) {} }.start()
+                oferecerGuardiaoSeFaltar() }
             "revoked" -> { Thread { Store.applyRevoke(applicationContext, wipe) }.start()
                 showLocked("Acesso revogado", "Este catálogo foi desativado para este veículo. Fale com a Upgrade Lab para reativar.") }
             "pending" -> showLocked("Aguardando ativação", "Envie o código abaixo para a Upgrade Lab liberar este veículo.")
@@ -602,12 +637,24 @@ class MainActivity : Activity() {
                 Unit
             },
             "🚗 Diagnóstico Geely (android.car: áreas de ar/janela/porta/seta + câmera + varredura)" to {
+                // v228: busca por valor — o técnico informa a % e o odômetro que aparecem no painel do carro
+                // e o diagnóstico marca quais propriedades batem (é assim que se acha o ID certo).
+                val campo = android.widget.EditText(this).apply { hint = "Ex.: 87 42765  (% da bateria e odômetro do painel)"; inputType = android.text.InputType.TYPE_CLASS_TEXT }
+                android.app.AlertDialog.Builder(this).setTitle("Diagnóstico Geely")
+                    .setMessage("Opcional: digite os números que o painel do carro mostra agora (bateria %, odômetro km…), separados por espaço.")
+                    .setView(campo)
+                    .setPositiveButton("Rodar") { _, _ ->
+                val alvos = campo.text.toString().split(Regex("[^0-9.,]+")).mapNotNull { it.replace(',', '.').toDoubleOrNull() }
                 toast("Diagnóstico Geely iniciado…")
                 Thread {
-                    val t = try { GeelyDiag.rodar(applicationContext) } catch (e: Throwable) { "Diagnóstico Geely falhou: ${e.message}" }
-                    val ok = try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) { false }
+                    val tudo = try { GeelyDiag.rodar(applicationContext, alvos) } catch (e: Throwable) { "Diagnóstico Geely falhou: ${e.message}" }
+                    val t = tudo.substringBefore(GeelyDiag.LISTA_MARCA)
+                    val lista = tudo.substringAfter(GeelyDiag.LISTA_MARCA, "")
+                    val ok = try { CrashReport.sendLongo(applicationContext, "info", t, lista, "DIAGNÓSTICO GEELY · lista de propriedades") } catch (_: Throwable) { false }
                     runOnUiThread { toast(if (ok) "Enviado ao painel ✓ (aba Diagnóstico)" else "NÃO foi ao painel ✗ — mostrando aqui"); showDiagnostic(t) }
-                }.start(); Unit
+                }.start() }
+                    .setNegativeButton("Cancelar", null).show()
+                Unit
             },
             "🖼 Testar papel de parede (prova + manda ao painel)" to {
                 toast("Testando papel de parede…")
@@ -699,6 +746,7 @@ class MainActivity : Activity() {
                 toast("Testando o microfone… fale perto do microfone do teto")
                 Thread { val r = AudioMic.probe(applicationContext); runOnUiThread { android.app.AlertDialog.Builder(this).setTitle("Microfone sem câmera").setMessage(r).setPositiveButton("OK", null).show() } }.start()
             },
+            "🛡 Ativar guardião pela tela de acessibilidade" to { abrirTelaAcessibilidade() },
             "📜 Registro do vigia (o que aconteceu ao desligar)" to {
                 toast("Aguarde…")
                 Thread {

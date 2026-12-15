@@ -170,6 +170,20 @@ object CrashReport {
     }
 
     /** Envia um relatório ao painel (aba Diagnóstico). type: crash | mic | pronuncia | info | teste. */
+    /** v228: texto grande (ex.: diagnóstico com todas as propriedades) vai em partes de ~8,5 mil
+     *  caracteres, quebrando por linha. As partes vão primeiro e o resumo por último (fica no topo). */
+    fun sendLongo(ctx: Context, type: String, resumo: String, extra: String, titulo: String): Boolean {
+        val partes = ArrayList<String>(); val cur = StringBuilder()
+        for (l in extra.lines()) {
+            if (cur.length + l.length + 1 > 8500) { partes.add(cur.toString()); cur.setLength(0) }
+            cur.append(l.take(8400)).append('\n')
+        }
+        if (cur.isNotBlank()) partes.add(cur.toString())
+        val lim = partes.take(15)
+        for ((i, p) in lim.withIndex().reversed()) send(ctx, type, "$titulo — parte ${i + 1}/${lim.size}\n$p")
+        return send(ctx, type, resumo + if (lim.isNotEmpty()) "\n(lista completa em ${lim.size} parte(s) logo abaixo)" else "")
+    }
+
     fun send(ctx: Context, type: String, text: String): Boolean = try {
         val body = JSONObject().put("id", Store.carId(ctx)).put("type", type).put("vc", vc(ctx))
             .put("text", text.take(9000)).toString()

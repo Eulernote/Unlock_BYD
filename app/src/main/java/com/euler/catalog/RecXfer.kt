@@ -29,7 +29,9 @@ object RecXfer {
                     val cj = JSONArray()
                     for (c in clips) {
                         val t = c.name.substringAfterLast('_').removeSuffix(".mp4").replace('-', ':')
-                        cj.put(JSONObject().put("f", d.name + "/" + c.name).put("t", t).put("mb", c.length() / 1048576))
+                        val th = File(d, c.name.removeSuffix(".mp4") + ".jpg").isFile
+                        cj.put(JSONObject().put("f", d.name + "/" + c.name).put("t", t).put("mb", c.length() / 1048576)
+                            .put("kb", c.length() / 1024).put("th", th))
                         count++; if (count >= 400) break
                     }
                     if (cj.length() > 0) arr.put(JSONObject().put("day", d.name).put("clips", cj))
@@ -55,6 +57,24 @@ object RecXfer {
         } catch (e: Throwable) {
             send(JSONObject().put("t", "recmeta").put("v", v).put("err", e.message ?: "erro"))
         }
+    }
+
+    /** v228: miniatura de um clipe (JPG pequeno, numa única mensagem) para a lista do painel. */
+    fun thumb(ctx: Context, v: String, rel: String, send: (JSONObject) -> Unit) {
+        Thread {
+            try {
+                val root = RecCam.recRoot(ctx, "ligado")
+                val mp4 = File(root, rel)
+                val f = File(mp4.parentFile, mp4.name.removeSuffix(".mp4") + ".jpg")
+                if (!f.canonicalPath.startsWith(root.canonicalPath + File.separator) || !f.isFile || f.length() > 200_000) {
+                    send(JSONObject().put("t", "recthumb").put("v", v).put("f", rel).put("err", "sem miniatura")); return@Thread
+                }
+                send(JSONObject().put("t", "recthumb").put("v", v).put("f", rel)
+                    .put("jpg", Base64.encodeToString(f.readBytes(), Base64.NO_WRAP)))
+            } catch (e: Throwable) {
+                send(JSONObject().put("t", "recthumb").put("v", v).put("f", rel).put("err", e.message ?: "erro"))
+            }
+        }.start()
     }
 
     fun ack(v: String, seq: Int) { senders[v]?.onAck(seq) }

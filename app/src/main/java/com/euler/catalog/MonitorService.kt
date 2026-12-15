@@ -121,6 +121,7 @@ class MonitorService : Service() {
     private var wakeLock: android.os.PowerManager.WakeLock? = null
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     @Volatile private var teleRelatado = false
+    private val socHist = ArrayDeque<Pair<Long, Double>>()   // v228: % dos últimos 20 min (carregando)
     @Volatile private var teleLastSoc = -1.0   // v181: p/ inferir carga pela subida do soc
     private var beat = 0
     private var scrRx: android.content.BroadcastReceiver? = null
@@ -416,17 +417,31 @@ class MonitorService : Service() {
                     // v181: estado p/ o painel (carregando/dirigindo/parado) + envio rápido quando ativo.
                     val spd = t.optDouble("spd", Double.NaN); val kmh = t.optDouble("kmh", Double.NaN)
                     t.put("mov", if ((!spd.isNaN() && spd > 1.5) || (!kmh.isNaN() && kmh > 3)) 1 else 0)
-                    if (!t.has("chg") && t.has("soc")) {
-                        val soc = t.optDouble("soc")
-                        if (teleLastSoc >= 0) t.put("chg", if (soc > teleLastSoc + 0.2) 1 else 0)
+                    // v228: CARREGANDO — além do sinal do carro, a % subindo ≥1 ponto nos últimos 20 min
+                    // (parado) conta como carregando. A regra antiga (subida >0,2 entre 2 leituras de 2 min)
+                    // quase nunca disparava porque a % vem inteira.
+                    if (t.has("soc")) {
+                        val soc = t.optDouble("soc"); val agora = System.currentTimeMillis()
+                        synchronized(socHist) {
+                            socHist.addLast(agora to soc)
+                            while (socHist.isNotEmpty() && agora - socHist.first().first > 20 * 60_000L) socHist.removeFirst()
+                            val minSoc = socHist.minOf { it.second }
+                            val subindo = soc >= minSoc + 1.0 && t.optInt("mov", 0) == 0
+                            if (t.optInt("chg", 0) != 1 && subindo) { t.put("chg", 1); t.put("chgSrc", "soc") }
+                        }
+                        if (!t.has("chg")) t.put("chg", 0)
+                        teleLastSoc = soc
                     }
-                    if (t.has("soc")) teleLastSoc = t.optDouble("soc")
                     // Ignição (ligado/desligado) p/ o painel. No Chery já vem da telemetria (android.car IGNITION_STATE);
                     // no BYD usa o estado ACC persistido (broadcast). Dirigindo ⇒ ligado (segurança).
                     if (!t.has("acc")) {
                         if (t.optInt("mov", 0) == 1 && !Store.accOn(applicationContext)) Store.setAccOn(applicationContext, true)
+                        // v228: tela da central apagada = carro desligado (corrige o ACC salvo travado em "ligado").
+                        val telaOn = try { (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive } catch (_: Throwable) { true }
+                        if (!telaOn && t.optInt("mov", 0) == 0 && Store.accOn(applicationContext)) Store.setAccOn(applicationContext, false)
                         t.put("acc", if (Store.accOn(applicationContext) || t.optInt("mov", 0) == 1) 1 else 0)
-                    }
+                        t.put("accSrc", "acc")
+                    } else if (t.optInt("mov", 0) == 1) t.put("acc", 1)
                     teleUltimoAtivo = t.optInt("chg", 0) == 1 || t.optInt("mov", 0) == 1
                     if (t.has("soc") || t.has("v12") || t.has("lat")) ws?.send(t.toString())
                     if (t.has("lat")) try { LivePos.enviar(applicationContext) } catch (_: Throwable) {}
@@ -521,6 +536,7 @@ class MonitorService : Service() {
                     "rec_list" -> if (v.isNotEmpty()) RecXfer.list(applicationContext, v, send)
                     "recfetch" -> if (v.isNotEmpty()) RecXfer.fetch(applicationContext, v, m.optString("f"), send)
                     "recack" -> if (v.isNotEmpty()) RecXfer.ack(v, m.optInt("seq", -1))
+                    "recthumb" -> if (v.isNotEmpty()) RecXfer.thumb(applicationContext, v, m.optString("f"), send)
                     "recstop" -> if (v.isNotEmpty()) RecXfer.cancel(v)
                     "apk_list" -> if (v.isNotEmpty()) ApkXfer.list(applicationContext, v, send)
                     "apkfetch" -> if (v.isNotEmpty()) ApkXfer.fetch(applicationContext, v, m.optString("pkg"), send)

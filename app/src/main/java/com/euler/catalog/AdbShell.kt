@@ -85,7 +85,17 @@ object AdbShell {
         // Não virou: se nem o shell respondeu, o motivo é o do ADB; senão, interpreta a saída do dpm.
         val reason = if (r.output.isBlank() && r.reason.isNotBlank()) r.reason else parseDpmError(r.output)
         // v172: diz QUAIS contas e QUAIS administradores impedem o Device Owner (vai pro painel e pro Diagnóstico)
-        val inv = try { if (r.output.isBlank() && r.reason.isNotBlank()) null else inventarioDono(ctx) } catch (_: Throwable) { null }
+        var inv = try { if (r.output.isBlank() && r.reason.isNotBlank()) null else inventarioDono(ctx) } catch (_: Throwable) { null }
+        // v228: se as ÚNICAS contas forem a agenda do Bluetooth (pbapsink/pbapsinkfav — não somem ao
+        // esquecer o celular), desliga o serviço da agenda, seta o Device Owner e SEMPRE religa no fim.
+        if (inv != null && inv.contas.isNotEmpty() && inv.admins.isEmpty() && inv.donos.isEmpty() && inv.usuarios <= 1 &&
+            inv.contas.all { it.longo.contains("pbapsink") }) {
+            val bt = "com.android.bluetooth/com.android.bluetooth.pbapclient"
+            run(ctx, "pm disable $bt.AuthenticationService >/dev/null 2>&1; pm disable $bt.AuthenticationFavService >/dev/null 2>&1; " +
+                "sleep 3; dpm set-device-owner $comp; pm enable $bt.AuthenticationService >/dev/null 2>&1; pm enable $bt.AuthenticationFavService >/dev/null 2>&1", 60000)
+            if (isDeviceOwner(ctx)) return Result(true, "Success (agenda do Bluetooth desligada só durante o Device Owner e religada)")
+            inv = try { inventarioDono(ctx) } catch (_: Throwable) { inv }
+        }
         val curto = inv?.let { i ->
             buildList {
                 if (i.contas.isNotEmpty()) add("contas: " + i.contas.joinToString(", ") { it.curto })
@@ -269,7 +279,7 @@ object AdbShell {
 
     // ---- Guardião (v83): processo do shell que religa o monitoramento se a BYD matar o app ao desligar o carro.
     private const val WD = "/data/local/tmp/ubyd_wd"
-    private const val GUARD_VER = 2   // v227: sobe quando o script do guardião muda (força a troca)
+    private const val GUARD_VER = 3   // v227: sobe quando o script do guardião muda (força a troca)
     fun startGuard(ctx: Context): Result {
         val p = ctx.packageName
         val script = listOf(
@@ -281,6 +291,10 @@ object AdbShell {
             "echo \"\$(date +%d/%m\\ %T) guardião iniciado\" >> \$L",
             "dumpsys deviceidle whitelist +\$P >/dev/null 2>&1",
             "for o in RUN_IN_BACKGROUND RUN_ANY_IN_BACKGROUND WAKE_LOCK AUTO_START BOOT_COMPLETED; do cmd appops set \$P \$o allow >/dev/null 2>&1; done",
+            // v228: lista de "não matar" da BYD (achada no EvSound). Só ACRESCENTA, e só se a lista já existir.
+            "for T in global secure; do W=\$(settings get \$T ssc_whitelist 2>/dev/null); case \"\$W\" in ''|null) ;; *\$P*) ;; *) settings put \$T ssc_whitelist \"\$W,\$P\" >/dev/null 2>&1 ;; esac; done",
+            // v228: armazenamento para as gravações irem para /Gravações (e não para a pasta escondida do app).
+            "pm grant \$P android.permission.WRITE_EXTERNAL_STORAGE >/dev/null 2>&1; pm grant \$P android.permission.READ_EXTERNAL_STORAGE >/dev/null 2>&1; cmd appops set \$P MANAGE_EXTERNAL_STORAGE allow >/dev/null 2>&1; cmd appops set \$P WRITE_EXTERNAL_STORAGE allow >/dev/null 2>&1",
             "n=0",
             "while true; do",
             "  [ -f $WD.stop ] && { echo \"\$(date +%T) guardião parado\" >> \$L; rm -f $WD.pid; exit 0; }",

@@ -58,13 +58,39 @@ object Telemetry5 {
         (v?.javaClass?.getMethod("getValue")?.invoke(v) as? Number)?.toDouble()
     } catch (_: Throwable) { null }
 
+    /** v228: lê tentando as áreas que o Sapo usa (0, 1, 0x1000000) — vendor da Geely não é sempre área 0. */
+    private fun lerAreas(m: Any, id: Int): Double? {
+        for (a in intArrayOf(0, 1, 0x1000000)) try {
+            val v = m.javaClass.getMethod("getProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(m, id, a)
+            (v?.javaClass?.getMethod("getValue")?.invoke(v) as? Number)?.toDouble()?.let { return it }
+        } catch (_: Throwable) {}
+        return null
+    }
+
+    // v228: IDs da Geely (garimpo do Sapo, 15/12)
+    private const val GEELY_SOC = 0x2140A6ED       // % real da bateria (float; >100 → ÷10)
+    private const val PERF_ODOMETER = 0x11600204   // km (float)
+    private const val GEELY_RANGE = 0x11400308     // autonomia km
+    private const val GEELY_12V = 0x21408006       // 12 V (int, escala variável)
+
     fun read(ctx: Context): JSONObject? {
         val m = manager(ctx) ?: return null
         val id = resolveIds()
         val o = JSONObject().put("t", "tele")
+        val geely = try { Store.isGeely(ctx) } catch (_: Throwable) { false }
+        if (geely) {
+            lerAreas(m, GEELY_SOC)?.let { v -> val p = if (v > 100.0) v / 10.0 else v
+                if (p in 0.0..100.0) { o.put("soc", Math.round(p * 10) / 10.0); o.put("socSrc", "geely") } }
+            lerAreas(m, GEELY_RANGE)?.let { if (it in 0.0..2000.0) o.put("range", it.toInt()) }
+            lerAreas(m, GEELY_12V)?.let { r -> val v = when { r in 5.0..20.0 -> r; r in 5000.0..20000.0 -> r / 1000.0; r in 50.0..200.0 -> r / 10.0; else -> -1.0 }
+                if (v > 0) o.put("v12", Math.round(v * 100) / 100.0) }
+        }
+        // v228: odômetro (antes não era lido aqui → o Trip dizia "sem acesso ao odômetro")
+        lerAreas(m, PERF_ODOMETER)?.let { if (it >= 1 && it < 2_000_000) o.put("odo", Math.round(it * 10) / 10.0) }
         val nivel = id["EV_BATTERY_LEVEL"]?.let { ler(m, it) }
         val cap = id["INFO_EV_BATTERY_CAPACITY"]?.let { ler(m, it) }
-        if (nivel != null && cap != null && cap > 0) {
+        // v228: nível == capacidade é valor de mentira do HAL (Geely EX2 dava sempre 100%) → descarta
+        if (!o.has("soc") && nivel != null && cap != null && cap > 0 && nivel != cap) {
             val soc = (nivel / cap) * 100.0
             if (soc in 0.0..100.5) o.put("soc", Math.round(soc.coerceAtMost(100.0) * 10) / 10.0)
         }
@@ -77,8 +103,9 @@ object Telemetry5 {
         run {
             val nivel = id["FUEL_LEVEL"]?.let { ler(m, it) }
             val cap = id["INFO_FUEL_CAPACITY"]?.let { ler(m, it) }
-            if (cap != null && cap > 0) o.put("gcap", Math.round(cap / 1000.0 * 10) / 10.0)   // litros do tanque (p/ consumo nos trips)
-            if (nivel != null && cap != null && cap > 0 && nivel >= 0) {
+            if (cap != null && cap > 0 && nivel != cap && !geely) o.put("gcap", Math.round(cap / 1000.0 * 10) / 10.0)   // litros do tanque (p/ consumo nos trips)
+            // v228: tanque "cheio" igual à capacidade num elétrico = HAL de mentira → sem gasolina (some o ícone)
+            if (nivel != null && cap != null && cap > 0 && nivel >= 0 && nivel != cap && !geely) {
                 val g = (nivel / cap) * 100.0
                 if (g in 0.0..100.5) o.put("gas", Math.round(g.coerceAtMost(100.0) * 10) / 10.0)
             }
