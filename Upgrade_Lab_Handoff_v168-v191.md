@@ -739,4 +739,11 @@ Diagnóstico no Dolphin Mini (cadastrado como Song Google), madrugada 15/12: o r
 
 ---
 
+## LISTA DA PRÓXIMA VERSÃO (v228) — NÃO COMPILAR ATÉ O EULER AUTORIZAR
+1. **`ssc_whitelist` (achado no EvSound 3.30):** ele põe o pacote em `settings global ssc_whitelist` e `settings secure ssc_whitelist` (lista por vírgula) — provável lista de "não matar" da BYD. Pôr `com.euler.catalog` pelo guardião, SEMPRE acrescentando (nunca sobrescrever). Antes: Euler roda no Mini `settings get global ssc_whitelist; settings get secure ssc_whitelist` e manda a saída.
+2. **Botão "Ativar guardião" sem ADB (BYD):** abrir `Intent("android.intent.action.BYD_ACCESSIBILITY")` (tela de acessibilidade da própria BYD, achada no EvSound) para o cliente ligar o AutostartService com um toque em carros sem shell (ex.: Sealion).
+3. **ESTADO DO VEÍCULO ERRADO (15/12):** carro desligado aparece "Ligado · parado"; carregando também fica só "Ligado · parado". Causas no código (MonitorService teleTick): `acc` vem de `Store.accOn` (persistido pelo broadcast de ACC) e só é forçado para 1 quando anda — se o broadcast de desligar não chega (processo morto/congelado), fica "ligado" para sempre; `chg` = SOC subiu >0,2 entre leituras de 120 s — SOC é inteiro, então quase sempre dá 0. Corrigir: ignição pela API (BYDAutoBodyworkDevice `getPowerLevel`, com `PowerManager.isInteractive` de reserva; Chery segue pelo android.car); carregamento pelo estado real (BYDAutoChargingDevice — estado de carga/pistola conectada; no Google pela android.car), SOC só como último recurso; e no painel do cliente, carro sem contato não pode mostrar o último "Ligado" como atual (mostrar "Desligado ou sem internet").
+
+---
+
 *Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
