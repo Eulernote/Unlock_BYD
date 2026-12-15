@@ -755,6 +755,18 @@ Diagnóstico no Dolphin Mini (cadastrado como Song Google), madrugada 15/12: o r
    - **Vidros não mexeram** (comando "ok"): testar `WINDOW_LOCK` (0x13200bc4) = false antes; tentar `WINDOW_POS` absoluto e depois `WINDOW_MOVE` em cada área (0x10,0x40,0x100,0x400; 0x10000/0x20000 são teto/cortina?) e CONFIRMAR lendo `WINDOW_POS` depois — responder ao painel qual caminho mexeu.
    - **Câmera de ré de cabeça para baixo** e 360 que aparece 1 instante e volta para a ré; não há câmera frontal separada (cameraIds avm/left/right/rvc — a frente deve estar dentro do avm). Corrigir: rotação/espelho por câmera, salvo por carro e ajustável no painel admin; investigar as vistas do avm no bdstar para oferecer "Frente".
    - **Acesso remoto:** a tela do carro alternou várias vezes entre o Upgrade Lab e a tela inicial até cair ("o motorista encerrou o acesso remoto"). Falta o lado do carro (vídeo da central + Registro do vigia do horário).
+   - Euler confirmou: no momento do teste o painel do carro marcava **87%**; aparece **ícone de gasolina** (o EX2 é 100% elétrico); a **central** piscava igual à transmissão até ELE encerrar a sessão (não caiu); carro em ON e nenhum vidro travado; **trava, destrava e pisca não responderam** (o app respondia "ok" falso).
+11. **SAPO REANALISADO (15/12, com.ex.auto 2.19.78, androguard) — caminhos exatos para o CarGeely/Telemetry5:**
+   - **SOC real:** vendor **0x2140A6ED** (557885165) `getFloatProperty`, áreas tentadas {0, 1, 0x1000000}; se >100 divide por 10. (O Sapo NÃO usa EV_BATTERY_LEVEL.)
+   - **Odômetro:** **0x11600204** PERF_ODOMETER `getFloatProperty`, mesmas áreas. (Correção: o 289408001 / 0x11400401 da seção I é **CURRENT_GEAR**, não odômetro — 1=N 2=R 4=P 8=D.)
+   - **Autonomia:** 0x11400308 (289407752) lido como float. **Velocidade:** 0x11600208 int ÷18 (senão 0x11600207 float). **12 V:** 0x21408006 int (5–20 → V; 5000–20000 → ÷1000; 50–200 → ÷10).
+   - **Trava:** `setIntProperty(0x2140A152, área 0, 1=trancar / 0=destrancar)`; se não confirmar, `0x2140A621`; espera 200 ms e LÊ de volta para confirmar. (DOOR_LOCK padrão não existe nesse carro.) Extras de trava que ele expõe: 0x2140201A travar ao se afastar, 0x2140A0D7 destravar ao aproximar, 0x2140201C porta-malas ao aproximar (área 0x20000000), 0x21402015 travamento por velocidade.
+   - **Vidros:** `setIntProperty(WINDOW_POS 0x13400BC0, área de cada vidro, 100=abre / 0=fecha)` — NÃO WINDOW_MOVE. Áreas fl=0x10, fr=0x40, rl=0x100, rr=0x400.
+   - **Temperatura:** o Sapo escreve a temperatura no vendor **0x25401036** (624955446) `setFloatProperty` área 1 (17–32 °C), não no HVAC_TEMPERATURE_SET.
+   - **Pisca/achar o carro:** o Sapo não tem. Testar `HAZARD_LIGHTS_SWITCH` 0x11400E13.
+   - **Gasolina:** descartar FUEL_LEVEL/INFO_FUEL_CAPACITY e EV_BATTERY_LEVEL quando nível == capacidade (HAL de mentira) → sem gas/gcap → some o ícone.
+   - **Nunca responder "ok" sem leitura de volta** nos comandos do Geely (trava/vidro/pisca).
+   - Lembrete: o Sapo roda como app de sistema; se alguma escrita vendor for recusada para nós, o diagnóstico tem que mostrar a exceção.
 
 ---
 
