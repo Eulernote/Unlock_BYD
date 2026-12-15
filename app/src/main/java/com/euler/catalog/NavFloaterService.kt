@@ -193,7 +193,7 @@ class NavFloaterService : android.app.Service() {
             } catch (_: Throwable) {}
             // 2) reforço via shell (carros com ADB-TCP): force-stop dos recentes
             val cmd = "me=$packageName\n" +
-                "tp=\$(pm list packages -3 2>/dev/null | sed 's/package://')\n" +
+                "tp=\$(pm list packages -3 2>/dev/null | sed 's/package://' | tr '\\n' ' ')\n" +   // v230: lista em UMA linha (antes nada casava)
                 "rec=\$( (dumpsys activity recents 2>/dev/null; dumpsys activity activities 2>/dev/null) | grep -oE 'cmp=[A-Za-z0-9._]+/' | sed 's/cmp=//;s#/##' | sort -u)\n" +
                 "for p in \$rec; do\n" +
                 "  case \" \$tp \" in *\" \$p \"*) if [ \"\$p\" != \"\$me\" ]; then am force-stop \"\$p\"; fi;; esac\n" +

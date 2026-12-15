@@ -515,7 +515,9 @@ object LiveCam {
         // v229: Geely — "Todas/Frente/Esquerda/Direita" saem da imagem de GRAVAÇÃO (dvr) do bdstar, um 2×2
         // das 4 câmeras que NÃO mexe na 360 da tela do carro (é como o Centinela e o DualDashcam fazem).
         // A ré continua pelo caminho próprio (rvc), que já funcionava.
-        if (isGeelyCam()) return listOf("v:360", "v:front", "g:rvc", "v:left", "v:right")
+        // v230: a ré também sai do mesmo quadro (um anexo só por sessão — trocar de anexo travava o motor
+        // de câmeras do carro, inclusive a câmera nativa da central).
+        if (isGeelyCam()) return listOf("v:360", "v:front", "v:rear", "v:left", "v:right")
         val out = ArrayList<String>(); val ids = HashSet<Int>()
         if (panoTag() != null) out.addAll(listOf("v:360", "v:front", "v:rear", "v:left", "v:right"))
         for (t in PRIORITY + arrayOf("dms", "face", "d954_h_m", "d954_h_s", "d954_l_m", "d954_l_s")) {
@@ -577,9 +579,10 @@ object LiveCam {
     /** Escolhe câmera real ou visão do 360 (frente/ré/esquerda/direita/360) sem reabrir a câmera à toa. */
     private fun selectCam(want0: String, size: String) {
         if (isGeelyCam()) {
-            val want = when (want0) { "", "auto", "g:avm" -> "v:360"; "g:left" -> "v:left"; "g:right" -> "v:right"; else -> want0 }
+            val want = when (want0) { "", "auto", "g:avm" -> "v:360"; "g:left" -> "v:left"; "g:right" -> "v:right"; "g:rvc" -> "v:rear"; else -> want0 }
             if (want.startsWith("v:")) {
-                if (camLabel != "g:dvr" || size != sizeMode) openBdstar("g:dvr", size)
+                // v230: anexa o quadro "dvr" UMA vez; trocar de câmera é só recorte (nunca reanexa, nem por tamanho).
+                if (camLabel != "g:dvr" || bdSurface?.isValid != true) openBdstar("g:dvr", size)
                 viewKey = if (want == "v:360") "" else want
                 camKey = want
             } else { if (camLabel != want || size != sizeMode) openBdstar(want, size) }
