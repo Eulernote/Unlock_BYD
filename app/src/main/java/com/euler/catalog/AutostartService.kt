@@ -72,6 +72,7 @@ class AutostartService : AccessibilityService() {
 
     private var beats = 0
     private var travado = 0
+    private var ultimaTelaRemota = ""
     private val batimento = object : Runnable {
         override fun run() {
             try {
@@ -101,6 +102,13 @@ class AutostartService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
+        // v228: durante o acesso remoto, registra cada troca de tela da central (o Geely piscava entre o
+        // Upgrade Lab e a tela inicial) — para descobrir QUEM está trazendo a tela para a frente.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && RemoteScreen.ativo()) {
+            val cls = event.className?.toString()?.substringAfterLast('.') ?: ""
+            val chave = "$pkg/$cls"
+            if (chave != ultimaTelaRemota) { ultimaTelaRemota = chave; VLog.add(applicationContext, "remoto: tela → $chave") }
+        }
         // v179: freeform (carros Google) — quando um app da loja vem para a frente em tela cheia,
         // joga para janela para ele não travar com o carro em movimento. Roda mesmo fora do fluxo de
         // início automático (por isso vem antes do 'armed').

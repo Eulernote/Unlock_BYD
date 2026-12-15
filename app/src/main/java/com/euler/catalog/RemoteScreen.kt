@@ -233,6 +233,7 @@ object RemoteScreen {
         })
         cap.initialize(hp, c, src.capturerObserver)
         cap.startCapture(w, h, 30)
+        try { VLog.add(c, "remoto: transmissão iniciada ${w}x${h} (tela ${tela.x}x${tela.y})") } catch (_: Throwable) {}
         helper = hp; source = src; capturer = cap
         track = f.createVideoTrack("tela0", src)
 
@@ -425,6 +426,7 @@ object RemoteScreen {
 
     /** Encerra tudo. [aviso] != null → avisa o painel (ex.: o motorista tocou em Encerrar). */
     fun encerrar(aviso: String?) {
+        try { app?.let { VLog.add(it, "remoto: encerrado — ${aviso}") } } catch (_: Throwable) {}
         if (aviso != null) enviar(JSONObject().put("t", "rend").put("msg", aviso))
         main.removeCallbacks(fimSessao)
         removerDialogo(); removerFaixa()
