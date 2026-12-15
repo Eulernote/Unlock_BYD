@@ -1428,11 +1428,11 @@ class MainActivity : Activity() {
         val out = ArrayList<AppEntry>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            val n = o.optString("name").trim(); val p = o.optString("package").trim(); val u = o.optString("url").trim()
+            val n = o.optString("name").trim(); val p = o.optString("package").trim(); val u = Store.urlDe(o)   // v229: variante Android 9
             if (n.isNotEmpty() && p.isNotEmpty() && u.isNotEmpty()) {
                 val g = ArrayList<String>()
                 o.optJSONArray("grupos")?.let { for (k in 0 until it.length()) { val v = it.optString(k).trim().lowercase(); if (v.isNotEmpty()) g.add(v) } }
-                out.add(AppEntry(n, p, u, o.optString("icon").trim(), o.optString("desc").trim(), o.optString("plano", "basico").trim().ifEmpty { "basico" }, g, o.optInt("build", 0),
+                out.add(AppEntry(n, p, u, o.optString("icon").trim(), o.optString("desc").trim(), o.optString("plano", "basico").trim().ifEmpty { "basico" }, g, Store.buildDe(o),
                     Extras.parse(o), o.optString("tutorial").trim(), o.optString("lock_url").trim(), o.optLong("tamanho", 0L)))
             }
         }

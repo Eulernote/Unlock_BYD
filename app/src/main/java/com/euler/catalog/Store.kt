@@ -101,15 +101,21 @@ object Store {
 
     /** App do catálogo (para auto-atualização): pacote, url e número de build. */
     data class CatApp(val pkg: String, val url: String, val build: Int)
+    /** v229: variante para Android 9 ou menor (ex.: Geely). Se o item do catálogo tiver "url_a9", carros com
+     *  SDK ≤ 28 baixam esse APK no lugar do "url" (mesmo pacote; "build_a9" controla a atualização dele). */
+    fun usaA9(o: JSONObject): Boolean = Build.VERSION.SDK_INT <= 28 && o.optString("url_a9").trim().isNotEmpty()
+    fun urlDe(o: JSONObject): String = if (usaA9(o)) o.optString("url_a9").trim() else o.optString("url").trim()
+    fun buildDe(o: JSONObject): Int = if (usaA9(o)) o.optInt("build_a9", o.optInt("build", 0)) else o.optInt("build", 0)
+
     fun catalogApps(): List<CatApp> {
         val out = ArrayList<CatApp>()
         try {
             val arr = JSONObject(catalogJson() ?: return out).optJSONArray("apps") ?: return out
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                val p = o.optString("package").trim(); val u = o.optString("url").trim()
+                val p = o.optString("package").trim(); val u = urlDe(o)
                 // O instalador do Android (lock_url) nunca é atualizado sozinho: só pela loja ou pela trava.
-                if (p.isNotEmpty() && u.isNotEmpty() && o.optString("lock_url").trim().isEmpty()) out.add(CatApp(p, u, o.optInt("build", 0)))
+                if (p.isNotEmpty() && u.isNotEmpty() && o.optString("lock_url").trim().isEmpty()) out.add(CatApp(p, u, buildDe(o)))
             }
         } catch (e: Exception) {}
         return out
