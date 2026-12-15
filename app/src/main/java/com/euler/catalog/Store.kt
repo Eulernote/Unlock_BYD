@@ -29,9 +29,13 @@ object Store {
     /** Catálogo: no Modo Técnico (v187) tenta o celular do técnico e cai no R2 se não achar. */
     fun catalogJson(): String? {
         val r = TecMode.rewrite(CATALOG_URL)
-        val j = httpGet(r)
-        if (j != null) return j
-        return if (r != CATALOG_URL) httpGet(CATALOG_URL) else null
+        if (r != CATALOG_URL) {
+            // v227: celular do técnico fora do ar (porta fechada/sem resposta) lançava exceção e pulava
+            // a reserva → "Não consegui carregar a lista" para sempre no hotspot. Agora: 3 s e cai no servidor.
+            val j = try { httpGet(r, 3000, 5000) } catch (_: Exception) { null }
+            if (j != null) return j
+        }
+        return httpGet(CATALOG_URL)
     }
 
     /** versionCode instalado deste app (enviado no heartbeat pro painel). */
@@ -412,11 +416,11 @@ object Store {
     }
 
     // ---- HTTP ----
-    fun httpGet(urlStr: String): String? {
+    fun httpGet(urlStr: String, connectMs: Int = 15000, readMs: Int = 20000): String? {
         var url = urlStr; var redirects = 0
         while (redirects < 6) {
             val c = (URL(url).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = false; connectTimeout = 15000; readTimeout = 20000
+                instanceFollowRedirects = false; connectTimeout = connectMs; readTimeout = readMs
             }
             val code = c.responseCode
             if (code in 300..399) { val loc = c.getHeaderField("Location"); c.disconnect(); if (loc.isNullOrBlank()) return null; url = loc; redirects++; continue }

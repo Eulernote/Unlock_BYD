@@ -269,13 +269,14 @@ object AdbShell {
 
     // ---- Guardião (v83): processo do shell que religa o monitoramento se a BYD matar o app ao desligar o carro.
     private const val WD = "/data/local/tmp/ubyd_wd"
+    private const val GUARD_VER = 2   // v227: sobe quando o script do guardião muda (força a troca)
     fun startGuard(ctx: Context): Result {
         val p = ctx.packageName
         val script = listOf(
             "#!/system/bin/sh",
             "P=$p; L=$WD.log",
             "[ -f $WD.pid ] && kill \$(cat $WD.pid) 2>/dev/null",
-            "echo \$\$ > $WD.pid; rm -f $WD.stop",
+            "echo \$\$ > $WD.pid; rm -f $WD.stop; echo $GUARD_VER > $WD.ver",
             "[ -f \$L ] && [ \$(wc -c < \$L) -gt 40000 ] && tail -n 100 \$L > \$L.t && mv \$L.t \$L",
             "echo \"\$(date +%d/%m\\ %T) guardião iniciado\" >> \$L",
             "dumpsys deviceidle whitelist +\$P >/dev/null 2>&1",
@@ -289,6 +290,9 @@ object AdbShell {
             // force-stop (jobs/alarmes caem, o guardião do shell morre no reboot): com a acessibilidade
             // ligada, o sistema RE-VINCULA o AutostartService sozinho no próximo boot -> ele sobe o
             // serviço de novo. Append seguro: só adiciona nossa linha se ela não estiver lá.
+            // v227: serviço "órfão" — o Android guarda o MonitorService como existente, mas sem processo
+            // (dumpsys: app=null) e nunca o reinicia. Visto 2x seguidas (30 s) → derruba o registro e recria.
+            "  if [ \$((n % 6)) -eq 3 ]; then if dumpsys activity services \$P 2>/dev/null | grep -A12 '/.MonitorService}' | grep -q 'app=null'; then if [ -n \"\$ORF\" ]; then echo \"\$(date +%T) serviço órfão (app=null) -> recriando\" >> \$L; am stopservice -n \$P/.MonitorService >/dev/null 2>&1; sleep 2; am start-foreground-service -n \$P/.MonitorService >/dev/null 2>&1 || am startservice -n \$P/.MonitorService >/dev/null 2>&1; ORF=; else ORF=1; fi; else ORF=; fi; fi",
             "  n=\$((n+1)); [ \$((n % 30)) -eq 0 ] && { echo \"\$(date +%T) guardião ok\" >> \$L; AC=\$P/com.euler.catalog.AutostartService; CUR=\$(settings get secure enabled_accessibility_services 2>/dev/null); [ \"\$CUR\" = null ] && CUR=; case \":\$CUR:\" in *:\$AC:*) ;; *) settings put secure enabled_accessibility_services \"\${CUR:+\$CUR:}\$AC\" 2>/dev/null; settings put secure accessibility_enabled 1 2>/dev/null; echo \"\$(date +%T) acessibilidade reafirmada\" >> \$L ;; esac; pm path \$P >/dev/null 2>&1 || exit 0; }",
             "  sleep 5",
             "done").joinToString("\n")
@@ -297,7 +301,8 @@ object AdbShell {
     }
     /** (Re)inicia o guardião só se ele não estiver rodando — evita abrir shell à toa a cada tick. */
     fun ensureGuard(ctx: Context): Result {
-        val chk = run(ctx, "rm -f $WD.stop; [ -f $WD.pid ] && kill -0 \$(cat $WD.pid) 2>/dev/null && echo UBYD_RUN || echo UBYD_DEAD", 10000)
+        // v227: guardião de versão antiga (sem a checagem de serviço órfão) é trocado pelo novo.
+        val chk = run(ctx, "rm -f $WD.stop; [ -f $WD.pid ] && kill -0 \$(cat $WD.pid) 2>/dev/null && [ \"\$(cat $WD.ver 2>/dev/null)\" = $GUARD_VER ] && echo UBYD_RUN || echo UBYD_DEAD", 10000)
         return if (chk.output.contains("UBYD_RUN")) Result(true, "guardião já rodando")
         else startGuard(ctx)
     }

@@ -67,7 +67,10 @@ object TecMode {
 
     /** Chamar no onCreate do app: restaura a base ativa a partir das prefs. */
     fun init(ctx: Context) {
-        try { activeBase = if (isOn(ctx)) resolveBase(ctx) else null } catch (_: Throwable) { activeBase = null }
+        // v227: o "buscar no celular do técnico" não fica mais ligado para sempre (num hotspot comum
+        // quebrava a loja). Vale só para a sessão do "Instalar todos" em que o técnico escolheu o celular.
+        try { if (isOn(ctx)) prefs(ctx).edit().putBoolean("tec_on", false).apply() } catch (_: Throwable) {}
+        activeBase = null
     }
 
     /** IP a usar: o manual, se houver; senão o gateway da rede atual (o celular no hotspot). */

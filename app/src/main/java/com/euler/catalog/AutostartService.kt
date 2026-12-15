@@ -71,12 +71,20 @@ class AutostartService : AccessibilityService() {
     }
 
     private var beats = 0
+    private var travado = 0
     private val batimento = object : Runnable {
         override fun run() {
             try {
                 val app = applicationContext
                 if (MonitorService.enabled(app)) {
                     MonitorService.sync(app, true)                 // idempotente: só sobe se não estiver de pé
+                    // v227: "estar de pé" não basta — confere se o serviço RODA (batimento). Parado:
+                    // 1º recria o serviço; se continuar parado ~75 s depois, reinicia o processo.
+                    if (MonitorService.paradoHa(app) > 0L) {
+                        travado++
+                        if (travado == 1) MonitorService.destravar(app, "acessibilidade")
+                        else if (travado >= 4) { travado = 0; MonitorService.reiniciarProcesso(app, "acessibilidade") }
+                    } else travado = 0
                     beats++
                     if (beats % 6 == 0) Thread { try { AdbShell.ensureGuard(app) } catch (_: Throwable) {} }.start()
                     // v198: re-tenta a liberação automática (Google) — pega o caso de a depuração só ter

@@ -167,7 +167,13 @@ class MainActivity : Activity() {
     private fun startPolling() { poller.removeCallbacks(pollRunnable); poller.postDelayed(pollRunnable, 30_000) }
     private fun stopPolling() { poller.removeCallbacks(pollRunnable) }
 
-    override fun onResume() { super.onResume(); if (Store.isOnboarded(this)) { startPolling(); garantirSobreposicao() }; refreshInstalledStates() }
+    override fun onResume() {
+        super.onResume()
+        if (Store.isOnboarded(this)) { startPolling(); garantirSobreposicao() }
+        refreshInstalledStates()
+        // v227: abrir o app não pode só "achar que o serviço está ligado" — se não há batimento, recria.
+        try { if (MonitorService.paradoHa(this) > 0L) MonitorService.destravar(this, "app aberto") } catch (_: Throwable) {}
+    }
 
     /** v226: a sobreposição (exibir sobre outros apps) é necessária p/ o pedido do acesso remoto, botões
      *  flutuantes e cluster. 1º tenta liberar sozinho pelo shell (appops); se não der, abre a tela do
@@ -1572,7 +1578,7 @@ class MainActivity : Activity() {
 
     private fun processNext() {
         val e = installQueue.removeFirstOrNull()
-        if (e == null) { installing = false; current = null; return }
+        if (e == null) { installing = false; current = null; try { TecMode.setSessionSource(applicationContext, false) } catch (_: Throwable) {}; return }
         installing = true; current = e
         setStatus(e.pkg, "Baixando…  0%", MUTED)
         Thread {
@@ -1627,10 +1633,11 @@ class MainActivity : Activity() {
     // Modo Técnico (v187): tenta baixar do celular do técnico (rewrite) e cai no R2 se não achar.
     private fun download(urlStr: String, dest: File, cancel: () -> Boolean = { false }, onProgress: (Int, Long) -> Unit): Boolean {
         val primary = TecMode.rewrite(urlStr)
-        if (downloadRaw(primary, dest, cancel, onProgress)) return true
+        if (primary == urlStr) return try { downloadRaw(urlStr, dest, cancel, onProgress) } catch (_: Exception) { false }
+        // v227: celular do técnico sem resposta (exceção/timeout) não pode travar — cai no servidor.
+        if (try { downloadRaw(primary, dest, cancel, onProgress) } catch (_: Exception) { false }) return true
         if (cancel()) return false
-        if (primary != urlStr) return downloadRaw(urlStr, dest, cancel, onProgress)
-        return false
+        return try { downloadRaw(urlStr, dest, cancel, onProgress) } catch (_: Exception) { false }
     }
 
     private fun downloadRaw(urlStr: String, dest: File, cancel: () -> Boolean = { false }, onProgress: (Int, Long) -> Unit): Boolean {
@@ -1664,8 +1671,8 @@ class MainActivity : Activity() {
 
     private fun downloadBytes(urlStr: String): ByteArray? {
         val primary = TecMode.rewrite(urlStr)
-        downloadBytesRaw(primary)?.let { return it }
-        if (primary != urlStr) return downloadBytesRaw(urlStr)
+        (try { downloadBytesRaw(primary) } catch (_: Exception) { null })?.let { return it }
+        if (primary != urlStr) return try { downloadBytesRaw(urlStr) } catch (_: Exception) { null }
         return null
     }
 

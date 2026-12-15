@@ -45,6 +45,55 @@ class MonitorService : Service() {
             } catch (e: Exception) { Log.w(TAG, "sync: ${e.message}") }
         }
         fun enabled(ctx: Context) = ctx.applicationContext.getSharedPreferences("monitor", Context.MODE_PRIVATE).getBoolean("on", false)
+
+        // ---- v227: BATIMENTO REAL do serviço ----
+        // Caso visto no Dolphin Mini (15/12): a ROM matou o processo, ele renasceu pela acessibilidade,
+        // mas o Android deixou o MonitorService "pendente" (dumpsys: app=null) para sempre. Como o sistema
+        // acha que o serviço existe, startForegroundService não faz nada — nem alarme, nem job, nem abrir
+        // o app religavam; o carro ficou 4 h offline. Agora medimos se o serviço RODA (batimento a cada
+        // 20 s, em uptime — não conta o tempo com a central dormindo) e não só se ele "existe".
+        @Volatile var lastBeat = 0L; private set
+        private val procStart = android.os.SystemClock.uptimeMillis()
+        fun beat() { lastBeat = android.os.SystemClock.uptimeMillis() }
+
+        /** Segundos sem batimento (0 = ok). Dá 90 s de tolerância para o serviço subir num processo novo. */
+        fun paradoHa(ctx: Context): Long {
+            if (!enabled(ctx)) return 0L
+            val now = android.os.SystemClock.uptimeMillis()
+            val ref = if (lastBeat > 0L) lastBeat else procStart
+            val gap = now - ref
+            return if (gap > 90_000L) gap / 1000 else 0L
+        }
+
+        /** Passo 1 (sem matar nada): derruba o registro pendente/órfão e cria o serviço de novo. */
+        fun destravar(ctx: Context, motivo: String) {
+            val app = ctx.applicationContext
+            VLog.add(app, "batimento parado (${paradoHa(app)} s) → recriando serviço · $motivo")
+            try { app.stopService(Intent(app, MonitorService::class.java)) } catch (_: Throwable) {}
+            Handler(Looper.getMainLooper()).postDelayed({ sync(app, true) }, 1500)
+        }
+
+        /** Passo 2 (último recurso): agenda a volta e reinicia o próprio processo — o novo processo
+         *  esvazia a fila de serviços pendentes do Android. No máximo 1x a cada 10 min. */
+        fun reiniciarProcesso(ctx: Context, motivo: String): Boolean {
+            val app = ctx.applicationContext
+            val pr = app.getSharedPreferences("monitor", Context.MODE_PRIVATE)
+            val agora = System.currentTimeMillis()
+            if (agora - pr.getLong("killAt", 0L) < 10 * 60_000L) return false
+            pr.edit().putLong("killAt", agora).commit()
+            VLog.add(app, "batimento parado (${paradoHa(app)} s) → reiniciei o processo · $motivo")
+            try {
+                val am = app.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager
+                val i = Intent(app, MonitorService::class.java)
+                val fl = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+                val pi = if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(app, 72, i, fl) else PendingIntent.getService(app, 72, i, fl)
+                val at = System.currentTimeMillis() + 3_000L
+                if (Build.VERSION.SDK_INT >= 23) am.setExactAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, pi)
+                else am.setExact(android.app.AlarmManager.RTC_WAKEUP, at, pi)
+            } catch (_: Throwable) {}
+            android.os.Process.killProcess(android.os.Process.myPid())
+            return true
+        }
     }
 
     private val ui = Handler(Looper.getMainLooper())
@@ -92,6 +141,7 @@ class MonitorService : Service() {
     private val wakeTick = object : Runnable {
         override fun run() {
             if (!running) return
+            beat()
             if (Vigia.armed(applicationContext)) {
                 try { if (wakeLock?.isHeld != true) wakeLock?.acquire() } catch (_: Exception) {}
                 try { if (wifiLock?.isHeld != true) wifiLock?.acquire() } catch (_: Exception) {}
@@ -149,6 +199,7 @@ class MonitorService : Service() {
         super.onCreate()
         startForegroundSafe()
         running = true
+        beat()
         try { ModoRevisao.curarIcone(this) } catch (_: Throwable) {}
         try {
             // v181: nos BYD simples a BYD zera o início automático ao atualizar/reexibir; re-garante o
@@ -415,6 +466,7 @@ class MonitorService : Service() {
 
     private val pinger = object : Runnable {
         override fun run() {
+            beat()
             try { ws?.send("ping") } catch (_: Exception) {}
             // Sem "pong" do servidor há 75 s = conexão morta (o servidor responde todo "ping" na hora).
             if (ws != null && lastPong > 0 && System.currentTimeMillis() - lastPong > 75_000) reconnectNow("sem resposta do servidor")
