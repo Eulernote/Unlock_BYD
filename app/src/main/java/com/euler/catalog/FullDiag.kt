@@ -43,7 +43,7 @@ object FullDiag {
         secao("CLUSTER") { cluster(app, d5) }
         secao("PAPEL DE PAREDE / LAUNCHER") { wallpaperDiag(app) }
         secao("SERVIÇO ONLINE / PROTEÇÃO (v228)") { vidaServico(app) }
-        secao("GRAVAÇÕES (v228)") { gravacoes(app) }
+        secao("GRAVAÇÕES (v233)") { gravacoes(app) }
         secao("FUNÇÕES GERAIS") { gerais(app) }
 
         sb.append("\n================ FIM ================\n")
@@ -85,6 +85,8 @@ object FullDiag {
     /** v228: onde está gravando, permissão de armazenamento e último clipe. */
     private fun gravacoes(app: Context): String {
         val b = StringBuilder()
+        b.append("Gravação ligada no painel: ").append(try { Store.recOn(app) } catch (_: Throwable) { "?" }).append('\n')
+        try { b.append(RecCam.diag(app)).append('\n') } catch (_: Throwable) {}
         val root = try { RecCam.recRoot(app, "ligado") } catch (t: Throwable) { null }
         b.append("Pasta em uso: ").append(root?.absolutePath ?: "?").append('\n')
         if (root != null && root.absolutePath.contains("/Android/data/")) b.append("⚠ Está na pasta ESCONDIDA do app (sem permissão para /Gravações)\n")
@@ -100,9 +102,9 @@ object FullDiag {
             .append(r.getBoolean("last_fs", false)).append("\n  ").append(r.getString("last_path", "")).append('\n')
         try {
             val dias = root?.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.name } ?: emptyList()
-            var n = 0; var bytes = 0L
-            for (d in dias) d.listFiles()?.filter { it.name.endsWith(".mp4") }?.forEach { n++; bytes += it.length() }
-            b.append("Clipes na pasta: ").append(n).append(" · ").append(bytes / 1048576).append(" MB · dias: ").append(dias.take(5).joinToString { it.name }).append('\n')
+            var n = 0; var bytes = 0L; var vazios = 0
+            for (d in dias) d.listFiles()?.filter { it.name.endsWith(".mp4") }?.forEach { if (it.length() == 0L) vazios++ else { n++; bytes += it.length() } }
+            b.append("Clipes válidos: ").append(n).append(" · vazios (0 byte): ").append(vazios).append(" · ").append(bytes / 1048576).append(" MB · dias: ").append(dias.take(5).joinToString { it.name }).append('\n')
         } catch (_: Throwable) {}
         return b.toString()
     }

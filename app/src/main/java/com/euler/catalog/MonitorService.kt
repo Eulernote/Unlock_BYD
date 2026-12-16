@@ -171,7 +171,8 @@ class MonitorService : Service() {
     private fun aplicaGravacao() {
         try {
             val on = Store.recOn(applicationContext)
-            if (on && !RecCam.isRunning() && !LiveCam.geelyEmUso()) RecordingService.ligar(applicationContext)
+            // v233: depois de uma falha (câmera sem imagem), só tenta de novo em 10 min — antes era a cada ciclo
+            if (on && !RecCam.isRunning() && !LiveCam.geelyEmUso() && RecCam.podeTentar(applicationContext)) RecordingService.ligar(applicationContext)
             else if (!on && RecCam.isRunning()) RecordingService.desligar(applicationContext)
         } catch (_: Throwable) {}
     }

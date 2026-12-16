@@ -90,6 +90,28 @@ object RecCam {
     @Volatile private var geelyDvr = false
     private var geelySurf: Surface? = null
     @Volatile private var running = false
+    // v233: escada de tentativas quando a câmera "abre" mas não entrega imagem (Mini: 1133 clipes de 0 byte).
+    //  0 = jeito normal (pano/4 câmeras no GL) · 1 = só a câmera do ao vivo, no GL (igual à câmera ao vivo)
+    //  2 = só a câmera do ao vivo, direto no gravador. Sem imagem em 10 s → próximo degrau; no fim, para.
+    @Volatile private var estagio = 0
+    private var estagioDesdeMs = 0L
+    @Volatile private var quadros = 0L          // quadros recebidos no degrau atual
+    @Volatile var quadrosTotal = 0L; private set
+    @Volatile var ultimoQuadroMs = 0L; private set
+    private const val SEM_IMAGEM_MS = 10_000L
+    private const val ESPERA_FALHA_MS = 10 * 60_000L
+    /** Pode tentar gravar agora? (depois de uma falha, só de novo em 10 min) */
+    fun podeTentar(ctx: Context): Boolean =
+        System.currentTimeMillis() - ctx.getSharedPreferences("rec", Context.MODE_PRIVATE).getLong("falha_at", 0L) > ESPERA_FALHA_MS
+    fun diag(ctx: Context): String {
+        val p = ctx.getSharedPreferences("rec", Context.MODE_PRIVATE)
+        val nomes = arrayOf("normal (GL)", "câmera do ao vivo (GL)", "câmera do ao vivo (direto)")
+        return "Estado: $status · fonte: $modoFonte · jeito: ${nomes.getOrElse(estagio) { "?" }}\n" +
+            "Quadros recebidos: $quadrosTotal" + (if (ultimoQuadroMs > 0) " (último há ${(System.currentTimeMillis() - ultimoQuadroMs) / 1000}s)" else "") + "\n" +
+            "Jeito que funcionou neste carro: " + p.getInt("estagio_ok", -1).let { if (it < 0) "ainda nenhum" else nomes.getOrElse(it) { "?" } } + "\n" +
+            "Última falha: " + p.getString("falha_msg", "nenhuma") + "\n" +
+            "Último erro ao iniciar: " + lastError.ifEmpty { "nenhum" }
+    }
     @Volatile private var solo = false   // 1 câmera só → tela cheia (sem 2x2 com quadrantes pretos)
     @Volatile private var soloDirect = false // 1 câmera alimentando DIRETO o input surface do encoder (sem GL)
     private var soloAvm: Any? = null
@@ -178,6 +200,8 @@ object RecCam {
         budget = Store.recBudgetBytes(ctx)
         rootDir = recRoot(ctx, "ligado")
         clips = 0
+        try { limparVazios(ctx) } catch (_: Throwable) {}
+        estagio = 0; quadros = 0; quadrosTotal = 0; ultimoQuadroMs = 0
         val t = HandlerThread("rec-cam"); t.start(); thread = t
         val h = Handler(t.looper); handler = h
         val done = java.util.concurrent.CountDownLatch(1)
@@ -187,6 +211,10 @@ object RecCam {
                 if (fontes.isEmpty()) throw IllegalStateException("nenhuma câmera encontrada neste carro")
                 abrirSegmento()          // cria encoder + contexto EGL + programa + texturas das fontes
                 ligarFontes()            // abre AVM de cada fonte e começa o preview
+                // v233: começa no jeito que já funcionou neste carro (não perde 10-20 s toda vez)
+                val ok = appCtx!!.getSharedPreferences("rec", Context.MODE_PRIVATE).getInt("estagio_ok", 0)
+                if (!geelyDvr && ok > 0) for (k in 1..ok) avancarEstagio(semRelatorio = true)
+                estagioDesdeMs = System.currentTimeMillis()
                 running = true
                 status = "iniciando…"
                 baseNs = System.nanoTime(); lastRenderNs = 0L
@@ -198,6 +226,7 @@ object RecCam {
         }
         done.await()
         if (running) return "gravação iniciada (${Store.recQuality(ctx).label}, fonte: $modoFonte)"
+        marcarFalha(ctx, "não iniciou: $lastError")
         try { CrashReport.teste(ctx, "Gravação — falha ao iniciar", false, "Erro: $lastError\nFonte: $modoFonte\nCâmeras: ${fontes.map { it.tag + "#" + it.id }}") } catch (_: Throwable) {}
         return "falha ao iniciar: $lastError"
     }
@@ -226,8 +255,15 @@ object RecCam {
 
                 if (System.currentTimeMillis() - segStartMs >= SEG_MS) rotacionarSegmento()
 
-                val algumPronto = fontes.any { it.ready.get() }
-                if (algumPronto) {
+                val algumPronto = fontes.any { it.ready.get() } || (soloDirect && muxStarted)
+                if (algumPronto || (soloDirect && muxStarted)) { quadros++; quadrosTotal++; ultimoQuadroMs = System.currentTimeMillis() }
+                if (quadros == 0L && System.currentTimeMillis() - estagioDesdeMs > SEM_IMAGEM_MS) {
+                    if (geelyDvr || estagio >= 2) { falhouSemImagem(); return }
+                    avancarEstagio(semRelatorio = false); estagioDesdeMs = System.currentTimeMillis()
+                    h.postDelayed(this, 100); return
+                }
+                if (quadros == 30L) appCtx?.getSharedPreferences("rec", Context.MODE_PRIVATE)?.edit()?.putInt("estagio_ok", estagio)?.apply()
+                if (algumPronto && !soloDirect) {
                     val now = System.nanoTime()
                     if (lastRenderNs == 0L || now - lastRenderNs >= 1_000_000_000L / FPS) {
                         lastRenderNs = now
@@ -285,7 +321,7 @@ object RecCam {
         }
     }
 
-    private fun ligarFontes() {
+    private fun ligarFontes(direto: Boolean = false) {
         if (geelyDvr) {
             val f = fontes[0]; val st = f.st ?: throw IllegalStateException("sem textura")
             f.w = 1920; f.h = 800; st.setDefaultBufferSize(f.w, f.h)
@@ -323,6 +359,11 @@ object RecCam {
         if (abertas == 0) throw IllegalStateException("não consegui abrir nenhuma câmera (fonte: $modoFonte)")
         // 1 câmera só (ex.: Dolphin Mini GL): grava a câmera inteira, não num canto com 3 quadrantes pretos.
         val abertasIdx = fontes.withIndex().filter { it.value.avm != null }.map { it.index }
+        if (direto && abertasIdx.isNotEmpty()) {
+            solo = true; ligarSoloDireto(abertasIdx[0])
+            if (!soloDirect) throw IllegalStateException("esta câmera não aceita gravar direto")
+            return
+        }
         if (modoFonte.startsWith("4 câmeras") && abertasIdx.size == 1) {
             val idx = abertasIdx[0]
             quads.clear(); quads.add(Quad(idx, 0f, 1f, SLOTS[0]))
@@ -416,6 +457,10 @@ object RecCam {
         aTex = GLES20.glGetAttribLocation(program, "aTex")
         uST = GLES20.glGetUniformLocation(program, "uSTMatrix")
         posBuf = fb(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
+        criarTexturas()
+    }
+
+    private fun criarTexturas() {
         for (f in fontes) {
             val tex = IntArray(1); GLES20.glGenTextures(1, tex, 0); f.oesTex = tex[0]
             GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, f.oesTex)
@@ -479,7 +524,8 @@ object RecCam {
         encoder = enc; inputSurface = surf
 
         segFile = f
-        muxer = MediaMuxer(f.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        // v233: o arquivo só nasce quando chega o primeiro quadro codificado (nada de clipe de 0 byte)
+        muxer = null
         muxTrack = -1; muxStarted = false
         segStartMs = System.currentTimeMillis()
 
@@ -522,6 +568,7 @@ object RecCam {
             val idx = try { enc.dequeueOutputBuffer(info, if (ate) 10000 else 0) } catch (_: Throwable) { break }
             if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) { if (ate && espera++ < 300) continue else break }
             if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                if (muxer == null) { val sf = segFile ?: break; sf.parentFile?.mkdirs(); muxer = MediaMuxer(sf.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) }
                 val m = muxer ?: break
                 muxTrack = m.addTrack(enc.outputFormat); m.start(); muxStarted = true
                 continue
@@ -551,6 +598,60 @@ object RecCam {
             try { EGL14.eglTerminate(eglDisplay) } catch (_: Throwable) {}
         }
         eglDisplay = EGL14.EGL_NO_DISPLAY; eglContext = EGL14.EGL_NO_CONTEXT; eglSurface = EGL14.EGL_NO_SURFACE
+    }
+
+    // ---------------- v233: escada de tentativas ----------------
+
+    /** Troca o jeito de pegar a imagem (roda na thread da gravação, com o contexto GL atual). */
+    private fun avancarEstagio(semRelatorio: Boolean) {
+        val de = estagio
+        estagio++
+        quadros = 0
+        try { desligarFontes() } catch (_: Throwable) {}
+        for (f in fontes) { try { f.st?.setOnFrameAvailableListener(null) } catch (_: Throwable) {}; try { f.st?.release() } catch (_: Throwable) {} }
+        fontes.clear(); quads.clear(); texBufCache.clear()
+        soloDirect = false; soloAvm = null
+        // a câmera que o "ao vivo" abre primeiro (é a que comprovadamente mostra imagem)
+        val tag = listOf("rvs", "rear", "front", "rf").firstOrNull { cameraId(it) >= 0 } ?: "id:0"
+        val id = if (tag.startsWith("id:")) tag.removePrefix("id:").toInt() else cameraId(tag)
+        fontes.add(Fonte(tag, id)); quads.add(Quad(0, 0f, 1f, SLOTS[0])); solo = true
+        modoFonte = "1 câmera [$tag#$id] " + (if (estagio == 1) "(GL)" else "(direto)")
+        if (eglSurface == EGL14.EGL_NO_SURFACE) inputSurface?.let { makeWindow(it) }
+        criarTexturas()
+        ligarFontes(direto = estagio >= 2)
+        if (!semRelatorio) appCtx?.let { c -> try { CrashReport.mark("gravação: sem imagem no jeito $de → tentando $modoFonte") } catch (_: Throwable) {} }
+    }
+
+    private fun falhouSemImagem() {
+        val c = appCtx
+        val msg = "a câmera abre mas não entrega imagem (testados os 3 jeitos; última fonte: $modoFonte)"
+        status = "parado — sem imagem da câmera"
+        try { pararInterno() } catch (_: Throwable) {}
+        if (c != null) {
+            marcarFalha(c, msg)
+            try { CrashReport.teste(c, "Gravação: câmera não entrega imagem", false, msg + "\nTenta de novo sozinha em 10 min.") } catch (_: Throwable) {}
+            try { RecordingService.desligar(c) } catch (_: Throwable) {}
+        }
+    }
+
+    private fun marcarFalha(ctx: Context, msg: String) {
+        ctx.getSharedPreferences("rec", Context.MODE_PRIVATE).edit()
+            .putLong("falha_at", System.currentTimeMillis()).remove("estagio_ok")
+            .putString("falha_msg", SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date()) + " — " + msg).apply()
+    }
+
+    /** Apaga os clipes de 0 byte deixados pelas versões antigas (e pastas de dia que ficarem vazias). */
+    fun limparVazios(ctx: Context): Int {
+        var n = 0
+        for (modo in listOf("ligado", "desligado")) {
+            val root = try { recRoot(ctx, modo) } catch (_: Throwable) { continue }
+            root.listFiles()?.forEach { dia ->
+                if (!dia.isDirectory) return@forEach
+                dia.listFiles()?.forEach { f -> if (f.isFile && f.name.endsWith(".mp4") && f.length() == 0L && f != segFile) { if (f.delete()) n++ } }
+                if (dia.listFiles()?.isEmpty() == true) dia.delete()
+            }
+        }
+        return n
     }
 
     // ---------------- armazenamento ----------------

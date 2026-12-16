@@ -182,7 +182,19 @@ object Store {
             if (sec.isNotBlank()) prefs(ctx).edit().putString("car_secret", sec).apply()
             // Câmeras ao vivo: liga/desliga a conexão com o hub conforme o painel (só com resposta válida).
             val st = o.optString("status", "error")
-            if (st != "error") MonitorService.sync(ctx, st == "active" && o.optBoolean("mon", false))
+            // v233: uma resposta isolada "sem monitoramento" não desliga mais o serviço (o painel chegou a perder
+            // essa marca e o Mini ficava offline com o Monitoramento ligado). Desliga com 2 seguidas, ou se o
+            // carro não estiver ativo.
+            if (st != "error") {
+                val mon = st == "active" && o.optBoolean("mon", false)
+                val pm = ctx.getSharedPreferences("monitor", Context.MODE_PRIVATE)
+                if (mon || st != "active") { pm.edit().putInt("sem_mon", 0).apply(); MonitorService.sync(ctx, mon) }
+                else {
+                    val n = pm.getInt("sem_mon", 0) + 1
+                    pm.edit().putInt("sem_mon", n).apply()
+                    if (n >= 2 || !MonitorService.enabled(ctx)) MonitorService.sync(ctx, false)
+                }
+            }
             RegResult(o.optString("status", "error"), o.optBoolean("wipe", false), o.optString("plan", "basico"), serverGrupo,
                 o.optString("cmd", ""), o.optInt("tvc", 0), o.optString("turl", ""))
         } catch (e: Exception) { RegResult("error", false, "basico", "byd_simples") }
