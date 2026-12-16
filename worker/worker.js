@@ -355,6 +355,10 @@ async function handle(request, env){
       const out = {status:c.status, wipe: c.status==='revoked' ? !!c.wipe : false, plan: c.plan||'basico', grupo: c.grupo||'byd_simples'};
       if(cmd) out.cmd = cmd.type;
       if(c.mon === true) out.mon = true;   // câmeras ao vivo liberadas: o carro conecta no hub (/ws/car)
+      // c.mon é só uma cópia do 'mon:<id>' dentro da ficha do carro, e qualquer gravação da ficha feita a partir
+      // de uma cópia velha apagava ela → o carro recebia "sem monitoramento" e DESLIGAVA o próprio serviço
+      // (Dolphin Mini offline com o Monitoramento ligado no app). A fonte da verdade é o 'mon:<id>'.
+      else { try { const mm = await env.KV.get('mon:' + id, {type:'json'}); if(mm && (mm.on || mm.ctl)){ out.mon = true; c.mon = true; await putCar(env, c); } } catch(e){} }
       // Segredo por carro: emitido só na 1ª vez que um app v150+ registra (devolvido uma única vez).
       try { if(vc >= 151){ let sec = await env.KV.get('secret:'+id); if(!sec){ sec = newSecret(); await env.KV.put('secret:'+id, sec); out.secret = sec; } } } catch(e){}
       // Canal de teste: só este carro recebe a versão de teste.
