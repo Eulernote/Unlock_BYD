@@ -279,7 +279,7 @@ object AdbShell {
 
     // ---- Guardião (v83): processo do shell que religa o monitoramento se a BYD matar o app ao desligar o carro.
     private const val WD = "/data/local/tmp/ubyd_wd"
-    private const val GUARD_VER = 3   // v227: sobe quando o script do guardião muda (força a troca)
+    private const val GUARD_VER = 4   // v227: sobe quando o script do guardião muda (força a troca)
     fun startGuard(ctx: Context): Result {
         val p = ctx.packageName
         val script = listOf(
@@ -298,7 +298,11 @@ object AdbShell {
             "n=0",
             "while true; do",
             "  [ -f $WD.stop ] && { echo \"\$(date +%T) guardião parado\" >> \$L; rm -f $WD.pid; exit 0; }",
-            "  if ! pidof \$P >/dev/null 2>&1; then echo \"\$(date +%T) app encerrado pela BYD -> religando\" >> \$L; am start-foreground-service -n \$P/.MonitorService >/dev/null 2>&1 || am startservice -n \$P/.MonitorService >/dev/null 2>&1; fi",
+            "  if ! pidof \$P >/dev/null 2>&1; then echo \"\$(date +%T) app encerrado pela BYD -> religando\" >> \$L; am start-foreground-service -n \$P/.MonitorService >/dev/null 2>&1 || am startservice -n \$P/.MonitorService >/dev/null 2>&1; " +
+                // v231: no Mini a BYD matava o serviço religado em segundos (3 h offline com o guardião tentando a
+                // cada 5 s), mas abrir o app pela tela funcionava na hora. Se o serviço sozinho não pegou, abre a
+                // WakeActivity (invisível: sobe o serviço e fecha) — no máximo 1x por minuto.
+                "sleep 2; if ! pidof \$P >/dev/null 2>&1; then T=\$(date +%s); if [ \$((T - \${WK:-0})) -ge 60 ]; then WK=\$T; echo \"\$(date +%T) serviço não pegou -> abrindo pela tela invisível\" >> \$L; am start -n \$P/.WakeActivity >/dev/null 2>&1; fi; fi; fi",
             // A cada ~150 s: reafirma que o AutostartService (acessibilidade) continua habilitado.
             // É o único resgate que sobra depois que a central REINICIA e a ROM deixa o app em
             // force-stop (jobs/alarmes caem, o guardião do shell morre no reboot): com a acessibilidade
