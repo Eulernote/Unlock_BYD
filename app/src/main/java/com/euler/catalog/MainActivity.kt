@@ -94,8 +94,28 @@ class MainActivity : Activity() {
         Model("Omoda 5", true, "chery", false),
         Model("Omoda E5", true, "chery", false),
         Model("Jaecoo 7", true, "chery", false),
-        Model("Jetour T2", false, "chery", false)
+        Model("Jetour T2", true, "chery", false),
+        Model("Jetour S06", true, "chery", false)
     )
+
+    /** v234: foto de cada modelo no card da ativação (res/drawable-nodpi/car_*.webp, fundo transparente). */
+    private fun fotoModelo(name: String): Int = when (name) {
+        "Dolphin Mini" -> R.drawable.car_dolphin_mini; "Dolphin GS" -> R.drawable.car_dolphin_gs
+        "Dolphin SE" -> R.drawable.car_dolphin_se; "Dolphin Plus" -> R.drawable.car_dolphin_plus
+        "King" -> R.drawable.car_king; "Yuan Pro" -> R.drawable.car_yuan_pro; "Yuan Plus" -> R.drawable.car_yuan_plus
+        "Song Pro" -> R.drawable.car_song_pro; "Song Plus" -> R.drawable.car_song_plus; "Song Premium" -> R.drawable.car_song_premium
+        "Atto 2" -> R.drawable.car_atto_2; "Atto 8" -> R.drawable.car_atto_8; "Shark" -> R.drawable.car_shark
+        "Seal" -> R.drawable.car_seal; "Sealion" -> R.drawable.car_sealion; "Denza B5" -> R.drawable.car_denza_b5
+        "Geely EX2 Pro", "Geely EX2 Max" -> R.drawable.car_geely_ex2
+        "Tiggo 7" -> R.drawable.car_tiggo_7; "Tiggo 8" -> R.drawable.car_tiggo_8
+        "Omoda 5" -> R.drawable.car_omoda_5; "Omoda E5" -> R.drawable.car_omoda_e5; "Jaecoo 7" -> R.drawable.car_jaecoo_7
+        "Jetour T2" -> R.drawable.car_jetour_t2; "Jetour S06" -> R.drawable.car_jetour_s06
+        else -> 0
+    }
+    private fun fotoFundo(c: Int) = GradientDrawable().apply { setColor(c); val r = dp(16).toFloat(); cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f) }
+    private val modelPhotoBoxes = HashMap<String, android.widget.FrameLayout>()
+    private val modelNames = HashMap<String, TextView>()
+    private val modelChecks = HashMap<String, TextView>()
 
     // paleta
     private val BG = 0xFF0A0C10.toInt(); private val SURFACE = 0xFF141922.toInt()
@@ -852,7 +872,7 @@ class MainActivity : Activity() {
 
     // ---------- Onboarding (primeiro uso) ----------
     private fun showOnboarding() {
-        container.removeAllViews(); modelCards.clear(); selectedModel = null
+        container.removeAllViews(); modelCards.clear(); modelPhotoBoxes.clear(); modelNames.clear(); modelChecks.clear(); selectedModel = null
         container.addView(headerView("Bem-vindo"))
         container.addView(tv("Informe o modelo do seu veículo", 17f, TEXT, true).apply { setPadding(0, dp(10), 0, dp(4)) })
         container.addView(tv("Deslize para o lado e toque no modelo.", 12.5f, MUTED).apply { setPadding(0, 0, 0, dp(14)) })
@@ -869,26 +889,50 @@ class MainActivity : Activity() {
     }
 
     private fun modelCard(name: String, avail: Boolean): LinearLayout {
-        val card = LinearLayout(this); card.orientation = LinearLayout.VERTICAL; card.gravity = Gravity.CENTER
-        val lp = LinearLayout.LayoutParams(dp(130), dp(90)); lp.rightMargin = dp(10); card.layoutParams = lp
-        card.setPadding(dp(10), dp(10), dp(10), dp(10)); card.background = rounded(SURFACE, 14, 1, BORDER)
-        if (avail) {
-            card.addView(tv(name, 14f, TEXT, true).apply { gravity = Gravity.CENTER })
-            card.setOnClickListener { selectModel(name) }
-            modelCards.add(card to name)
-        } else {
-            card.alpha = 0.45f
-            card.addView(tv(name, 14f, MUTED, true).apply { gravity = Gravity.CENTER })
-            card.addView(tv("Indisponível", 11f, RED).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0) })
+        // v234: card com foto do modelo em cima, nome + ✓ e a marca embaixo.
+        val card = LinearLayout(this); card.orientation = LinearLayout.VERTICAL
+        val lp = LinearLayout.LayoutParams(dp(180), LinearLayout.LayoutParams.WRAP_CONTENT); lp.rightMargin = dp(12); card.layoutParams = lp
+        card.background = rounded(SURFACE, 16, 1, BORDER); card.clipToOutline = true
+        val box = android.widget.FrameLayout(this)
+        box.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(100))
+        box.background = fotoFundo(0xFF1B2426.toInt())
+        val foto = fotoModelo(name)
+        if (foto != 0) box.addView(android.widget.ImageView(this).apply {
+            setImageResource(foto); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(4))
+            layoutParams = android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.MATCH_PARENT, android.widget.FrameLayout.LayoutParams.MATCH_PARENT)
+        })
+        card.addView(box)
+        val linha = LinearLayout(this); linha.orientation = LinearLayout.HORIZONTAL; linha.gravity = Gravity.CENTER_VERTICAL
+        linha.setPadding(dp(12), dp(10), dp(12), 0)
+        val nome = tv(name, 15f, if (avail) TEXT else MUTED, true)
+        nome.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        val ck = tv("✓", 16f, ACCENT, true); ck.visibility = View.INVISIBLE
+        linha.addView(nome); linha.addView(ck); card.addView(linha)
+        val grupo = MODELS.firstOrNull { it.name == name }?.grupo ?: ""
+        val (marca, cor, fundo) = when {
+            !avail -> Triple("Em breve", 0xFFF09595.toInt(), 0xFF3A1A1A.toInt())
+            grupo == "geely" -> Triple("Geely", 0xFF9FC4FF.toInt(), 0xFF17263F.toInt())
+            grupo == "chery" -> Triple("Chery", 0xFFF0B27A.toInt(), 0xFF3A2A1A.toInt())
+            else -> Triple("BYD", 0xFF7FE3CC.toInt(), 0xFF0F3A33.toInt())
         }
+        val tag = tv(marca, 12f, cor).apply { background = rounded(fundo, 6, 0, 0); setPadding(dp(8), dp(1), dp(8), dp(1)) }
+        val tlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        tlp.setMargins(dp(12), dp(6), dp(12), dp(12)); tag.layoutParams = tlp; card.addView(tag)
+        if (avail) {
+            card.setOnClickListener { selectModel(name) }
+            modelCards.add(card to name); modelPhotoBoxes[name] = box; modelNames[name] = nome; modelChecks[name] = ck
+        } else card.alpha = 0.45f
         return card
     }
 
     private fun selectModel(name: String) {
         selectedModel = name
         for ((v, n) in modelCards) {
-            v.background = if (n == name) rounded(ACCENT, 14, 2, ACCENT) else rounded(SURFACE, 14, 1, BORDER)
-            (v.getChildAt(0) as? TextView)?.setTextColor(if (n == name) 0xFF04201D.toInt() else TEXT)
+            val on = n == name
+            v.background = if (on) rounded(0xFF16302B.toInt(), 16, 2, ACCENT) else rounded(SURFACE, 16, 1, BORDER)
+            modelPhotoBoxes[n]?.background = fotoFundo(if (on) 0xFF1E3A35.toInt() else 0xFF1B2426.toInt())
+            modelChecks[n]?.visibility = if (on) View.VISIBLE else View.INVISIBLE
         }
         continueBtn?.isEnabled = true; continueBtn?.alpha = 1f
     }
