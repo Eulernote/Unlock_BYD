@@ -803,12 +803,16 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
             '<div class="recx-mu" style="margin-top:8px;line-height:1.5">Ao encher, apaga o clipe mais antigo. Assistir não gasta a memória do carro; baixar salva no seu aparelho.</div>'+
           '</details>'+
           '<div id="recmsg-'+i+'" style="min-height:14px;margin-top:6px;font-size:12.5px"></div>'+
-          '<div class="recx-lh"><b>Clipes gravados</b><button type="button" onclick="recLoadList('+i+')">↻ Atualizar</button></div>'+
-          '<div id="reclist-'+i+'" class="recx-mu">Toque em “Atualizar” para carregar as gravações do carro.</div>'+
         '</div>'+
         '<div id="recpane1-'+i+'" style="display:none">'+
-          '<div class="recx-empty"><div style="font-size:28px">🛡️</div><b>Sentinela</b><div class="recx-mu" style="margin-top:6px;line-height:1.5">Grava sozinho quando alguém se aproxima do carro desligado. Chega na próxima atualização do app.</div></div>'+
+          '<label class="recx-row"><span><b>Sentinela</b><br><span class="recx-mu">Com o carro desligado, grava sozinho quando algo se mexe perto dele e avisa no seu celular</span></span><input type="checkbox" id="senton-'+i+'" onchange="sentToggle('+i+',this.checked)" class="recx-sw"></label>'+
+          '<div class="recx-mu" style="margin:10px 0 6px">Sensibilidade</div>'+
+          '<div id="sents-'+i+'" style="display:flex;gap:5px"><button type="button" onclick="sentSens('+i+',0)">Baixa</button><button type="button" onclick="sentSens('+i+',1)">Média</button><button type="button" onclick="sentSens('+i+',2)">Alta</button></div>'+
+          '<div class="recx-mu" style="margin-top:8px;line-height:1.5">Usa as câmeras do carro com ele desligado: gasta a bateria 12V. Desliga sozinho se a 12V ficar baixa. Cada movimento vira um clipe de 15 s a 2 min.</div>'+
+          '<div id="sentmsg-'+i+'" style="min-height:14px;margin-top:6px;font-size:12.5px"></div>'+
         '</div>'+
+          '<div class="recx-lh"><b>Clipes gravados</b><button type="button" onclick="recLoadList('+i+')">↻ Atualizar</button></div>'+
+          '<div id="reclist-'+i+'" class="recx-mu">Toque em “Atualizar” para carregar as gravações do carro.</div>'+
       '</div>')
      :'<div class="live"><div class="ov">📷 As câmeras não estão liberadas para este carro.</div></div>';
 
@@ -1212,6 +1216,10 @@ function sendCarCmd(i,cmd,elId,okMsg,n){var c=CARS[i];if(!c)return;var st=elId?$
 /* Gravações (v189): controla o RecCam no carro pelo painel. */
 function recGbLbl(i,v){var e=$('recgbv-'+i);if(e)e.textContent=Math.round(v)+' GB';recEst(i);}
 function recActiveQ(i,n){RECQ[i]=n;var box=$('recq-'+i);if(!box)return;var bs=box.getElementsByTagName('button');for(var k=0;k<bs.length;k++){bs[k].style.cssText='flex:1;padding:7px;border-radius:7px;font-size:12px;cursor:pointer;'+(k===n?'background:var(--ac);color:#04201D;font-weight:600;border:1px solid var(--ac)':'background:transparent;color:var(--mu);border:1px solid var(--bd)');}recEst(i);}
+var RECMODE={};
+function sentToggle(i,on){sendCarCmd(i,on?'sent_on':'sent_off','sentmsg-'+i,on?'Sentinela ligado.':'Sentinela desligado.');}
+function sentActive(i,n){var b=$('sents-'+i);if(!b)return;var bs=b.getElementsByTagName('button');for(var k=0;k<bs.length;k++)bs[k].className=(k===n?'on':'');}
+function sentSens(i,n){sentActive(i,n);sendCarCmd(i,'sent_sens','sentmsg-'+i,'Sensibilidade atualizada.',n);}
 function recToggle(i,on){sendCarCmd(i,on?'rec_on':'rec_off','recmsg-'+i,on?'Gravação ligada.':'Gravação desligada.');}
 function recQ(i,n){recActiveQ(i,n);sendCarCmd(i,'rec_q','recmsg-'+i,'Qualidade atualizada.',n);}
 function recGb(i,v){sendCarCmd(i,'rec_gb','recmsg-'+i,'Armazenamento atualizado.',Math.round(v));}
@@ -1220,25 +1228,26 @@ function recRefresh(i){var c=CARS[i];if(!c)return;recActiveQ(i,0);var s=$('recst
  var to=setTimeout(function(){if(!done&&s)s.textContent='';try{ws.close();}catch(e){}},12000);
  ws.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
   if(m.t==='hello'){if(!m.online){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}return;}ws.send(JSON.stringify({t:'ctl',cmd:'rec_get',n:0}));}
-  else if(m.t==='ctlres'){done=true;clearTimeout(to);try{var j=JSON.parse(m.msg);var cb=$('recon-'+i);if(cb)cb.checked=!!j.on;if(j.freeMb!=null||j.totalMb!=null)RECFREE[i]={free:j.freeMb,total:j.totalMb};recActiveQ(i,j.q==='MAXIMA'?2:(j.q==='ALTA'?1:0));var gb=$('recgb-'+i);if(gb)gb.value=j.gb;recGbLbl(i,j.gb);if(s){s.textContent=j.running?('Gravando · '+(j.clips||0)+' clipes · '+(j.mb||0)+' MB'):'Parada';s.className='recx-pill'+(j.running?' rec':'');}}catch(x){if(s)s.textContent='';}try{ws.close();}catch(e){}}
+  else if(m.t==='ctlres'){done=true;clearTimeout(to);try{var j=JSON.parse(m.msg);var cb=$('recon-'+i);if(cb)cb.checked=!!j.on;var sb=$('senton-'+i);if(sb)sb.checked=!!j.sent;if(j.sentSens!=null)sentActive(i,j.sentSens);if(j.freeMb!=null||j.totalMb!=null)RECFREE[i]={free:j.freeMb,total:j.totalMb};recActiveQ(i,j.q==='MAXIMA'?2:(j.q==='ALTA'?1:0));var gb=$('recgb-'+i);if(gb)gb.value=j.gb;recGbLbl(i,j.gb);if(s){s.textContent=j.running?('Gravando · '+(j.clips||0)+' clipes · '+(j.mb||0)+' MB'):'Parada';s.className='recx-pill'+(j.running?' rec':'');}}catch(x){if(s)s.textContent='';}try{ws.close();}catch(e){}}
   else if(m.t==='offline'){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}}};
  ws.onerror=function(){if(s)s.textContent='';try{ws.close();}catch(e){}};}
 function recWS(c){return new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));}
 function recLoadList(i){var c=CARS[i];if(!c)return;var box=$('reclist-'+i);if(box)box.innerHTML='<div style="color:var(--mu)">⏳ Carregando…</div>';
  var ws=recWS(c);var done=false;var to=setTimeout(function(){if(!done&&box)box.innerHTML='<div style="color:var(--am)">✕ O carro não respondeu.</div>';try{ws.close();}catch(e){}},20000);
  ws.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
-  if(m.t==='hello'){if(!m.online){done=true;clearTimeout(to);if(box)box.innerHTML='<div style="color:var(--am)">✕ O carro está offline.</div>';try{ws.close();}catch(e){}return;}ws.send(JSON.stringify({t:'rec_list'}));}
+  if(m.t==='hello'){if(!m.online){done=true;clearTimeout(to);if(box)box.innerHTML='<div style="color:var(--am)">✕ O carro está offline.</div>';try{ws.close();}catch(e){}return;}ws.send(JSON.stringify({t:'rec_list',m:RECMODE[i]||''}));}
   else if(m.t==='reclist'){done=true;clearTimeout(to);recRenderList(i,m);try{ws.close();}catch(e){}}
   else if(m.t==='offline'){done=true;clearTimeout(to);if(box)box.innerHTML='<div style="color:var(--am)">✕ O carro está offline.</div>';try{ws.close();}catch(e){}}};
  ws.onerror=function(){if(!done&&box)box.innerHTML='<div style="color:var(--am)">✕ Sem conexão.</div>';try{ws.close();}catch(e){}};}
 function recRenderList(i,m){var box=$('reclist-'+i);if(!box)return;if(m.err){box.innerHTML='<div style="color:var(--am)">✕ '+esc(m.err)+'</div>';return;}
- var days=m.days||[];if(!days.length){RECCLIPS[i]=[];RECARR[i]=[];box.innerHTML='<div style="color:var(--mu)">Nenhuma gravação ainda. Ligue a gravação acima e deixe o carro ligado.</div>';return;}
+ var days=m.days||[];if(!days.length){RECCLIPS[i]=[];RECARR[i]=[];box.innerHTML='<div style="color:var(--mu)">'+(m.m==='s'?'Nenhum movimento gravado pelo sentinela ainda.':'Nenhuma gravação ainda. Ligue a gravação acima e deixe o carro ligado.')+'</div>';return;}
  var arr=[];for(var d=0;d<days.length;d++){var day=days[d];var cl=day.clips||[];for(var k=0;k<cl.length;k++){arr.push({day:day.day,t:cl[k].t,mb:cl[k].mb,kb:cl[k].kb,th:!!cl[k].th,f:cl[k].f});}}
  // v228: o carro já manda do mais novo para o mais velho (antes o reverse invertia)
  RECARR[i]=arr;RECCLIPS[i]=arr.map(function(x){return x.f;});RECPAGE[i]=1;
  recDrawPage(i);}
 function recTab(i,n){var t=$('rectabs-'+i);if(t){var bs=t.getElementsByTagName('button');for(var k=0;k<bs.length;k++)bs[k].className=(k===n?'on':'');}
- var a=$('recpane0-'+i),b=$('recpane1-'+i);if(a)a.style.display=n===0?'':'none';if(b)b.style.display=n===1?'':'none';}
+ var a=$('recpane0-'+i),b=$('recpane1-'+i);if(a)a.style.display=n===0?'':'none';if(b)b.style.display=n===1?'':'none';
+ var nm=n===1?'s':'';if((RECMODE[i]||'')!==nm){RECMODE[i]=nm;RECARR[i]=null;var bx=$('reclist-'+i);if(bx)bx.innerHTML='<div class="recx-mu">Toque em “Atualizar” para carregar '+(nm?'os clipes do sentinela.':'as gravações do carro.')+'</div>';}}
 var RECTH={};   // miniaturas já baixadas (f -> dataURL)
 function recDayLbl(d){try{var p=d.split('-');var dt=new Date(+p[0],+p[1]-1,+p[2]);var hoje=new Date();var ont=new Date();ont.setDate(hoje.getDate()-1);
  if(dt.toDateString()===hoje.toDateString())return 'Hoje';if(dt.toDateString()===ont.toDateString())return 'Ontem';

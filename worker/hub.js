@@ -221,6 +221,19 @@ export class CarHub {
 
     if(a.role === 'car'){
       if(m && m.t === 'tele'){ try{ await this.saveTele(m); }catch(e){} return; }
+      // v234: sentinela viu movimento com o carro desligado → avisa o celular do cliente (no máximo 1 a cada 3 min)
+      if(m && m.t === 'sentinela'){
+        try{
+          const last = (await this.ctx.storage.get('sentAt')) || 0;
+          if(Date.now() - last > 180000){
+            await this.ctx.storage.put('sentAt', Date.now());
+            const id = await this.ctx.storage.get('carId');
+            if(id){ const car = await this.env.KV.get('car:' + id, {type: 'json'});
+              await notifyCar(this.env, id, '🛡 Sentinela' + (car && car.nome ? ' — ' + car.nome : ''), 'Movimento perto do carro' + (m.hora ? ' às ' + String(m.hora).slice(0, 5) : '') + '. O clipe está em Gravações › Sentinela.', 'sent'); }
+          }
+        }catch(e){}
+        return;
+      }
       if(m && m.t === 'ac'){ try{ this.ctx.storage.put('ac', {on: m.on, temp: m.temp, fan: m.fan, ts: Date.now()}); }catch(e){} for(const v of this.viewers()) send(v, m); return; }
       // carro → celular específico
       if(!m || !m.v) return;
@@ -232,15 +245,15 @@ export class CarHub {
       if(m.t === 'ctl'){
         const cmd = String(m.cmd || ''), n = Math.round(Number(m.n));
         // Gravação das câmeras (rec_*): liberada com permissão de CÂMERA; o resto exige Controles.
-        const isRec = cmd.indexOf('rec_') === 0;
+        const isRec = cmd.indexOf('rec_') === 0 || cmd.indexOf('sent_') === 0;   // v234: sentinela também é câmera
         if(!a.ctl && !(isRec && a.cam)) return send(ws, {t: 'ctlres', ok: false, msg: isRec ? 'Câmeras não liberadas para este carro' : 'Controles não liberados para este carro'});
         if(!car) return send(ws, {t: 'offline'});
         const ok = {lock:1, unlock:1, flash:1, find:1, ac_on:1, ac_off:1, car_on:1, car_off:1, mic_reset:1, reboot_unit:1,
                     review_on:1, review_off:1, wallpaper:1, wallpaper_reset:1, perms_repair:1, loc_fix:1,
-                    stats:1, rec_on:1, rec_off:1, rec_get:1,
-                    win_open:1, win_close:1, win_stop:1, win_vent:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3) || (cmd === 'rec_q' && n >= 0 && n <= 2) || (cmd === 'rec_gb' && n >= 1 && n <= 512);
+                    stats:1, rec_on:1, rec_off:1, rec_get:1, sent_on:1, sent_off:1,
+                    win_open:1, win_close:1, win_stop:1, win_vent:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3) || (cmd === 'rec_q' && n >= 0 && n <= 2) || (cmd === 'rec_gb' && n >= 1 && n <= 512) || (cmd === 'sent_sens' && n >= 0 && n <= 2);
         if(!ok) return send(ws, {t: 'ctlres', ok: false, msg: 'comando inválido'});
-        return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win' || cmd === 'rec_q' || cmd === 'rec_gb') ? n : 0});
+        return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win' || cmd === 'rec_q' || cmd === 'rec_gb' || cmd === 'sent_sens') ? n : 0});
       }
       // Gravações (v190): listar/baixar clipes — liberado com permissão de CÂMERA. As respostas do carro
       // (reclist/recmeta/recchunk) voltam pelo repasse genérico carro→viewer.
@@ -250,6 +263,7 @@ export class CarHub {
         const out = {t: m.t, v: a.vid};
         if(m.t === 'recfetch' || m.t === 'recthumb') out.f = String(m.f || '').slice(0, 80);
         if(m.t === 'recack') out.seq = Math.round(Number(m.seq));
+        if(m.t === 'rec_list' && m.m === 's') out.m = 's';   // v234: clipes do sentinela
         return send(car, out);
       }
       // v176: ACESSO REMOTO (só sessões abertas pelo painel de administrador com o código do cliente)
