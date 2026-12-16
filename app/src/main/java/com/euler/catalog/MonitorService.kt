@@ -170,10 +170,19 @@ class MonitorService : Service() {
     // v189: gravação com o carro ligado — enquanto o serviço está vivo (carro ligado), honra a flag do cliente.
     private fun aplicaGravacao() {
         try {
-            val on = Store.recOn(applicationContext)
+            val c = applicationContext
+            val on = Store.recOn(c)
+            // v234: carro desligado + sentinela ligado = vigia por movimento (no lugar da gravação contínua).
+            // Respeita o corte do modo guardião (12V baixa / bateria < 5%).
+            val sent = !Store.accOn(c) && Store.sentOn(c) && Vigia.armed(c)
+            val quer = on || sent
+            RecCam.aoMovimento = { hora -> try { ws?.send(JSONObject().put("t", "sentinela").put("hora", hora).toString()) } catch (_: Throwable) {} }
+            if (RecCam.isRunning() && quer && RecCam.sentinela != sent) {      // trocou ligado ↔ sentinela
+                RecordingService.desligar(c); ui.postDelayed({ try { aplicaGravacao() } catch (_: Throwable) {} }, 4000); return
+            }
             // v233: depois de uma falha (câmera sem imagem), só tenta de novo em 10 min — antes era a cada ciclo
-            if (on && !RecCam.isRunning() && !LiveCam.geelyEmUso() && RecCam.podeTentar(applicationContext)) RecordingService.ligar(applicationContext)
-            else if (!on && RecCam.isRunning()) RecordingService.desligar(applicationContext)
+            if (quer && !RecCam.isRunning() && !LiveCam.geelyEmUso() && RecCam.podeTentar(c)) RecordingService.ligar(c, sent)
+            else if (!quer && RecCam.isRunning()) RecordingService.desligar(c)
         } catch (_: Throwable) {}
     }
     /** Google: libera o equalizador pra rodar/boot e o abre uma vez (pisca e volta pra home). */
@@ -538,7 +547,7 @@ class MonitorService : Service() {
                     "rin" -> if (v.isNotEmpty()) RemoteScreen.input(applicationContext, v, m)
                     "rstop" -> if (v.isNotEmpty()) RemoteScreen.stop(v)
                     "ctl" -> if (v.isNotEmpty()) runCtl(m.optString("cmd"), m.optInt("n", 0)) { ok, msg -> send(JSONObject().put("t", "ctlres").put("v", v).put("ok", ok).put("msg", msg)) }
-                    "rec_list" -> if (v.isNotEmpty()) RecXfer.list(applicationContext, v, send)
+                    "rec_list" -> if (v.isNotEmpty()) RecXfer.list(applicationContext, v, send, m.optString("m") == "s")
                     "recfetch" -> if (v.isNotEmpty()) RecXfer.fetch(applicationContext, v, m.optString("f"), send)
                     "recack" -> if (v.isNotEmpty()) RecXfer.ack(v, m.optInt("seq", -1))
                     "recthumb" -> if (v.isNotEmpty()) RecXfer.thumb(applicationContext, v, m.optString("f"), send)
@@ -594,6 +603,9 @@ class MonitorService : Service() {
             "rec_get" -> { reply0(true, try { RecCam.statusJson(applicationContext) } catch (_: Throwable) { "{}" }); return }
             "rec_on" -> { Store.setRecOn(applicationContext, true); aplicaGravacao(); reply(true, "Gravação (carro ligado) ligada"); return }
             "rec_off" -> { Store.setRecOn(applicationContext, false); aplicaGravacao(); reply(true, "Gravação desligada"); return }
+            "sent_on" -> { Store.setSentOn(applicationContext, true); aplicaGravacao(); reply(true, "Sentinela ligado: grava quando houver movimento com o carro desligado"); return }
+            "sent_off" -> { Store.setSentOn(applicationContext, false); aplicaGravacao(); reply(true, "Sentinela desligado"); return }
+            "sent_sens" -> { Store.setSentSens(applicationContext, n); reply(true, "Sensibilidade: " + arrayOf("baixa", "média", "alta")[Store.sentSens(applicationContext)]); return }
             "rec_q" -> { val q = when (n) { 2 -> RecCam.Qual.MAXIMA; 1 -> RecCam.Qual.ALTA; else -> RecCam.Qual.ECONOMICA }; Store.setRecQuality(applicationContext, q); reply(true, "Qualidade: ${q.label}"); return }
             "rec_gb" -> { Store.setRecBudgetGb(applicationContext, n); reply(true, "Armazenamento: ${Store.recBudgetGb(applicationContext)} GB"); return }
             "car_on" -> {

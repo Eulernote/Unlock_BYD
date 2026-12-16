@@ -90,6 +90,27 @@ object RecCam {
     @Volatile private var geelyDvr = false
     private var geelySurf: Surface? = null
     @Volatile private var running = false
+    // ---------- v234: SENTINELA (carro desligado, grava só quando há movimento) ----------
+    @Volatile var sentinela = false; private set
+    @Volatile var eventos = 0; private set
+    @Volatile var ultimoMovimentoMs = 0L; private set
+    /** Avisado (thread da gravação) quando um evento do sentinela começa — o MonitorService manda ao painel. */
+    @Volatile var aoMovimento: ((String) -> Unit)? = null
+    private var evAtivo = false
+    private var evInicioMs = 0L
+    private var evFile: File? = null
+    private var evBaseUs = -1L
+    private var fmtSaida: MediaFormat? = null
+    @Volatile private var saidaOk = false          // o encoder já soltou o formato (chegou quadro)
+    private var fbo = 0; private var fboTex = 0
+    private const val MW = 64; private const val MH = 48
+    private var lumaAnt: ByteArray? = null
+    private var ultimaChecagemMs = 0L
+    private var seguidos = 0
+    private const val EV_SOBRA_MS = 20_000L      // continua gravando 20 s depois do último movimento
+    private const val EV_MIN_MS = 15_000L
+    private const val EV_MAX_MS = 120_000L
+    private fun limiarMov(): Double = when (appCtx?.let { Store.sentSens(it) } ?: 1) { 0 -> 0.06; 2 -> 0.012; else -> 0.025 }
     // v233: escada de tentativas quando a câmera "abre" mas não entrega imagem (Mini: 1133 clipes de 0 byte).
     //  0 = jeito normal (pano/4 câmeras no GL) · 1 = só a câmera do ao vivo, no GL (igual à câmera ao vivo)
     //  2 = só a câmera do ao vivo, direto no gravador. Sem imagem em 10 s → próximo degrau; no fim, para.
@@ -176,6 +197,10 @@ object RecCam {
             .put("freeMb", freeMb)
             .put("totalMb", totalMb)
             .put("fonte", modoFonte)
+            .put("sent", Store.sentOn(ctx))
+            .put("sentSens", Store.sentSens(ctx))
+            .put("sentAtivo", running && sentinela)
+            .put("sentEventos", eventos)
             .toString()
     }
 
@@ -192,13 +217,14 @@ object RecCam {
 
     // ---------------- ciclo de vida ----------------
 
-    fun start(ctx: Context): String {
+    fun start(ctx: Context, modoSentinela: Boolean = false): String {
         if (running) return "já está gravando"
         appCtx = ctx.applicationContext
+        sentinela = modoSentinela; evAtivo = false; lumaAnt = null; seguidos = 0; saidaOk = false; fmtSaida = null
         lastError = ""
         bitrate = Store.recQuality(ctx).bitrate
         budget = Store.recBudgetBytes(ctx)
-        rootDir = recRoot(ctx, "ligado")
+        rootDir = recRoot(ctx, if (modoSentinela) "desligado" else "ligado")
         clips = 0
         try { limparVazios(ctx) } catch (_: Throwable) {}
         estagio = 0; quadros = 0; quadrosTotal = 0; ultimoQuadroMs = 0
@@ -253,10 +279,10 @@ object RecCam {
                 if (temp >= TEMP_PAUSE) { status = "pausado (temperatura ${temp}°C)"; h.postDelayed(this, 5000); return }
                 if (status.startsWith("pausado") && temp > TEMP_RESUME) { h.postDelayed(this, 1000); return }
 
-                if (System.currentTimeMillis() - segStartMs >= SEG_MS) rotacionarSegmento()
+                if (!sentinela && System.currentTimeMillis() - segStartMs >= SEG_MS) rotacionarSegmento()
 
-                val algumPronto = fontes.any { it.ready.get() } || (soloDirect && muxStarted)
-                if (algumPronto || (soloDirect && muxStarted)) { quadros++; quadrosTotal++; ultimoQuadroMs = System.currentTimeMillis() }
+                val algumPronto = fontes.any { it.ready.get() } || (soloDirect && saidaOk)
+                if (algumPronto) { quadros++; quadrosTotal++; ultimoQuadroMs = System.currentTimeMillis() }
                 if (quadros == 0L && System.currentTimeMillis() - estagioDesdeMs > SEM_IMAGEM_MS) {
                     if (geelyDvr || estagio >= 2) { falhouSemImagem(); return }
                     avancarEstagio(semRelatorio = false); estagioDesdeMs = System.currentTimeMillis()
@@ -268,10 +294,12 @@ object RecCam {
                     if (lastRenderNs == 0L || now - lastRenderNs >= 1_000_000_000L / FPS) {
                         lastRenderNs = now
                         desenhar(now)
+                        if (sentinela) checarMovimento()
                     }
                 }
+                if (sentinela) gerirEvento()
                 drenar(false)
-                status = "gravando · $clips clipe(s)"
+                status = if (sentinela) (if (evAtivo) "sentinela · gravando movimento" else "sentinela · vigiando") + " · $eventos evento(s)" else "gravando · $clips clipe(s)"
             } catch (e: Throwable) { Log.w(TAG, "tick: ${e.message}") }
             h.postDelayed(this, (1000 / FPS / 2).toLong().coerceAtLeast(10))
         }
@@ -523,7 +551,7 @@ object RecCam {
         enc.start()
         encoder = enc; inputSurface = surf
 
-        segFile = f
+        segFile = if (sentinela) null else f
         // v233: o arquivo só nasce quando chega o primeiro quadro codificado (nada de clipe de 0 byte)
         muxer = null
         muxTrack = -1; muxStarted = false
@@ -568,6 +596,8 @@ object RecCam {
             val idx = try { enc.dequeueOutputBuffer(info, if (ate) 10000 else 0) } catch (_: Throwable) { break }
             if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) { if (ate && espera++ < 300) continue else break }
             if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                fmtSaida = enc.outputFormat; saidaOk = true
+                if (sentinela) continue          // sentinela: o arquivo só nasce num evento de movimento
                 if (muxer == null) { val sf = segFile ?: break; sf.parentFile?.mkdirs(); muxer = MediaMuxer(sf.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) }
                 val m = muxer ?: break
                 muxTrack = m.addTrack(enc.outputFormat); m.start(); muxStarted = true
@@ -575,7 +605,22 @@ object RecCam {
             }
             if (idx < 0) continue
             val buf = try { enc.getOutputBuffer(idx) } catch (_: Throwable) { null }
-            if (buf != null && muxStarted && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+            if (buf != null && sentinela && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                // começa o arquivo do evento no primeiro quadro-chave depois do movimento
+                if (evAtivo && !muxStarted && (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0) {
+                    val ef = evFile; val fm = fmtSaida
+                    if (ef != null && fm != null) try {
+                        ef.parentFile?.mkdirs()
+                        val m = MediaMuxer(ef.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+                        muxTrack = m.addTrack(fm); m.start(); muxer = m; muxStarted = true; evBaseUs = info.presentationTimeUs
+                    } catch (_: Throwable) {}
+                }
+                if (muxStarted) {
+                    buf.position(info.offset); buf.limit(info.offset + info.size)
+                    val bi = MediaCodec.BufferInfo(); bi.set(0, info.size, (info.presentationTimeUs - evBaseUs).coerceAtLeast(0), info.flags)
+                    try { muxer?.writeSampleData(muxTrack, buf.slice(), bi) } catch (_: Throwable) {}
+                }
+            } else if (buf != null && muxStarted && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                 buf.position(info.offset); buf.limit(info.offset + info.size)
                 try { muxer?.writeSampleData(muxTrack, buf, info) } catch (_: Throwable) {}
             }
@@ -586,6 +631,9 @@ object RecCam {
 
     private fun pararInterno() {
         running = false
+        if (evAtivo) try { fecharEvento() } catch (_: Throwable) {}
+        try { if (fbo != 0) { GLES20.glDeleteFramebuffers(1, intArrayOf(fbo), 0); GLES20.glDeleteTextures(1, intArrayOf(fboTex), 0) } } catch (_: Throwable) {}
+        fbo = 0; fboTex = 0
         try { desligarFontes() } catch (_: Throwable) {}
         try { encoder?.signalEndOfInputStream(); drenar(true) } catch (_: Throwable) {}
         fecharSegmento()
@@ -598,6 +646,86 @@ object RecCam {
             try { EGL14.eglTerminate(eglDisplay) } catch (_: Throwable) {}
         }
         eglDisplay = EGL14.EGL_NO_DISPLAY; eglContext = EGL14.EGL_NO_CONTEXT; eglSurface = EGL14.EGL_NO_SURFACE
+    }
+
+    // ---------------- v234: sentinela ----------------
+
+    /** Desenha a imagem atual num quadro minúsculo (64×48), lê o brilho e compara com o anterior. */
+    private fun checarMovimento() {
+        val agora = System.currentTimeMillis()
+        if (agora - ultimaChecagemMs < 400) return
+        ultimaChecagemMs = agora
+        if (fbo == 0) {
+            val t = IntArray(1); GLES20.glGenTextures(1, t, 0); fboTex = t[0]
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTex)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, MW, MH, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            val f = IntArray(1); GLES20.glGenFramebuffers(1, f, 0); fbo = f[0]
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, fboTex, 0)
+        } else GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+        GLES20.glUseProgram(program)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        val pb = posBuf!!; pb.position(0)
+        GLES20.glEnableVertexAttribArray(aPos)
+        GLES20.glVertexAttribPointer(aPos, 2, GLES20.GL_FLOAT, false, 0, pb)
+        for (q in quads) {
+            val f = fontes.getOrNull(q.fonte) ?: continue
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, f.oesTex)
+            GLES20.glUniformMatrix4fv(uST, 1, false, f.mtx, 0)
+            if (solo) GLES20.glViewport(0, 0, MW, MH) else GLES20.glViewport(q.slot.qx * MW / 2, (1 - q.slot.qy) * MH / 2, MW / 2, MH / 2)
+            val tb = texBufCache[q.slot.nome] ?: continue; tb.position(0)
+            GLES20.glEnableVertexAttribArray(aTex)
+            GLES20.glVertexAttribPointer(aTex, 4, GLES20.GL_FLOAT, false, 0, tb)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        }
+        val px = java.nio.ByteBuffer.allocateDirect(MW * MH * 4)
+        GLES20.glReadPixels(0, 0, MW, MH, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, px)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        val luma = ByteArray(MW * MH)
+        for (k in 0 until MW * MH) {
+            val r = px.get(k * 4).toInt() and 0xFF; val g = px.get(k * 4 + 1).toInt() and 0xFF; val b = px.get(k * 4 + 2).toInt() and 0xFF
+            luma[k] = ((r * 77 + g * 150 + b * 29) shr 8).toByte()
+        }
+        val ant = lumaAnt; lumaAnt = luma
+        if (ant == null || agora - estagioDesdeMs < 8000) return       // a câmera ainda está acertando a exposição
+        var mud = 0
+        for (k in luma.indices) if (Math.abs((luma[k].toInt() and 0xFF) - (ant[k].toInt() and 0xFF)) > 28) mud++
+        val frac = mud.toDouble() / luma.size
+        // mudança na imagem inteira = luz (farol, nuvem, poste acendendo), não alguém chegando
+        if (frac >= limiarMov() && frac < 0.55) { if (++seguidos >= 2) { ultimoMovimentoMs = agora; seguidos = 0 } } else seguidos = 0
+    }
+
+    private fun gerirEvento() {
+        val agora = System.currentTimeMillis()
+        val mov = agora - ultimoMovimentoMs < 1500
+        if (!evAtivo && mov) iniciarEvento()
+        else if (evAtivo) {
+            val dur = agora - evInicioMs
+            if ((agora - ultimoMovimentoMs > EV_SOBRA_MS && dur > EV_MIN_MS) || dur > EV_MAX_MS) fecharEvento()
+        }
+    }
+
+    private fun iniciarEvento() {
+        val root = rootDir ?: return
+        try { ensureSpace(root, budget) } catch (_: Throwable) {}
+        val now = Date()
+        val dayDir = File(root, SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now))
+        evFile = File(dayDir, SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(now) + ".mp4")
+        evAtivo = true; evInicioMs = System.currentTimeMillis(); evBaseUs = -1L; muxStarted = false; muxer = null
+        eventos++
+        try { encoder?.setParameters(android.os.Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) }) } catch (_: Throwable) {}
+        try { aoMovimento?.invoke(SimpleDateFormat("HH:mm", Locale.US).format(now)) } catch (_: Throwable) {}
+    }
+
+    private fun fecharEvento() {
+        evAtivo = false
+        val f = evFile; evFile = null
+        try { if (muxStarted) muxer?.stop() } catch (_: Throwable) {}
+        try { muxer?.release() } catch (_: Throwable) {}
+        muxer = null
+        if (muxStarted) { clips++; val c = appCtx; if (f != null && c != null) Mp4Fast.posProcessar(c, f) }
+        muxStarted = false; muxTrack = -1
     }
 
     // ---------------- v233: escada de tentativas ----------------

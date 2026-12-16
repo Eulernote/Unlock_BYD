@@ -139,6 +139,11 @@ object Store {
     fun recBudgetBytes(ctx: Context): Long = recBudgetGb(ctx).toLong() * 1024L * 1024L * 1024L
     /** Gravação com o carro ligado (contínua) habilitada pelo cliente no painel. v189. */
     fun recOn(ctx: Context): Boolean = prefs(ctx).getBoolean("rec_on", false)
+    // v234: sentinela (grava com o carro desligado quando há movimento) · sensibilidade 0 baixa · 1 média · 2 alta
+    fun sentOn(ctx: Context): Boolean = prefs(ctx).getBoolean("sent_on", false)
+    fun setSentOn(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("sent_on", on).apply() }
+    fun sentSens(ctx: Context): Int = prefs(ctx).getInt("sent_sens", 1)
+    fun setSentSens(ctx: Context, n: Int) { prefs(ctx).edit().putInt("sent_sens", n.coerceIn(0, 2)).apply() }
     fun setRecOn(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("rec_on", on).apply() }
     fun getTries(ctx: Context, pkg: String, build: Int): Int = prefs(ctx).getInt("t_${pkg}_$build", 0)
     fun setTries(ctx: Context, pkg: String, build: Int, n: Int) { prefs(ctx).edit().putInt("t_${pkg}_$build", n).apply() }

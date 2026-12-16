@@ -25,7 +25,7 @@ class RecordingService : Service() {
         }
         startForegroundSafe()
         Thread {
-            try { RecCam.start(applicationContext) } catch (_: Throwable) {}
+            try { RecCam.start(applicationContext, intent?.getBooleanExtra(EXTRA_SENT, false) == true) } catch (_: Throwable) {}
             if (!RecCam.isRunning()) { stopForegroundCompat(); try { stopSelf() } catch (_: Throwable) {} }
         }.start()
         return START_STICKY
@@ -62,9 +62,10 @@ class RecordingService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.euler.catalog.REC_STOP"
+        const val EXTRA_SENT = "sentinela"
 
-        fun ligar(ctx: Context) {
-            val i = Intent(ctx, RecordingService::class.java)
+        fun ligar(ctx: Context, sentinela: Boolean = false) {
+            val i = Intent(ctx, RecordingService::class.java).putExtra(EXTRA_SENT, sentinela)
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
         }
 

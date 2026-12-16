@@ -18,10 +18,15 @@ object RecXfer {
     private const val CH = 256 * 1024
     private val senders = ConcurrentHashMap<String, Sender>()
 
-    fun list(ctx: Context, v: String, send: (JSONObject) -> Unit) {
+    /** v234: "S/<dia>/<clipe>" = clipe do sentinela (pasta "Carro desligado"); sem prefixo = carro ligado. */
+    private fun raiz(ctx: Context, rel: String): Pair<File, String> =
+        if (rel.startsWith("S/")) RecCam.recRoot(ctx, "desligado") to rel.removePrefix("S/") else RecCam.recRoot(ctx, "ligado") to rel
+
+    fun list(ctx: Context, v: String, send: (JSONObject) -> Unit, sentinela: Boolean = false) {
         Thread {
             try {
-                val root = RecCam.recRoot(ctx, "ligado")
+                val root = RecCam.recRoot(ctx, if (sentinela) "desligado" else "ligado")
+                val pre = if (sentinela) "S/" else ""
                 val days = root.listFiles()?.filter { it.isDirectory }?.sortedByDescending { it.name } ?: emptyList()
                 val arr = JSONArray(); var count = 0
                 for (d in days) {
@@ -30,14 +35,14 @@ object RecXfer {
                     for (c in clips) {
                         val t = c.name.substringAfterLast('_').removeSuffix(".mp4").replace('-', ':')
                         val th = File(d, c.name.removeSuffix(".mp4") + ".jpg").isFile
-                        cj.put(JSONObject().put("f", d.name + "/" + c.name).put("t", t).put("mb", c.length() / 1048576)
+                        cj.put(JSONObject().put("f", pre + d.name + "/" + c.name).put("t", t).put("mb", c.length() / 1048576)
                             .put("kb", c.length() / 1024).put("th", th))
                         count++; if (count >= 400) break
                     }
                     if (cj.length() > 0) arr.put(JSONObject().put("day", d.name).put("clips", cj))
                     if (count >= 400) break
                 }
-                send(JSONObject().put("t", "reclist").put("v", v).put("days", arr))
+                send(JSONObject().put("t", "reclist").put("v", v).put("m", if (sentinela) "s" else "").put("days", arr))
             } catch (e: Throwable) {
                 send(JSONObject().put("t", "reclist").put("v", v).put("err", e.message ?: "erro"))
             }
@@ -46,8 +51,8 @@ object RecXfer {
 
     fun fetch(ctx: Context, v: String, rel: String, send: (JSONObject) -> Unit) {
         try {
-            val root = RecCam.recRoot(ctx, "ligado")
-            val f = File(root, rel)
+            val (root, r2) = raiz(ctx, rel)
+            val f = File(root, r2)
             // segurança: só arquivos .mp4 realmente dentro da pasta de gravações
             if (!f.canonicalPath.startsWith(root.canonicalPath + File.separator) || !f.isFile || !f.name.endsWith(".mp4")) {
                 send(JSONObject().put("t", "recmeta").put("v", v).put("err", "arquivo não encontrado")); return
@@ -63,8 +68,8 @@ object RecXfer {
     fun thumb(ctx: Context, v: String, rel: String, send: (JSONObject) -> Unit) {
         Thread {
             try {
-                val root = RecCam.recRoot(ctx, "ligado")
-                val mp4 = File(root, rel)
+                val (root, r2) = raiz(ctx, rel)
+                val mp4 = File(root, r2)
                 val f = File(mp4.parentFile, mp4.name.removeSuffix(".mp4") + ".jpg")
                 if (!f.canonicalPath.startsWith(root.canonicalPath + File.separator) || !f.isFile || f.length() > 200_000) {
                     send(JSONObject().put("t", "recthumb").put("v", v).put("f", rel).put("err", "sem miniatura")); return@Thread
