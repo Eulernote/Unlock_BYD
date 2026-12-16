@@ -308,8 +308,9 @@ class MonitorService : Service() {
                 // liberações de ACC/cache da BYD podem falhar (SecurityException) e o app funciona igual,
                 // então não marcam mais ❌ — ficam só no detalhe para análise.
                 CrashReport.teste(applicationContext, "Serviço iniciado (v${try { packageManager.getPackageInfo(packageName, 0).versionCode } catch (_: Exception) { 0 }})",
-                    ident.contains("(OK)") && guard == "ativo",
-                    "$ident\nguardião: $guard · rede: ${netName()}\n\nLiberações da BYD:\n$lib")
+                    // v232: no Chery (sem ADB local) o vigia do shell não existe — vale o guardião de acessibilidade
+                    ident.contains("(OK)") && (guard == "ativo" || ((Store.isChery(applicationContext) || DesayBus.isDesay()) && Autocura.guardiaoLigadoNasConfig(applicationContext))),
+                    "$ident\nguardião (shell): $guard · guardião (acessibilidade): ${if (AutostartService.instance != null) "conectado" else if (Autocura.guardiaoLigadoNasConfig(applicationContext)) "ligado, aguardando" else "DESLIGADO"} · rede: ${netName()}\n\nLiberações da BYD:\n$lib")
             } catch (_: Throwable) {}
             try {
                 val pkg = packageName
@@ -501,6 +502,8 @@ class MonitorService : Service() {
     private val checkTick = object : Runnable {
         override fun run() {
             Thread { try { Checker.runOnce(applicationContext) } catch (_: Throwable) {} }.start()
+            // v232: permissões de todos os apps + guardião sem shell + config pelo shell (com intervalo próprio)
+            try { Autocura.rodarEmSegundoPlano(applicationContext) } catch (_: Throwable) {}
             if (running) ui.postDelayed(this, 15 * 60_000L)
         }
     }

@@ -42,7 +42,7 @@ object LocFix {
             if (AdbShell.isDeviceOwner(app)) {
                 val dpm = app.getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
                 val admin = android.content.ComponentName(app, CatalogAdminReceiver::class.java)
-                try { dpm.setPermissionPolicy(admin, android.app.admin.DevicePolicyManager.PERMISSION_POLICY_PROMPT); log.append("policy=prompt ") }
+                try { dpm.setPermissionPolicy(admin, android.app.admin.DevicePolicyManager.PERMISSION_POLICY_AUTO_GRANT); log.append("policy=auto ") }
                 catch (t: Throwable) { log.append("policy_err ") }
                 for (r in arrayOf("no_share_location", "no_config_location")) {
                     try { dpm.clearUserRestriction(admin, r) } catch (_: Throwable) {}

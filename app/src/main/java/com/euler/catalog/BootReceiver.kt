@@ -33,6 +33,7 @@ class BootReceiver : BroadcastReceiver() {
             if (now) Thread {
                 try { CrashReport.flush(ctx) } catch (_: Throwable) {}
                 try { Checker.runOnce(ctx) } catch (_: Throwable) {}
+                try { Autocura.rodar(ctx.applicationContext, forcar = true) } catch (_: Throwable) {}
             }.start()
         }
     }

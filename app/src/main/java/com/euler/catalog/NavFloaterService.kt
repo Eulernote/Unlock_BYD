@@ -143,7 +143,21 @@ class NavFloaterService : android.app.Service() {
         else {
             // sem acessibilidade ativa: cai pro keyevent via shell (back=4, recents=187)
             val key = if (action == AccessibilityService.GLOBAL_ACTION_RECENTS) 187 else 4
-            Thread { try { AdbShell.run(applicationContext, "input keyevent $key", 5000) } catch (_: Throwable) {} }.start()
+            Thread {
+                val ok = try { AdbShell.run(applicationContext, "input keyevent $key", 5000).ok } catch (_: Throwable) { false }
+                if (!ok) {
+                    // v232 (Chery, sem shell): religa o guardião direto nas configurações (WRITE_SECURE_SETTINGS)
+                    val r = try { Autocura.ligarGuardiaoSemShell(applicationContext) } catch (_: Throwable) { "erro" }
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        try {
+                            android.widget.Toast.makeText(applicationContext,
+                                if (r == "ok") "Ligando o guardião… toque de novo em 2 s"
+                                else "Voltar precisa do guardião (acessibilidade). Faça a preparação pelo cabo.",
+                                android.widget.Toast.LENGTH_SHORT).show()
+                        } catch (_: Throwable) {}
+                    }
+                }
+            }.start()
         }
     }
 

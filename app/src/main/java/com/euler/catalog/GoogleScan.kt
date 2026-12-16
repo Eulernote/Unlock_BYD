@@ -644,7 +644,9 @@ object GoogleScan {
 
     private fun cameras(r: Rel, varredura: Boolean, shellOk: Boolean) {
         r.l("AVMCamera da BYD (caminho atual): " + try { Class.forName("android.hardware.AVMCamera"); "classe presente" } catch (t: Throwable) { "ausente (${t.javaClass.simpleName})" })
-        val avm = try { LiveCam.listCams() } catch (_: Throwable) { emptyList<Any>() }
+        val temAvm = try { Class.forName("android.hardware.AVMCamera"); true } catch (_: Throwable) { false }
+        // v232: sem a classe AVMCamera a lista vem dos ids genéricos — não é "OK pelo caminho atual" (falso ✅ no Chery)
+        val avm = if (!temAvm) emptyList<Any>() else try { LiveCam.listCams() } catch (_: Throwable) { emptyList<Any>() }
         if (avm.isNotEmpty()) r.ok("Câmeras", "câmeras pelo caminho atual (AVMCamera)", "${avm.size}: ${avm.joinToString()}") else r.no("Câmeras", "câmeras pelo caminho atual (AVMCamera)")
         if (!temPerm(r.app, android.Manifest.permission.CAMERA)) r.av("Câmeras", "permissão CAMERA", "não concedida")
         val cm = r.app.getSystemService(Context.CAMERA_SERVICE) as CameraManager

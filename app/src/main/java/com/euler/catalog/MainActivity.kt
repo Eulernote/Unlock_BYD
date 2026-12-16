@@ -525,12 +525,12 @@ class MainActivity : Activity() {
                     .setPositiveButton("Testar tudo") { _, _ ->
                         toast("Rodando diagnóstico completo…")
                         FullDiag.rodarEEnviar(applicationContext, true,
-                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) } })
+                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t, true) } })
                     }
                     .setNeutralButton("Só ler (não aciona)") { _, _ ->
                         toast("Rodando diagnóstico completo (leitura)…")
                         FullDiag.rodarEEnviar(applicationContext, false,
-                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) } })
+                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t, true) } })
                     }
                     .setNegativeButton("Cancelar", null).show()
                 Unit
@@ -545,7 +545,7 @@ class MainActivity : Activity() {
                         Thread {
                             val t = try { LiveCam.probeGravacao(applicationContext) } catch (e: Throwable) { "erro na sonda: ${e.message}" }
                             try { CrashReport.teste(applicationContext, "Sonda de gravação (4 câmeras)", true, t) } catch (_: Throwable) {}
-                            runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                            runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t, true) }
                         }.start()
                     }
                     .setNegativeButton("Cancelar", null).show()
@@ -580,12 +580,12 @@ class MainActivity : Activity() {
                     .setPositiveButton("Testar tudo") { _, _ ->
                         toast("Rodando diagnóstico Google…")
                         GoogleScan.rodarEEnviar(applicationContext, varredura = false, atuar = true,
-                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) } })
+                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t, true) } })
                     }
                     .setNeutralButton("Só ler (não aciona)") { _, _ ->
                         toast("Rodando diagnóstico Google (leitura)…")
                         GoogleScan.rodarEEnviar(applicationContext, varredura = false, atuar = false,
-                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) } })
+                            aoFim = { t -> runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t, true) } })
                     }
                     .setNegativeButton("Cancelar", null).show()
                 Unit
@@ -597,12 +597,12 @@ class MainActivity : Activity() {
                     .setPositiveButton("Varrer e testar") { _, _ ->
                         toast("Varredura iniciada — aguarde 2–4 min…")
                         GoogleScan.rodarEEnviar(applicationContext, varredura = true, atuar = true,
-                            aoFim = { t -> runOnUiThread { toast("Varredura enviada ao painel ✓"); showDiagnostic(t) } })
+                            aoFim = { t -> runOnUiThread { toast("Varredura enviada ao painel ✓"); showDiagnostic(t, true) } })
                     }
                     .setNeutralButton("Só varrer (não aciona)") { _, _ ->
                         toast("Varredura (leitura) iniciada…")
                         GoogleScan.rodarEEnviar(applicationContext, varredura = true, atuar = false,
-                            aoFim = { t -> runOnUiThread { toast("Varredura enviada ao painel ✓"); showDiagnostic(t) } })
+                            aoFim = { t -> runOnUiThread { toast("Varredura enviada ao painel ✓"); showDiagnostic(t, true) } })
                     }
                     .setNegativeButton("Cancelar", null).show()
                 Unit
@@ -614,12 +614,12 @@ class MainActivity : Activity() {
                     .setPositiveButton("Varrer e testar") { _, _ ->
                         toast("Varredura Denza iniciada — aguarde 2–3 min…")
                         DenzaScan.rodarEEnviar(applicationContext, atuar = true,
-                            aoFim = { t -> runOnUiThread { toast("Varredura Denza enviada ao painel ✓"); showDiagnostic(t) } })
+                            aoFim = { t -> runOnUiThread { toast("Varredura Denza enviada ao painel ✓"); showDiagnostic(t, true) } })
                     }
                     .setNeutralButton("Só ler (não aciona)") { _, _ ->
                         toast("Varredura Denza (leitura) iniciada…")
                         DenzaScan.rodarEEnviar(applicationContext, atuar = false,
-                            aoFim = { t -> runOnUiThread { toast("Varredura Denza enviada ao painel ✓"); showDiagnostic(t) } })
+                            aoFim = { t -> runOnUiThread { toast("Varredura Denza enviada ao painel ✓"); showDiagnostic(t, true) } })
                     }
                     .setNegativeButton("Cancelar", null).show()
                 Unit
@@ -627,11 +627,16 @@ class MainActivity : Activity() {
             "🟠 VARREDURA CHERY / DesaySV (ar, travas, vidros, android.car, identidade)" to {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Varredura Chery (DesaySV)")
-                    .setMessage("Para os Chery/Jaecoo/Omoda (DesaySV, Android 11, sem shell). Lê identidade (productID/VIN/props), estado de Device Owner, telemetria pelo android.car (bateria, autonomia, velocidade, ignição, marcha, temp, odômetro, VIN, gasolina), lista e faz BIND nos serviços vendor da DesaySV (pega o descritor AIDL do ar/travas/vidros/engenharia), o gating de localização dos apps da loja, câmeras, cluster e papel de parede. O relatório vai em partes para a aba Diagnóstico.\n\nNão aciona nada do carro nesta versão (só leitura). Leva ~1 min.")
-                    .setPositiveButton("Varrer") { _, _ ->
-                        toast("Varredura Chery iniciada — aguarde ~1 min…")
+                    .setMessage("Para os Chery/Jaecoo/Omoda (DesaySV, Android 11). Lê identidade, Device Owner, permissões de todos os apps (e tenta liberar), guardião, shell (ADB local), gravação de tela, telemetria pelo android.car E pelo barramento DesaySV (bateria, odômetro, autonomia, gasolina, portas, ar, trava, vidros), câmeras, cluster e papel de parede. O relatório vai em partes para a aba Diagnóstico.\n\n\"Varrer e testar\" ACIONA o carro: liga/desliga o ar, tranca/destranca e testa o aviso ao cluster — sempre voltando ao estado anterior. Vidros: só leitura. Fique dentro do carro. Leva ~1–2 min.")
+                    .setPositiveButton("Varrer e testar") { _, _ ->
+                        toast("Varredura Chery (com teste) iniciada — aguarde 1–2 min…")
+                        CheryScan.rodarEEnviar(applicationContext, atuar = true,
+                            aoFim = { t -> runOnUiThread { toast("Varredura Chery enviada ao painel ✓"); showDiagnostic(t, true) } })
+                    }
+                    .setNeutralButton("Só ler") { _, _ ->
+                        toast("Varredura Chery (leitura) iniciada — aguarde ~1 min…")
                         CheryScan.rodarEEnviar(applicationContext, atuar = false,
-                            aoFim = { t -> runOnUiThread { toast("Varredura Chery enviada ao painel ✓"); showDiagnostic(t) } })
+                            aoFim = { t -> runOnUiThread { toast("Varredura Chery enviada ao painel ✓"); showDiagnostic(t, true) } })
                     }
                     .setNegativeButton("Cancelar", null).show()
                 Unit
@@ -651,7 +656,7 @@ class MainActivity : Activity() {
                     val t = tudo.substringBefore(GeelyDiag.LISTA_MARCA)
                     val lista = tudo.substringAfter(GeelyDiag.LISTA_MARCA, "")
                     val ok = try { CrashReport.sendLongo(applicationContext, "info", t, lista, "DIAGNÓSTICO GEELY · lista de propriedades") } catch (_: Throwable) { false }
-                    runOnUiThread { toast(if (ok) "Enviado ao painel ✓ (aba Diagnóstico)" else "NÃO foi ao painel ✗ — mostrando aqui"); showDiagnostic(t) }
+                    runOnUiThread { toast(if (ok) "Enviado ao painel ✓ (aba Diagnóstico)" else "NÃO foi ao painel ✗ — mostrando aqui"); showDiagnostic(t, ok) }
                 }.start() }
                     .setNegativeButton("Cancelar", null).show()
                 Unit
@@ -661,7 +666,7 @@ class MainActivity : Activity() {
                 Thread {
                     val t = try { Wallpaper.prova(applicationContext) } catch (e: Throwable) { "prova falhou: ${e.message}" }
                     try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) {}
-                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t, true) }
                 }.start(); Unit
             },
             "🪟 Freeform NOVO (ActivityOptions + backdrop) — LIGAR/DESLIGAR" to {
@@ -681,7 +686,7 @@ class MainActivity : Activity() {
                     Thread {
                         val t = try { svc.dumpNavSignals() } catch (e: Throwable) { "falhou: ${e.message}" }
                         val ok = try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) { false }
-                        runOnUiThread { toast(if (ok) "Enviado ao painel ✓" else "NÃO foi ao painel ✗"); showDiagnostic(t) }
+                        runOnUiThread { toast(if (ok) "Enviado ao painel ✓" else "NÃO foi ao painel ✗"); showDiagnostic(t, ok) }
                     }.start()
                 }; Unit
             },
@@ -715,7 +720,7 @@ class MainActivity : Activity() {
                 Thread {
                     val t = try { CamDiag.rodar(applicationContext) } catch (e: Throwable) { "diagnóstico de câmera falhou: ${e.message}" }
                     try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) {}
-                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t, true) }
                 }.start(); Unit
             },
             "🛡️ Diagnóstico do guardião → painel" to {
@@ -723,7 +728,7 @@ class MainActivity : Activity() {
                 Thread {
                     val t = try { GuardDiag.rodar(applicationContext) } catch (e: Throwable) { "diagnóstico do guardião falhou: ${e.message}" }
                     try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) {}
-                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t, true) }
                 }.start(); Unit
             },
             "📷 Tentar LIGAR câmera (pano/AVM) → painel" to {
@@ -731,7 +736,7 @@ class MainActivity : Activity() {
                 Thread {
                     val t = try { CamDiag.tentarLigar(applicationContext) } catch (e: Throwable) { "falhou: ${e.message}" }
                     try { CrashReport.send(applicationContext, "info", t) } catch (_: Throwable) {}
-                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t) }
+                    runOnUiThread { toast("Enviado ao painel ✓"); showDiagnostic(t, true) }
                 }.start(); Unit
             },
             "🛡 Vigia (teste): manter acordada com o carro desligado" to { showVigiaTest() },
@@ -1933,10 +1938,17 @@ class MainActivity : Activity() {
         }
     }
 
+    /** v232: comuns pelo Device Owner (AUTO_GRANT) + especiais pelo shell. Sem shell, abre a tela de ajuste
+     *  do sistema para o que faltar (instalar apps / todos os arquivos / sobrepor) e avisa. Roda fora da UI. */
     private fun grantAll(pkg: String) {
-        if (!dpm.isDeviceOwnerApp(packageName)) return
-        val perms = try { packageManager.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS).requestedPermissions } catch (e: Exception) { null } ?: return
-        for (p in perms) try { dpm.setPermissionGrantState(admin, pkg, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED) } catch (e: Exception) {}
+        val falta = try { Permissoes.aplicarUm(applicationContext, pkg) } catch (_: Throwable) { emptyList() }
+        if (falta.isEmpty()) return
+        val lbl = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() } catch (_: Throwable) { pkg }
+        try { CrashReport.send(applicationContext, "info", "PERMISSÃO ESPECIAL FALTANDO após instalar $lbl ($pkg): ${falta.joinToString(", ") { Permissoes.nome(it) }} — carro sem shell (ADB local). Ligar no carro ou configurar o shell pelo cabo.") } catch (_: Throwable) {}
+        runOnUiThread {
+            val abriu = Permissoes.abrirAjuste(this, pkg, falta.first())
+            toast(if (abriu) "$lbl: ative \"${Permissoes.nome(falta.first())}\" nesta tela" else "$lbl ficou sem: ${falta.joinToString(", ") { Permissoes.nome(it) }}")
+        }
     }
 
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
@@ -2193,7 +2205,17 @@ class MainActivity : Activity() {
             .show()
     }
 
-    private fun showDiagnostic(text: String) {
+    /** v232: TODO diagnóstico/varredura/extração mostrado aqui também vai ao painel (aba Diagnóstico).
+     *  [jaEnviado]=true quando quem chamou já mandou (evita duplicar). */
+    private fun showDiagnostic(text: String, jaEnviado: Boolean = false) {
+        if (!jaEnviado) {
+            val app = applicationContext
+            val titulo = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.trim('=', ' ')?.take(60) ?: "Diagnóstico"
+            Thread {
+                val ok = try { CrashReport.sendTexto(app, "info", titulo, text) } catch (_: Throwable) { false }
+                runOnUiThread { try { toast(if (ok) "Enviado ao painel ✓" else "NÃO foi ao painel ✗ (sem internet?)") } catch (_: Throwable) {} }
+            }.start()
+        }
         // v230: o diagnóstico de navegação abre os recentes/volta — a tela pode já ter fechado quando o
         // resultado chega (no Geely isso derrubava o app com BadTokenException). Aí só fica no painel.
         if (isFinishing || isDestroyed) return
@@ -2204,7 +2226,7 @@ class MainActivity : Activity() {
         tvv.setBackgroundColor(0xFFFFFFFF.toInt())
         tvv.setPadding(dp(16), dp(16), dp(16), dp(16)); tvv.setTextIsSelectable(true)
         val sv = ScrollView(this); sv.setBackgroundColor(0xFFFFFFFF.toInt()); sv.addView(tvv)
-        android.app.AlertDialog.Builder(this).setTitle("Diagnóstico do cluster").setView(sv)
+        android.app.AlertDialog.Builder(this).setTitle("Diagnóstico").setView(sv)
             .setPositiveButton("Fechar", null).show()
     }
     override fun onDestroy() { super.onDestroy(); stopPolling(); try { unregisterReceiver(statusReceiver) } catch (e: Exception) {}; try { unregisterReceiver(uninstallReceiver) } catch (e: Exception) {} }

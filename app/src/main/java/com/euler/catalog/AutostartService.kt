@@ -102,6 +102,11 @@ class AutostartService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
+        // v232: o motorista já tocou em "Permitir" no nosso aviso; se a central abrir a pergunta do sistema
+        // de gravação de tela (Chery sem shell não tem o PROJECT_MEDIA liberado), confirma por ele.
+        if (RemoteScreen.aguardandoCaptura && System.currentTimeMillis() - RemoteScreen.capturaDesde < 20_000) {
+            try { confirmarGravacaoDeTela() } catch (_: Throwable) {}
+        }
         // v228: durante o acesso remoto, registra cada troca de tela da central (o Geely piscava entre o
         // Upgrade Lab e a tela inicial) — para descobrir QUEM está trazendo a tela para a frente.
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && RemoteScreen.ativo()) {
@@ -122,7 +127,8 @@ class AutostartService : AccessibilityService() {
             // v200: guarda o último app DE VERDADE em primeiro plano (não-sistema, não o nosso) — o cluster
             // usa isso no Google, onde o parse do dumpsys erra quando o app abre em freeform.
             if (pkg != applicationContext.packageName && !pkg.startsWith("com.android.systemui")
-                && !pkg.startsWith("com.byd.launcher") && !pkg.startsWith("com.android.launcher")) ultimoForegroundPkg = pkg
+                && !pkg.startsWith("com.byd.launcher") && !pkg.startsWith("com.android.launcher")
+                && !pkg.startsWith("com.desaysv")) ultimoForegroundPkg = pkg   // v232: ignora o launcher/sistema DesaySV (Chery)
             try { Freeform.onForeground(applicationContext, pkg) } catch (_: Throwable) {}
         }
         if (!armed) return
@@ -289,6 +295,25 @@ class AutostartService : AccessibilityService() {
             }
         }
         return best
+    }
+
+    /** v232: clica em "Iniciar agora" (e marca "não mostrar de novo") na pergunta de gravação de tela. */
+    private fun confirmarGravacaoDeTela() {
+        val root = rootInActiveWindow ?: return
+        val alvos = listOf("iniciar agora", "começar agora", "comecar agora", "start now", "立即开始", "开始", "允许", "permitir")
+        var marcou = false
+        var alvo: AccessibilityNodeInfo? = null
+        bfs(root) { n ->
+            val t = (n.text?.toString() ?: n.contentDescription?.toString() ?: "").lowercase().trim()
+            if (t.isEmpty()) return@bfs
+            if (!marcou && n.isCheckable && !n.isChecked && (t.contains("não mostrar") || t.contains("don't show") || t.contains("不再"))) {
+                try { (clickableAncestor(n) ?: n).performAction(AccessibilityNodeInfo.ACTION_CLICK); marcou = true } catch (_: Throwable) {}
+            }
+            if (alvo == null && alvos.any { t == it }) alvo = n
+        }
+        val a = alvo ?: return
+        val ok = try { (clickableAncestor(a) ?: a).performAction(AccessibilityNodeInfo.ACTION_CLICK) } catch (_: Throwable) { false }
+        if (ok) { RemoteScreen.aguardandoCaptura = false; try { VLog.add(applicationContext, "remoto: confirmei a gravação de tela pelo guardião") } catch (_: Throwable) {} }
     }
 
     private fun clickableAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {

@@ -70,7 +70,13 @@ object Telemetry {
         if (Store.isGoogle(ctx)) try {
             Telemetry5.read(ctx)?.let { o5 -> try { shellFill(ctx, o5) } catch (_: Throwable) {}; return o5 }
         } catch (_: Throwable) {}
-        if (Store.isChery(ctx)) try { Telemetry5.read(ctx)?.let { return it } } catch (_: Throwable) {}
+        // v232: Chery/Jaecoo/Omoda (DesaySV): android.car (agora com CAR_ENERGY/CAR_SPEED concedidas pelo
+        // Device Owner) + o barramento da DesaySV (CarInfo) completa bateria, odômetro, autonomia e gasolina.
+        if (Store.isChery(ctx) || DesayBus.isDesay()) {
+            val o5 = try { Telemetry5.read(ctx) } catch (_: Throwable) { null } ?: JSONObject().put("t", "tele")
+            try { DesayBus.telemetria(ctx, o5) } catch (_: Throwable) {}
+            if (o5.length() > 1) return o5
+        }
         // v212: Geely EX2 (ECARX/Flyme, Android 9) — sem BYDAuto; android.car dá soc/autonomia/odômetro.
         if (Store.isGeely(ctx)) try { Telemetry5.read(ctx)?.let { return it } } catch (_: Throwable) {}
         val o = JSONObject().put("t", "tele")

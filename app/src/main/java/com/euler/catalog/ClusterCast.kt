@@ -351,6 +351,8 @@ object ClusterCast {
 
     /** Pacote do app em primeiro plano na tela do carro (display 0). Ignora o próprio Upgrade Lab. */
     private fun foregroundPackage(ctx: Context): String? {
+        // v232: Chery (sem shell) — o guardião (acessibilidade) sabe qual app está na tela.
+        if (Store.isChery(ctx) || DesayBus.isDesay()) AutostartService.ultimoForegroundPkg?.let { if (it != ctx.packageName) return it }
         val out = AdbShell.run(ctx, "dumpsys activity activities 2>/dev/null", 8000).output
         if (out.isBlank()) return null
         // Recorta a seção do "Display #0" (onde fica o app da multimídia).
@@ -532,9 +534,13 @@ object ClusterCast {
         return try {
             val opts = ActivityOptions.makeBasic()
             try { opts.setLaunchDisplayId(displayId) } catch (_: Throwable) {}
+            // v232: igual ao JConfig — tela cheia no display (sem janela flutuante / limites herdados)
+            val b = opts.toBundle() ?: android.os.Bundle()
+            b.putInt("android:windowingMode", 1); b.putInt("android.activity.windowingMode", 1)
+            b.remove("android:launchBounds"); b.remove("android.activity.launchBounds")
             val it = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(cn).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            ctx.startActivity(it, opts.toBundle())
+            ctx.startActivity(it, b)
             ""
         } catch (e: Throwable) { "${e.javaClass.simpleName}: ${e.message}" }
     }
@@ -542,15 +548,22 @@ object ClusterCast {
     fun throwToClusterChery(ctx: Context): Result {
         val id = clusterDisplayIdChery(ctx)
         if (id < 0) return Result(false, "não achei a 2ª tela (cluster) — rode a Varredura Chery e me mande as telas")
-        val pkg = foregroundPackage(ctx) ?: return Result(false, "nenhum app em foco na tela")
+        val pkg = foregroundPackage(ctx) ?: return Result(false, if (AutostartService.instance == null) "guardião (acessibilidade) desligado — não sei qual app está na tela" else "nenhum app em foco na tela")
         val comp = resolveLaunchComponent(ctx, pkg) ?: return Result(false, "sem activity pública em $pkg")
+        // v232: avisa o painel de instrumentos pela CarLan (como o JConfig) antes de abrir o app lá
+        val hs = try { DesayBus.clusterHandshake(ctx, true) } catch (t: Throwable) { t.javaClass.simpleName }
+        lastHandshake = hs
+        if (hs == "ok") Thread.sleep(400)
         val err = lancarNoDisplay(ctx, comp, id)
         if (err.isNotEmpty()) return Result(false, "não lancei no cluster (display $id): $err · se a tela for privada, precisa da API DesaySV")
         lastPkg = pkg; lastComp = comp; lastDisplayId = id
-        return Result(true, "$pkg → cluster (display $id, nativo)")
+        return Result(true, "$pkg → cluster (display $id · CarLan: $hs)")
     }
 
+    @Volatile var lastHandshake: String = ""
+
     private fun bringBackChery(ctx: Context): Result {
+        try { DesayBus.clusterHandshake(ctx, false) } catch (_: Throwable) {}
         val comp = lastComp.ifEmpty { if (lastPkg.isNotEmpty()) resolveLaunchComponent(ctx, lastPkg) ?: "" else "" }
         val wasCasting = lastPkg.isNotEmpty()
         val ok = if (comp.isNotEmpty()) lancarNoDisplay(ctx, comp, Display.DEFAULT_DISPLAY).isEmpty() else false

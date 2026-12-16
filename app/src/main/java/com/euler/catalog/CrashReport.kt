@@ -184,6 +184,21 @@ object CrashReport {
         return send(ctx, type, resumo + if (lim.isNotEmpty()) "\n(lista completa em ${lim.size} parte(s) logo abaixo)" else "")
     }
 
+    /** v232: manda qualquer texto de diagnóstico ao painel; se for grande, em partes (quebrando por linha). */
+    fun sendTexto(ctx: Context, type: String, titulo: String, text: String): Boolean {
+        if (text.length <= 8800) return send(ctx, type, text)
+        val partes = ArrayList<String>(); val cur = StringBuilder()
+        for (l in text.lines()) {
+            if (cur.length + l.length + 1 > 8500) { partes.add(cur.toString()); cur.setLength(0) }
+            cur.append(l.take(8400)).append('\n')
+        }
+        if (cur.isNotBlank()) partes.add(cur.toString())
+        var ok = true
+        val lim = partes.take(20)
+        for ((i, pt) in lim.withIndex()) { ok = send(ctx, type, "[$titulo — parte ${i + 1}/${lim.size}]\n$pt") && ok; try { Thread.sleep(300) } catch (_: Throwable) {} }
+        return ok
+    }
+
     fun send(ctx: Context, type: String, text: String): Boolean = try {
         val body = JSONObject().put("id", Store.carId(ctx)).put("type", type).put("vc", vc(ctx))
             .put("text", text.take(9000)).toString()

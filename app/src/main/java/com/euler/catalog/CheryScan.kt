@@ -62,6 +62,7 @@ object CheryScan {
         val r = Rel()
         r.l("================ VARREDURA CHERY (DesaySV) ================")
         r.l("Carro ${Store.carId(app)} · v${Store.ownVersionCode(app)} · " + (if (atuar) "com acionamento" else "só leitura"))
+        r.l("Modelo cadastrado: ${app.getSharedPreferences("ubyd", Context.MODE_PRIVATE).getString("model", "").orEmpty().ifBlank { "nenhum" }} · grupo ${Store.grupo(app)}")
 
         // ───── SISTEMA / IDENTIDADE ─────
         r.sec("SISTEMA / IDENTIDADE")
@@ -90,9 +91,32 @@ object CheryScan {
             r.l("isAdminActive: " + try { dpm.isAdminActive(ComponentName(app, CatalogAdminReceiver::class.java)) } catch (_: Throwable) { "?" })
         } catch (t: Throwable) { r.l("DevicePolicyManager: ${err(t)}") }
 
+        // ───── v232: AUTOCURA (shell, guardião, permissões) ─────
+        r.sec("SHELL (ADB LOCAL) / GUARDIÃO / GRAVAÇÃO DE TELA")
+        try {
+            val sh = AdbShell.run(app, "echo UBYD_OK; getprop persist.adb.tcp.port; getprop service.adb.tcp.port", 6000)
+            if (sh.output.contains("UBYD_OK")) {
+                val l = sh.output.lines().map { it.trim() }
+                r.l("✅ shell responde · persist.adb.tcp.port=${l.getOrNull(1).orEmpty().ifBlank { "(vazio)" }} · service.adb.tcp.port=${l.getOrNull(2).orEmpty().ifBlank { "(vazio)" }}")
+                r.l("   configuração automática pelo shell: " + Autocura.configurarPeloShell(app))
+            } else r.l("❌ sem shell: ${sh.reason} → no cabo: adb tcpip 5555 (e aceitar \"Permitir depuração\" no carro)")
+        } catch (t: Throwable) { r.l("shell: ${err(t)}") }
+        r.l(Autocura.estado(app).trimEnd())
+        if (!Autocura.guardiaoLigadoNasConfig(app)) r.l("Ligar guardião sem shell agora: " + Autocura.ligarGuardiaoSemShell(app))
+        r.l("Guardião conectado (serviço vivo): " + if (AutostartService.instance != null) "sim ✅" else "não ❌")
+        r.l("Gravação de tela (PROJECT_MEDIA): " + RemoteScreen.modoProjectMedia(app))
+        r.l("Fora da economia de bateria: " + try { (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(app.packageName) } catch (_: Throwable) { "?" })
+
+        r.sec("PERMISSÕES DOS APPS (aplicadas agora)")
+        try { r.l(Permissoes.aplicarTodos(app).texto.trimEnd()) } catch (t: Throwable) { r.l("permissões: ${err(t)}") }
+
         // ───── TELEMETRIA via android.car ─────
         r.sec("TELEMETRIA (android.car)")
         lerAndroidCar(app, r)
+
+        // ───── v232: barramento DesaySV (CarInfo) — o caminho do JConfig ─────
+        r.sec("BARRAMENTO DESAYSV (CarInfo · IVDBus)")
+        lerDesay(app, r, atuar)
 
         // ───── SERVIÇOS DESAYSV (ServiceManager) ─────
         r.sec("SERVIÇOS NO ServiceManager (filtro desaysv/hvac/car/vehicle/engineering)")
@@ -135,17 +159,19 @@ object CheryScan {
         for (p in listOf(app.packageName, "com.waze", "com.google.android.apps.maps", "br.com.radarbot", "com.google.android.apps.mapslite")) r.l("  $p: ${grant(p)}")
         r.l("→ como Device Owner, setPermissionGrantState(FINE_LOCATION, GRANTED) resolve o bloqueio (nosso app + apps da loja).")
 
-        // ───── CÂMERAS ─────
-        r.sec("CÂMERAS (AVMCamera)")
+        // ───── CÂMERAS (Camera2 — o Chery não tem AVMCamera) ─────
+        r.sec("CÂMERAS (Camera2)")
         try {
-            val cls = BydCam.klass("android.hardware.AVMCamera")
-            if (cls == null) r.l("AVMCamera: ausente (ClassNotFound)")
-            else {
-                val ids = ArrayList<String>()
-                for (id in 0..5) { ids += "id:$id" }
-                r.l("AVMCamera presente — ids candidatos: ${ids.joinToString(", ")} (confirmar abertura pela Sonda de gravação)")
+            val cm = app.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+            val ids = cm.cameraIdList
+            r.l("Camera2: ${ids.size} câmera(s): ${ids.joinToString(", ")}")
+            for (id in ids) {
+                val ch = cm.getCameraCharacteristics(id)
+                val face = when (ch.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)) { 0 -> "frente"; 1 -> "trás"; 2 -> "externa"; else -> "?" }
+                r.l("  id $id ($face)")
             }
-        } catch (t: Throwable) { r.l("AVMCamera: ${err(t)}") }
+        } catch (t: Throwable) { r.l("Camera2: ${err(t)}") }
+        r.l("AVMCamera da BYD: " + if (BydCam.klass("android.hardware.AVMCamera") == null) "ausente (normal no Chery)" else "presente")
 
         // ───── CLUSTER / TELAS (flags, dono — decide nativo × API DesaySV) ─────
         r.sec("CLUSTER / TELAS")
@@ -185,6 +211,13 @@ object CheryScan {
         }
         if (!algum) r.l("→ nenhuma classe DesaySV de cluster acessível: o caminho DesaySV precisaria da SDK deles (vem embutida no APK do JConfig).")
 
+        r.l("Aviso ao cluster pela CarLan (bind): " + (if (DesayBus.disponivel(app, DesayBus.Svc.CAR_LAN)) "conecta ✅" else "não conecta ❌"))
+        if (atuar) {
+            val a = DesayBus.clusterHandshake(app, true); SystemClock.sleep(1500)
+            val b = DesayBus.clusterHandshake(app, false)
+            r.l("Teste do aviso ao cluster: mostrar=$a · esconder=$b (olhe se o painel mudou para a área de navegação por ~1,5 s)")
+        }
+
         // ───── PAPEL DE PAREDE ─────
         r.sec("PAPEL DE PAREDE")
         try {
@@ -198,6 +231,45 @@ object CheryScan {
 
         r.l("\n================ FIM ================")
         return r.sb.toString()
+    }
+
+    /** v232: lê todos os itens conhecidos pelo CarInfo da DesaySV; com [atuar], testa ar e trava (e volta). */
+    private fun lerDesay(app: Context, r: Rel, atuar: Boolean) {
+        val ok = DesayBus.disponivel(app)
+        r.l("CarInfo (com.desaysv.ivi.vds.carinfo): " + if (ok) "conectado ✅" else "NÃO conectou ❌")
+        if (!ok) return
+        for (it in DesayBus.LEITURAS) {
+            val v = DesayBus.ler(app, it.modulo, it.id)
+            r.l("  ${it.nome} [${it.modulo - 327680}/${it.id}]: ${DesayBus.texto(v)}")
+        }
+        val tele = org.json.JSONObject().put("t", "tele")
+        try { DesayBus.telemetria(app, tele) } catch (_: Throwable) {}
+        r.l("→ telemetria montada (o que vai ao painel): $tele")
+        if (!atuar) { r.l("(só leitura — use \"Varrer e testar\" para acionar ar e trava)"); return }
+
+        r.l("")
+        r.l("ACIONAMENTO (sempre volta ao estado anterior):")
+        // AR (HVAC / AC_WORKING 18)
+        try {
+            val antes = DesayBus.lerInt(app, DesayBus.M_HVAC, 18)
+            val alvo = if (antes == null || antes == 0) 1 else 0
+            DesayBus.escrever(app, DesayBus.M_HVAC, 18, alvo); SystemClock.sleep(3000)
+            val depois = DesayBus.lerInt(app, DesayBus.M_HVAC, 18)
+            r.l("  Ar: antes=$antes → mandei $alvo → depois=$depois ${if (depois == alvo) "✅ obedeceu" else "❌ não mudou"}")
+            if (antes != null) { DesayBus.escrever(app, DesayBus.M_HVAC, 18, antes); SystemClock.sleep(2000) }
+            r.l("     voltou para: ${DesayBus.lerInt(app, DesayBus.M_HVAC, 18)}")
+        } catch (t: Throwable) { r.l("  Ar: ${err(t)}") }
+        // TRAVA (CAR_SETTING / CAR_LOCK_ID 57) — testa os dois valores e lê de volta
+        for (id in listOf(57)) try {   // 169 (IVI_LOCK) só leitura: pode travar a própria central
+            val antes = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, id)
+            val seq = ArrayList<String>()
+            for (v in listOf(1, 0)) {
+                DesayBus.escrever(app, DesayBus.M_CAR_SETTING, id, v); SystemClock.sleep(2500)
+                seq += "$v→${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, id)}"
+            }
+            if (antes != null) { DesayBus.escrever(app, DesayBus.M_CAR_SETTING, id, antes); SystemClock.sleep(1500) }
+            r.l("  Trava id $id: antes=$antes · ${seq.joinToString(" · ")} · voltou=${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, id)}  (anote se o carro trancou/destrancou em algum passo)")
+        } catch (t: Throwable) { r.l("  Trava id $id: ${err(t)}") }
     }
 
     /** Lê as propriedades do carro pelo android.car (CarPropertyManager), uma a uma. */

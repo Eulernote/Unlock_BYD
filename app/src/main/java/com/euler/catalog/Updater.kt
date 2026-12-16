@@ -124,13 +124,8 @@ object Updater {
     }
 
     private fun grantAll(ctx: Context, pkg: String) {
-        try {
-            val dpm = ctx.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
-            if (!dpm.isDeviceOwnerApp(ctx.packageName)) return
-            val admin = ComponentName(ctx, CatalogAdminReceiver::class.java)
-            val perms = ctx.packageManager.getPackageInfo(pkg, PackageManager.GET_PERMISSIONS).requestedPermissions ?: return
-            for (p in perms) try { dpm.setPermissionGrantState(admin, pkg, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED) } catch (e: Exception) {}
-        } catch (e: Exception) {}
+        // v232: comuns pelo Device Owner + especiais (instalar apps, arquivos, sobrepor) pelo shell
+        try { Permissoes.aplicarUm(ctx, pkg) } catch (_: Throwable) {}
     }
 
     /** Mesma regra do app: se já é APK normal (AndroidManifest.xml na raiz), instala direto. */

@@ -95,6 +95,14 @@ object RemoteScreen {
         CrashReport.teste(ctx, "Acesso remoto: pedido de $admin", true, "aguardando o motorista")
     }
 
+    /** Estado do appops PROJECT_MEDIA do nosso app (allow/default/ignore). */
+    fun modoProjectMedia(c: Context): String = try {
+        val aom = c.getSystemService(Context.APP_OPS_SERVICE) as android.app.AppOpsManager
+        val m = if (Build.VERSION.SDK_INT >= 29) aom.unsafeCheckOpNoThrow("android:project_media", android.os.Process.myUid(), c.packageName)
+            else @Suppress("DEPRECATION") aom.checkOpNoThrow("android:project_media", android.os.Process.myUid(), c.packageName)
+        when (m) { android.app.AppOpsManager.MODE_ALLOWED -> "liberado"; android.app.AppOpsManager.MODE_DEFAULT -> "padrão (pergunta)"; else -> "bloqueado($m)" }
+    } catch (t: Throwable) { "?" }
+
     private fun tipoJanela(): Int = if (Build.VERSION.SDK_INT >= 26) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
 
@@ -197,8 +205,17 @@ object RemoteScreen {
 
     // ------------------------------------------------------------------ transmissão da tela
 
-    fun comPermissaoDeTela(data: Intent?) {
-        if (data == null) { falhar("a gravação de tela foi recusada"); return }
+    @Volatile var aguardandoCaptura = false
+    @Volatile var capturaDesde = 0L
+
+    fun comPermissaoDeTela(data: Intent?, detalhe: String = "") {
+        aguardandoCaptura = false
+        if (data == null) {
+            val c = app
+            val proj = try { if (c != null) modoProjectMedia(c) else "?" } catch (_: Throwable) { "?" }
+            falhar("a gravação de tela foi recusada${if (detalhe.isNotBlank()) " ($detalhe)" else ""} · PROJECT_MEDIA=$proj · guardião=${if (AutostartService.instance != null) "ligado" else "DESLIGADO"}")
+            return
+        }
         exec.execute {
             try { iniciarStream(data) } catch (t: Throwable) { Log.e(TAG, "stream", t); falhar("${t.javaClass.simpleName}: ${t.message}") }
         }
@@ -462,6 +479,7 @@ object RemoteScreen {
 class RemoteCaptureActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RemoteScreen.aguardandoCaptura = true; RemoteScreen.capturaDesde = System.currentTimeMillis()
         try {
             val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             @Suppress("DEPRECATION") startActivityForResult(mpm.createScreenCaptureIntent(), 7)
@@ -470,7 +488,7 @@ class RemoteCaptureActivity : Activity() {
     @Deprecated("")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(requestCode, resultCode, data)
-        RemoteScreen.comPermissaoDeTela(if (resultCode == RESULT_OK) data else null)
+        RemoteScreen.comPermissaoDeTela(if (resultCode == RESULT_OK) data else null, "resultado=$resultCode${if (data == null) ", sem dados" else ""}")
         finish()
         overridePendingTransition(0, 0)
     }

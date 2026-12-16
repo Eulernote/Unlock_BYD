@@ -252,7 +252,7 @@ object LiveCam {
     private val statsTick = object : Runnable {
         override fun run() {
             exec.execute {
-                if (avm == null) return@execute
+                if (avm == null && c2Device == null && bdSurface == null) return@execute
                 val n = frames.get(); val fps = (n - lastFrames) / 2; lastFrames = n
                 for ((k, peer) in peers) peerStats(k, peer, fps)
                 main.postDelayed(this, 2000)
@@ -520,6 +520,8 @@ object LiveCam {
         // v230: a ré também sai do mesmo quadro (um anexo só por sessão — trocar de anexo travava o motor
         // de câmeras do carro, inclusive a câmera nativa da central).
         if (isGeelyCam()) return listOf("v:360", "v:front", "v:rear", "v:left", "v:right")
+        // v232: Chery/DesaySV — sem AVMCamera; as câmeras vêm pelo Camera2 padrão (ids 4..7 no Jaecoo 7).
+        if (usaCamera2()) return c2Ids().map { "c2:$it" }
         val out = ArrayList<String>(); val ids = HashSet<Int>()
         if (panoTag() != null) out.addAll(listOf("v:360", "v:front", "v:rear", "v:left", "v:right"))
         for (t in PRIORITY + arrayOf("dms", "face", "d954_h_m", "d954_h_s", "d954_l_m", "d954_l_s")) {
@@ -588,6 +590,12 @@ object LiveCam {
                 viewKey = if (want == "v:360") "" else want
                 camKey = want
             } else { if (camLabel != want || size != sizeMode) openBdstar(want, size) }
+            applyAdapt(); return
+        }
+        if (usaCamera2()) {
+            val want = if (want0.startsWith("c2:")) want0 else "c2:" + (c2Ids().firstOrNull() ?: throw IllegalStateException("o carro não tem câmera (Camera2)"))
+            if (c2Device == null || camLabel != want || size != sizeMode) openC2(want, size)
+            viewKey = ""; camKey = want
             applyAdapt(); return
         }
         val pano = panoTag()
@@ -694,7 +702,84 @@ object LiveCam {
         Log.i(TAG, "câmera $tag (id $id) ${w}x$hh (padrão ${defW}x$defH) aberta")
     }
 
+    // ---------------- v232: câmera pelo Camera2 (Chery / DesaySV) ----------------
+    @Volatile private var c2Device: android.hardware.camera2.CameraDevice? = null
+    @Volatile private var c2Session: android.hardware.camera2.CameraCaptureSession? = null
+    @Volatile private var c2Surface: android.view.Surface? = null
+    private var c2Thread: android.os.HandlerThread? = null
+
+    private fun usaCamera2(): Boolean = try {
+        bydClass("android.hardware.AVMCamera") == null && !isGeelyCam() && c2Ids().isNotEmpty()
+    } catch (_: Throwable) { false }
+
+    private fun c2Ids(): List<String> = try {
+        val cm = appCtx?.getSystemService(Context.CAMERA_SERVICE) as? android.hardware.camera2.CameraManager
+        cm?.cameraIdList?.toList() ?: emptyList()
+    } catch (_: Throwable) { emptyList() }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun openC2(want: String, size: String) {
+        closeAvm()
+        val ctx = appCtx ?: throw IllegalStateException("contexto")
+        val h = helper ?: throw IllegalStateException("pipeline")
+        val id = want.removePrefix("c2:")
+        val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+        val map = cm.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+        val sizes = map?.getOutputSizes(SurfaceTexture::class.java)?.toList() ?: emptyList()
+        val m = Regex("^(\\d+)x(\\d+)$").find(size)
+        val pick = if (m != null) android.util.Size(m.groupValues[1].toInt(), m.groupValues[2].toInt())
+            else sizes.filter { it.width <= 1280 }.maxByOrNull { it.width * it.height } ?: sizes.minByOrNull { it.width * it.height } ?: android.util.Size(1280, 960)
+        val w = pick.width; val hh = pick.height
+        h.setTextureSize(w, hh)
+        val st: SurfaceTexture = h.surfaceTexture
+        st.setDefaultBufferSize(w, hh)
+        val surf = android.view.Surface(st)
+        val th = android.os.HandlerThread("ubyd-c2").also { it.start() }
+        val hd = android.os.Handler(th.looper)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var erro: String? = null
+        cm.openCamera(id, object : android.hardware.camera2.CameraDevice.StateCallback() {
+            override fun onOpened(d: android.hardware.camera2.CameraDevice) {
+                c2Device = d
+                try {
+                    @Suppress("DEPRECATION")
+                    d.createCaptureSession(listOf(surf), object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(sess: android.hardware.camera2.CameraCaptureSession) {
+                            try {
+                                val rb = d.createCaptureRequest(android.hardware.camera2.CameraDevice.TEMPLATE_PREVIEW)
+                                rb.addTarget(surf)
+                                sess.setRepeatingRequest(rb.build(), null, hd)
+                                c2Session = sess
+                            } catch (t: Throwable) { erro = "pedido: ${t.message}" }
+                            latch.countDown()
+                        }
+                        override fun onConfigureFailed(sess: android.hardware.camera2.CameraCaptureSession) { erro = "sessão recusada"; latch.countDown() }
+                    }, hd)
+                } catch (t: Throwable) { erro = "sessão: ${t.message}"; latch.countDown() }
+            }
+            override fun onDisconnected(d: android.hardware.camera2.CameraDevice) { try { d.close() } catch (_: Throwable) {}; if (c2Device === d) c2Device = null; latch.countDown() }
+            override fun onError(d: android.hardware.camera2.CameraDevice, e: Int) { erro = "erro $e"; try { d.close() } catch (_: Throwable) {}; c2Device = null; latch.countDown() }
+        }, hd)
+        latch.await(6, java.util.concurrent.TimeUnit.SECONDS)
+        if (c2Session == null) {
+            try { c2Device?.close() } catch (_: Throwable) {}; c2Device = null
+            try { surf.release() } catch (_: Throwable) {}; th.quitSafely()
+            throw IllegalStateException("não abri a câmera $id pelo Camera2: ${erro ?: "sem resposta"}")
+        }
+        c2Surface = surf; c2Thread = th
+        camW = w; camH = hh; camLabel = want; viewKey = ""; camKey = want; sizeMode = if (m != null) size else "auto"
+        Log.i(TAG, "câmera Camera2 $id ${w}x$hh aberta")
+    }
+
+    private fun closeC2() {
+        try { c2Session?.close() } catch (_: Throwable) {}; c2Session = null
+        try { c2Device?.close() } catch (_: Throwable) {}; c2Device = null
+        try { c2Surface?.release() } catch (_: Throwable) {}; c2Surface = null
+        try { c2Thread?.quitSafely() } catch (_: Throwable) {}; c2Thread = null
+    }
+
     private fun closeAvm() {
+        closeC2()
         val eraGeely = bdSurface != null
         try { bdSurface?.release() } catch (_: Throwable) {}
         bdSurface = null

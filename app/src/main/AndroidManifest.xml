@@ -87,6 +87,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- v232: dada 1x pelo cabo (pm grant); o app liga o próprio guardião sem shell (como o JConfig) -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- v232: serviços de carro da DesaySV (Chery/Jaecoo/Omoda) -->
+    <uses-permission android:name="ivi.vds.permission.SERVICE" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <!-- Android 10 ou anterior: gravar OBB/data direto em Android/obb e Android/data (e Download no 9-). No 11+ não é usada. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
