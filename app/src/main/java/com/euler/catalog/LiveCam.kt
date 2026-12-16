@@ -49,6 +49,8 @@ object LiveCam {
     // Visões do 360. Na faixa de 4 câmeras (ex.: 5120x960) a ordem, da esquerda p/ direita, é
     // ré | esquerda | direita | frente (mesma do Overdrive). Em câmera 2x2: frente TL, direita TR, ré BL, esquerda BR.
     private val STRIP_OFF = mapOf("v:front" to 0.75f, "v:right" to 0.5f, "v:rear" to 0.0f, "v:left" to 0.25f)
+    // v231: no Geely (quadro "dvr" 1920×800) a ordem é outra — conferido no carro: frente ↖, ré ↗, esquerda ↙, direita ↘.
+    private val GRID_Q_GEELY = mapOf("v:front" to intArrayOf(0, 0), "v:rear" to intArrayOf(1, 0), "v:left" to intArrayOf(0, 1), "v:right" to intArrayOf(1, 1))
     private val GRID_Q = mapOf("v:front" to intArrayOf(0, 0), "v:right" to intArrayOf(1, 0), "v:rear" to intArrayOf(0, 1), "v:left" to intArrayOf(1, 1))
     private const val TILE_MAX_W = 960
     private const val GRID360_W = 1920   // 360: as 4 câmeras lado a lado em 1920 de largura (o celular monta a grade 2x2)
@@ -571,7 +573,7 @@ object LiveCam {
             val cw = fw / 4
             intArrayOf((fw * off).toInt().coerceIn(0, fw - cw), 0, cw, fh)
         } else {
-            val q = GRID_Q[key] ?: return null
+            val q = (if (camLabel == "g:dvr") GRID_Q_GEELY else GRID_Q)[key] ?: return null
             intArrayOf(q[0] * fw / 2, q[1] * fh / 2, fw / 2, fh / 2)
         }
     }
