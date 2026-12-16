@@ -171,7 +171,7 @@ class MonitorService : Service() {
     private fun aplicaGravacao() {
         try {
             val on = Store.recOn(applicationContext)
-            if (on && !RecCam.isRunning()) RecordingService.ligar(applicationContext)
+            if (on && !RecCam.isRunning() && !LiveCam.geelyEmUso()) RecordingService.ligar(applicationContext)
             else if (!on && RecCam.isRunning()) RecordingService.desligar(applicationContext)
         } catch (_: Throwable) {}
     }

@@ -73,6 +73,17 @@ object Telemetry5 {
     private const val GEELY_RANGE = 0x11400308     // autonomia km
     private const val GEELY_12V = 0x21408006       // 12 V (int, escala variável)
 
+    private const val GEELY_KWH_CAP = 39.4
+    private fun kwhGeely(ctx: Context, soc: Double, carregando: Boolean): Double? {
+        if (soc < 0) return null
+        val p = ctx.getSharedPreferences("geely_kwh", Context.MODE_PRIVATE)
+        var acc = p.getFloat("acc", 0f).toDouble()
+        val ult = p.getFloat("soc", -1f).toDouble()
+        if (ult >= 0 && soc < ult && !carregando && ult - soc < 20) acc += (ult - soc) / 100.0 * GEELY_KWH_CAP
+        p.edit().putFloat("acc", acc.toFloat()).putFloat("soc", soc.toFloat()).apply()
+        return Math.round(acc * 10) / 10.0
+    }
+
     fun read(ctx: Context): JSONObject? {
         val m = manager(ctx) ?: return null
         val id = resolveIds()
@@ -117,6 +128,9 @@ object Telemetry5 {
         id["IGNITION_STATE"]?.let { ler(m, it) }?.let { if (it in 0.0..5.0) o.put("acc", if (it >= 3.0) 1 else 0) }
         // v181: CARREGANDO — taxa de carga instantânea > 0 = carregando (confiável na android.car).
         id["EV_BATTERY_INSTANTANEOUS_CHARGE_RATE"]?.let { ler(m, it) }?.let { if (it > 0.05) o.put("chg", 1) else o.put("chg", 0) }
+        // v231: Geely não informa energia gasta → "kwh" acumulado pelas QUEDAS do SOC × capacidade (EX2: 39,4 kWh).
+        // Subida de SOC (carga) não soma. É o mesmo campo que os BYD mandam, então trip e percursos já usam.
+        if (geely) try { kwhGeely(ctx, o.optDouble("soc", -1.0), o.optInt("chg", 0) == 1)?.let { o.put("kwh", it) } } catch (_: Throwable) {}
         // SOH continua pelo shell (igual ao SentryEV), já guardado em cache
         try { Soh.cache(ctx)?.let { o.put("soh", it) } } catch (_: Throwable) {}
         // sem carga = não vale a pena; deixa o caminho antigo tentar

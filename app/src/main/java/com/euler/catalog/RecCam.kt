@@ -59,8 +59,8 @@ object RecCam {
     private const val KEYFRAME_S = 2
     private const val TILE_W = 720
     private const val TILE_H = 576
-    private const val OUT_W = TILE_W * 2
-    private const val OUT_H = TILE_H * 2
+    private const val OUT_W0 = TILE_W * 2
+    private const val OUT_H0 = TILE_H * 2
     private const val MARGIN_BYTES = 500L * 1024 * 1024
     private const val TEMP_PAUSE = 90
     private const val TEMP_RESUME = 85
@@ -84,6 +84,11 @@ object RecCam {
     /** Um retângulo do 2x2: de qual fonte, qual fatia horizontal [u0,u1], em qual quadrante. */
     private data class Quad(val fonte: Int, val u0: Float, val u1: Float, val slot: Slot)
 
+    // v231: Geely grava o quadro "dvr" do bdstar (1920×800, as 4 câmeras num 2×2) — como o Centinela.
+    private var OUT_W = OUT_W0
+    private var OUT_H = OUT_H0
+    @Volatile private var geelyDvr = false
+    private var geelySurf: Surface? = null
     @Volatile private var running = false
     @Volatile private var solo = false   // 1 câmera só → tela cheia (sem 2x2 com quadrantes pretos)
     @Volatile private var soloDirect = false // 1 câmera alimentando DIRETO o input surface do encoder (sem GL)
@@ -127,6 +132,7 @@ object RecCam {
     private var bitrate = 0
 
     fun isRunning() = running
+    fun gravandoGeely() = running && geelyDvr
 
     /** Status compacto para o painel do cliente (rec_get). */
     fun statusJson(ctx: Context): String {
@@ -239,6 +245,16 @@ object RecCam {
 
     private fun descobrirFontes() {
         fontes.clear(); quads.clear(); solo = false; soloDirect = false; soloAvm = null
+        geelyDvr = false; OUT_W = OUT_W0; OUT_H = OUT_H0
+        val c0 = appCtx
+        if (c0 != null && Store.isGeely(c0) && BdstarEvs.isAvailable()) {
+            if (LiveCam.geelyEmUso()) throw IllegalStateException("câmera aberta no app do cliente — a gravação volta quando fechar")
+            geelyDvr = true; OUT_W = 1920; OUT_H = 800
+            modoFonte = "Geely dvr 1920x800 (4 câmeras)"
+            fontes.add(Fonte("g:dvr", -1))
+            quads.add(Quad(0, 0f, 1f, SLOTS[0])); solo = true
+            return
+        }
         val cls = bydClass("android.hardware.AVMCamera") ?: throw IllegalStateException("este carro não tem a câmera da BYD (AVMCamera)")
         avmCls = cls
         val pano = PANO_ORDER.firstOrNull { cameraId(it) >= 0 }
@@ -270,6 +286,14 @@ object RecCam {
     }
 
     private fun ligarFontes() {
+        if (geelyDvr) {
+            val f = fontes[0]; val st = f.st ?: throw IllegalStateException("sem textura")
+            f.w = 1920; f.h = 800; st.setDefaultBufferSize(f.w, f.h)
+            val surf = Surface(st)
+            if (!BdstarEvs.attach(surf, "dvr", "avm")) { try { surf.release() } catch (_: Throwable) {}; throw IllegalStateException("bdstar não aceitou o quadro dvr") }
+            geelySurf = surf
+            return
+        }
         val cls = avmCls ?: throw IllegalStateException("sem classe AVMCamera")
         var abertas = 0
         for (f in fontes) {
@@ -356,6 +380,8 @@ object RecCam {
     }
 
     private fun desligarFontes() {
+        try { geelySurf?.release() } catch (_: Throwable) {}
+        geelySurf = null
         for (f in fontes) {
             val o = f.avm ?: continue
             try { f.st?.let { st -> o.javaClass.methods.firstOrNull { it.name == "rmTexture" && it.parameterTypes.size == 2 }?.invoke(o, st, 0) } } catch (_: Throwable) {}

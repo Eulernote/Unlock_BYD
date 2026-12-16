@@ -624,8 +624,13 @@ object LiveCam {
      * Envolve a MESMA SurfaceTexture do WebRTC numa Surface e anexa pelo BdstarEvs — daí os quadros
      * seguem pro painel igual ao BYD, só trocando a fonte. want: "g:avm/rvc/left/right".
      */
+    /** v231: a câmera ao vivo do Geely está anexada ao quadro dvr (a gravação espera ela fechar). */
+    fun geelyEmUso(): Boolean = bdSurface != null
+
     private fun openBdstar(want: String, size: String) {
         val h = helper ?: throw IllegalStateException("pipeline")
+        // v231: o quadro dvr só tem um dono. Se a gravação estiver com ele, pausa a gravação (volta ao fechar).
+        try { if (RecCam.gravandoGeely()) { RecCam.stop(); appCtx?.let { RecordingService.desligar(it) }; CrashReport.mark("câmera: gravação pausada (ao vivo)") } } catch (_: Throwable) {}
         // v229: só "rvc" (ré) e "dvr" (2×2 das 4 câmeras, 1920×800). O "avm" era a 360 DA TELA do carro:
         // anexar nele fazia a 360 piscar e travava a câmera até reiniciar.
         val cam = if (want == "g:rvc") "rvc" else "avm"
@@ -634,13 +639,16 @@ object LiveCam {
         val m = if (prev == "dvr") null else Regex("^(\\d+)x(\\d+)$").find(size)   // dvr tem tamanho fixo
         if (m != null) { w = m.groupValues[1].toInt(); hh = m.groupValues[2].toInt() }
         // Libera a Surface anterior (troca de câmera) e monta a nova sobre a SurfaceTexture do WebRTC.
-        try { bdSurface?.release() } catch (_: Throwable) {}
+        // v231: anexa a Surface nova ANTES de soltar a antiga (o motor nunca fica com uma Surface morta).
+        val velha = bdSurface
         h.setTextureSize(w, hh)
         val st: SurfaceTexture = h.surfaceTexture
         st.setDefaultBufferSize(w, hh)
         val surf = android.view.Surface(st)
         bdSurface = surf
-        if (!BdstarEvs.attach(surf, prev, cam)) throw IllegalStateException("bdstar.render.engine não aceitou a câmera '$cam'")
+        val okAttach = BdstarEvs.attach(surf, prev, cam)
+        try { velha?.release() } catch (_: Throwable) {}
+        if (!okAttach) throw IllegalStateException("bdstar.render.engine não aceitou a câmera '$cam'")
         camW = w; camH = hh; camLabel = want; viewKey = ""; camKey = want; sizeMode = if (m != null) size else "auto"
         Log.i(TAG, "câmera Geely $cam/$prev ${w}x$hh (bdstar) aberta")
     }
@@ -687,8 +695,11 @@ object LiveCam {
     }
 
     private fun closeAvm() {
+        val eraGeely = bdSurface != null
         try { bdSurface?.release() } catch (_: Throwable) {}
         bdSurface = null
+        // v231: devolve o quadro dvr para a gravação, se o cliente deixou a gravação ligada.
+        if (eraGeely) appCtx?.let { c -> main.postDelayed({ try { if (Store.recOn(c) && !RecCam.isRunning() && bdSurface == null) RecordingService.ligar(c) } catch (_: Throwable) {} }, 2000) }
         val o = avm ?: return
         avm = null
         val c = o.javaClass
