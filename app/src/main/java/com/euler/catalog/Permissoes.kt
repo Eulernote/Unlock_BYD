@@ -210,6 +210,9 @@ object Permissoes {
         return Relatorio(txt, faltas, shellOk)
     }
 
+    /** v242: o shell respondeu na última aplicarUm (aí NUNCA se abre tela de ajuste — só relata). */
+    @Volatile var ultimoShellOk = false
+
     /** Depois de instalar um app: comuns pelo DO + especiais pelo shell. Devolve o que ainda falta. */
     fun aplicarUm(ctx: Context, pkg: String): List<String> {
         val app = ctx.applicationContext
@@ -217,7 +220,8 @@ object Permissoes {
         politicaAuto(app)
         concederPerigosas(app, pi)
         var f = especiaisFaltando(app, pi)
-        if (f.isNotEmpty() && liberarPeloShell(app, mapOf(pkg to f))) f = especiaisFaltando(app, pi)
+        ultimoShellOk = false
+        if (f.isNotEmpty() && liberarPeloShell(app, mapOf(pkg to f))) { ultimoShellOk = true; f = especiaisFaltando(app, pi) }
         // v242: o que o app não consegue ler é conferido pelo shell; sem shell, conta como faltando (abre a tela de ajuste)
         if (f.any { it.startsWith("?") }) f = conferirPeloShell(app, mapOf(pkg to f))?.get(pkg) ?: f.map { it.removePrefix("?") }
         return f

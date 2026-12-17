@@ -2007,6 +2007,11 @@ class MainActivity : Activity() {
         val falta = try { Permissoes.aplicarUm(applicationContext, pkg) } catch (_: Throwable) { emptyList() }
         if (falta.isEmpty()) return
         val lbl = try { packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString() } catch (_: Throwable) { pkg }
+        // v242: carro COM shell (BYD simples/Google/Geely) nunca abre tela de confirmação — só relata ao painel.
+        if (Permissoes.ultimoShellOk) {
+            try { CrashReport.send(applicationContext, "info", "PERMISSÃO ESPECIAL recusada pelo sistema após instalar $lbl ($pkg): ${falta.joinToString(", ") { Permissoes.nome(it) }} — o shell liberou mas não colou (sem tela de confirmação).") } catch (_: Throwable) {}
+            return
+        }
         try { CrashReport.send(applicationContext, "info", "PERMISSÃO ESPECIAL FALTANDO após instalar $lbl ($pkg): ${falta.joinToString(", ") { Permissoes.nome(it) }} — carro sem shell (ADB local). Ligar no carro ou configurar o shell pelo cabo.") } catch (_: Throwable) {}
         runOnUiThread {
             val abriu = Permissoes.abrirAjuste(this, pkg, falta.first())
