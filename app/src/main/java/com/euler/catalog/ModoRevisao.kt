@@ -93,6 +93,10 @@ object ModoRevisao {
 
     fun entrar(ctx: Context): String {
         val app = ctx.applicationContext
+        // v239: no Chery/Jetour (DesaySV, sem shell) esconder um app apaga as permissões especiais dele
+        // (instalar apps, todos os arquivos, sobrepor) e não há como devolvê-las sem o cabo. Bloqueado até ter outro jeito.
+        if (DesayBus.isDesay())
+            return "modo revisão ainda não disponível neste carro (esconder os apps apagaria as permissões deles)"
         if (!dpm(app).isDeviceOwnerApp(app.packageName)) {
             if (Store.isGoogle(app)) return entrarGoogle(app)   // Google não aceita DO → esconde por pm disable-user
             return "sem Device Owner — não dá para esconder os apps neste carro"

@@ -243,37 +243,26 @@ class NavFloaterService : android.app.Service() {
     }
 
     /**
-     * v238: fecha de verdade sem ADB (Chery): volta pra Home e, como Device Owner, esconde e devolve na hora
-     * cada app de terceiros que foi aberto desde o último "fechar tudo" — esconder um app faz o sistema
-     * encerrá-lo (como um "forçar parada"); ele volta visível em seguida, com os dados intactos.
+     * v239: fecha sem ADB (Chery): volta pra Home e encerra em segundo plano os apps de terceiros abertos.
+     * NÃO usa mais "esconder e devolver" (v238): esconder um app faz o Android apagar as permissões
+     * especiais dele (instalar apps, todos os arquivos, sobrepor) — e sem shell no Chery não dá para devolver.
      */
     private fun fecharComoDono() {
         acaoHome()
         Thread {
-            try { Thread.sleep(600) } catch (_: Throwable) {}
-            val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
-            val ad = android.content.ComponentName(this, CatalogAdminReceiver::class.java)
-            val dono = try { dpm.isDeviceOwnerApp(packageName) } catch (_: Throwable) { false }
-            // nunca mexe em teclados (esconder um teclado faria o carro perder o teclado escolhido)
+            try { Thread.sleep(700) } catch (_: Throwable) {}
             val teclados = try { (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).inputMethodList.map { it.packageName }.toSet() } catch (_: Throwable) { emptySet<String>() }
             val lista = synchronized(AutostartService.abertos) { AutostartService.abertos.toList() }.filter { it != packageName && it !in teclados }
             val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-            var n = 0
-            for (p in lista) {
-                if (dono) {
-                    try {
-                        if (dpm.setApplicationHidden(ad, p, true)) { Thread.sleep(250); n++ }
-                    } catch (_: Throwable) {}
-                    // devolve SEMPRE, mesmo se algo falhou acima
-                    for (t in 1..3) try { if (!dpm.isApplicationHidden(ad, p) || dpm.setApplicationHidden(ad, p, false)) break } catch (_: Throwable) { Thread.sleep(200) }
-                }
-                try { am.killBackgroundProcesses(p) } catch (_: Throwable) {}
+            for (rodada in 1..2) {   // 2 rodadas: o app que acabou de sair da frente demora um pouco a virar 2º plano
+                for (p in lista) try { am.killBackgroundProcesses(p) } catch (_: Throwable) {}
+                try { Thread.sleep(800) } catch (_: Throwable) {}
             }
             AutostartService.abertos.clear()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                try { android.widget.Toast.makeText(applicationContext, if (n > 0) "Fechei $n app(s)" else "Nenhum app aberto para fechar", android.widget.Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
+                try { android.widget.Toast.makeText(applicationContext, if (lista.isNotEmpty()) "Fechei ${lista.size} app(s)" else "Nenhum app aberto para fechar", android.widget.Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
             }
-            try { CrashReport.teste(applicationContext, "Botão flutuante: fechar tudo", true, "dono=$dono · fechados=$n · lista=${lista.joinToString(",")}") } catch (_: Throwable) {}
+            try { CrashReport.teste(applicationContext, "Botão flutuante: fechar tudo", true, "encerrados em 2º plano: ${lista.joinToString(",")}") } catch (_: Throwable) {}
         }.start()
     }
 
