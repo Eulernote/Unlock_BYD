@@ -285,10 +285,11 @@ object DesayBus {
         else { escrever(ctx, M_VR, 123, if (abrir) 11 else 1); "ok" }
     } catch (t: Throwable) { "ERRO ${t.javaClass.simpleName}: ${t.message}" }
 
-    /** Cortina do teto: VR 124 = 5 abre, 6 fecha (jconfig-carbus; testando no Jetour T2). */
+    /** Cortina do teto: no Jetour T2 o VR 124 = 6 ABRE (ao contrário do jconfig-carbus); o 5 fechou só ~10% e
+     *  parou — o comando de fechar ainda está sendo descoberto (estado em CAR_SETTING 10). */
     fun cortina(ctx: Context, abrir: Boolean): String = try {
         if (tetoAberto(ctx) == null) "ERRO este carro não tem teto solar"
-        else { escrever(ctx, M_VR, 124, if (abrir) 5 else 6); "ok" }
+        else { escrever(ctx, M_VR, 124, if (abrir) 6 else 5); "ok" }
     } catch (t: Throwable) { "ERRO ${t.javaClass.simpleName}: ${t.message}" }
 
     fun texto(v: IntArray?): String = when {

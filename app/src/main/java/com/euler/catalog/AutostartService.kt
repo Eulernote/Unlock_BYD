@@ -124,6 +124,10 @@ class AutostartService : AccessibilityService() {
         // joga para janela para ele não travar com o carro em movimento. Roda mesmo fora do fluxo de
         // início automático (por isso vem antes do 'armed').
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // v239: some com os botões flutuantes enquanto o instalador de apps estiver na frente (senão o
+            // "Instalar" não aceita o toque). Teclado/barra/toast do sistema não contam como troca de tela.
+            if (pkg.contains("packageinstaller")) NavFloaterService.instaladorNaFrente(true)
+            else if (!pkg.startsWith("com.android.systemui") && event.className?.toString()?.contains("Toast") != true) NavFloaterService.instaladorNaFrente(false)
             // v200: guarda o último app DE VERDADE em primeiro plano (não-sistema, não o nosso) — o cluster
             // usa isso no Google, onde o parse do dumpsys erra quando o app abre em freeform.
             if (pkg != applicationContext.packageName && !pkg.startsWith("com.android.systemui")

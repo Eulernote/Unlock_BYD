@@ -40,6 +40,7 @@ class NavFloaterService : android.app.Service() {
     override fun onCreate() {
         super.onCreate()
         wm = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        inst = this
         startForegroundSafe()
     }
 
@@ -51,10 +52,15 @@ class NavFloaterService : android.app.Service() {
 
     private fun pill(txt: String, onClick: () -> Unit): TextView {
         val b = TextView(this)
-        b.text = txt; b.textSize = 20f; b.setTextColor(Color.WHITE)
+        // v239: tamanho e cor personalizáveis (Configurações do carro → Botões flutuantes)
+        val s = Store.navTam(this) / 100f
+        val cor = Store.navCor(this)
+        // texto escuro em fundo claro, branco em fundo escuro
+        val claro = (Color.red(cor) * 299 + Color.green(cor) * 587 + Color.blue(cor) * 114) / 1000 > 160 && Color.alpha(cor) > 120
+        b.text = txt; b.textSize = 20f * s; b.setTextColor(if (claro) Color.parseColor("#111111") else Color.WHITE)
         b.gravity = Gravity.CENTER
-        val pad = dp(10); b.setPadding(pad + dp(4), pad, pad + dp(4), pad)
-        val bg = GradientDrawable(); bg.setColor(Color.parseColor("#CC1C2430")); bg.cornerRadius = dp(14).toFloat()
+        val pad = (dp(10) * s).toInt(); val padH = (dp(14) * s).toInt(); b.setPadding(padH, pad, padH, pad)
+        val bg = GradientDrawable(); bg.setColor(cor); bg.cornerRadius = dp(14) * s
         b.background = bg
         wireTouch(b, onClick)   // toque = clique; pressionar e segurar = arrastar a barra toda
         return b
@@ -132,7 +138,7 @@ class NavFloaterService : android.app.Service() {
         p.x = Store.navFloaterX(this); p.y = Store.navFloaterY(this)
         lp = p
         // O arrastar é tratado em cada botão (wireTouch): pressionar e segurar move a barra.
-        try { wm.addView(row, p); bar = row } catch (_: Throwable) { stopSelf() }
+        try { wm.addView(row, p); bar = row; if (ocultoPeloInstalador) row.visibility = View.GONE } catch (_: Throwable) { stopSelf() }
     }
 
     private fun acao(action: Int) {
@@ -306,7 +312,7 @@ class NavFloaterService : android.app.Service() {
         try { wm.removeView(b) } catch (_: Throwable) {}
     }
 
-    override fun onDestroy() { remover(); super.onDestroy() }
+    override fun onDestroy() { if (inst === this) inst = null; remover(); super.onDestroy() }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
@@ -325,6 +331,19 @@ class NavFloaterService : android.app.Service() {
     }
 
     companion object {
+        @Volatile private var inst: NavFloaterService? = null
+        @Volatile private var ocultoPeloInstalador = false
+        /**
+         * v239: o instalador do Android ignora o toque em "Instalar" quando há uma janela flutuante por cima
+         * (proteção contra clique disfarçado) — só o "Cancelar" funcionava. Some com a barra enquanto o
+         * instalador estiver na frente e volta depois.
+         */
+        fun instaladorNaFrente(sim: Boolean) {
+            if (sim == ocultoPeloInstalador) return
+            ocultoPeloInstalador = sim
+            val s = inst ?: return
+            android.os.Handler(android.os.Looper.getMainLooper()).post { try { s.bar?.visibility = if (sim) View.GONE else View.VISIBLE } catch (_: Throwable) {} }
+        }
         fun aplicar(ctx: Context) {
             val i = Intent(ctx, NavFloaterService::class.java)
             if (Store.navFloater(ctx)) { try { if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i) } catch (_: Throwable) {} }

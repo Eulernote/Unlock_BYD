@@ -360,20 +360,24 @@ object CheryScan {
                     DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(18000)
                     r.l("     passo 0 — o vidro do teto estava aberto: fechar (123=1), 18 s: ${pos()}")
                 }
-                DesayBus.escrever(app, DesayBus.M_VR, 124, 6); SystemClock.sleep(15000)
-                r.l("     passo 1 — FECHAR CORTINA (124=6), 15 s: ${pos()}")
-                DesayBus.escrever(app, DesayBus.M_VR, 124, 5); SystemClock.sleep(15000)
-                r.l("     passo 2 — ABRIR CORTINA (124=5), 15 s: ${pos()}")
-                DesayBus.escrever(app, DesayBus.M_VR, 124, 6); SystemClock.sleep(15000)
-                r.l("     passo 3 — FECHAR CORTINA (124=6), 15 s: ${pos()}")
+                // v239: no Jetour T2 o 124=6 ABRE a cortina e o 5 fechou só ~10%. Procura o comando de FECHAR:
+                // abre (6) e tenta 5 (com mais tempo), 1, 2, 3, 4, 7 e 8, um de cada vez.
+                DesayBus.escrever(app, DesayBus.M_VR, 124, 6); SystemClock.sleep(20000)
+                r.l("     passo 1 — ABRIR CORTINA (124=6), 20 s: ${pos()}")
+                for (v in listOf(5, 1, 2, 3, 4, 7, 8)) {
+                    DesayBus.escrever(app, DesayBus.M_VR, 124, v); SystemClock.sleep(if (v == 5) 30000 else 20000)
+                    r.l("     tentativa de FECHAR CORTINA: 124=$v (${if (v == 5) 30 else 20} s): ${pos()}  ← anote se a cortina fechou")
+                }
+                // também pelo item 10 do CAR_SETTING (estado da cortina): 1 era o valor com ela fechada
+                DesayBus.escrever(app, DesayBus.M_CAR_SETTING, 10, 1); SystemClock.sleep(20000)
+                r.l("     tentativa de FECHAR CORTINA: CS10=1 (20 s): ${pos()}  ← anote se a cortina fechou")
                 DesayBus.escrever(app, DesayBus.M_VR, 123, 11); SystemClock.sleep(18000)
                 r.l("     passo 4 — ABRIR VIDRO DO TETO (123=11), 18 s: ${pos()}")
                 DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(18000)
                 r.l("     passo 5 — FECHAR VIDRO DO TETO (123=1), 18 s: ${pos()}")
                 // garantia: vidro fechado e cortina fechada no fim
                 if (DesayBus.tetoAberto(app) == true) { DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(18000) }
-                DesayBus.escrever(app, DesayBus.M_VR, 124, 6); SystemClock.sleep(12000)
-                r.l("     fim (vidro e cortina mandados fechar): ${pos()}")
+                r.l("     fim (vidro do teto mandado fechar): ${pos()}")
             }
         } catch (t: Throwable) { r.l("  Teto solar: ${err(t)}") }
         // v238: TEMPERATURA (escreve no 76) e VELOCIDADE DO AR (escreve no 77) — jconfig-carbus; lê de volta 10 e 12.

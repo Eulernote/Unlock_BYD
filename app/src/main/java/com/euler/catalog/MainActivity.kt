@@ -2057,6 +2057,50 @@ class MainActivity : Activity() {
             bClose.setOnClickListener { Store.setNavModo(this, "close"); NavFloaterService.aplicar(this); showCarSettings() }
             c1.addView(bClose)
             c1.addView(tv("\"Fechar tudo\" encerra todos os apps abertos de uma vez.", 11.5f, MUTED).apply { setPadding(0, dp(10), 0, 0) })
+
+            // v239: tamanho e cor (RGB + transparência) dos botões flutuantes
+            fun linhaSlider(titulo: String, min: Int, max: Int, atual: Int, fmt: (Int) -> String, mudou: (Int) -> Unit, soltou: (Int) -> Unit) {
+                val row = LinearLayout(this); row.orientation = LinearLayout.HORIZONTAL
+                row.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(12) }
+                val l = tv(titulo, 12f, MUTED, true); l.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                val v = tv(fmt(atual), 13f, GREEN, true)
+                row.addView(l); row.addView(v); c1.addView(row)
+                val sb = android.widget.SeekBar(this); sb.max = max - min; sb.progress = atual - min
+                sb.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+                sb.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: android.widget.SeekBar?, p: Int, fromUser: Boolean) { v.text = fmt(p + min); if (fromUser) mudou(p + min) }
+                    override fun onStartTrackingTouch(s: android.widget.SeekBar?) {}
+                    override fun onStopTrackingTouch(s: android.widget.SeekBar?) { soltou(s!!.progress + min) }
+                })
+                c1.addView(sb)
+            }
+            c1.addView(tv("Aparência", 12f, MUTED, true).apply { setPadding(0, dp(18), 0, 0) })
+            val amostra = TextView(this).apply {
+                text = "◀   ⌂   ✕"; textSize = 18f; gravity = android.view.Gravity.CENTER
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+            }
+            fun pintar() {
+                val cor = Store.navCor(this)
+                val claro = (android.graphics.Color.red(cor) * 299 + android.graphics.Color.green(cor) * 587 + android.graphics.Color.blue(cor) * 114) / 1000 > 160 && android.graphics.Color.alpha(cor) > 120
+                amostra.setTextColor(if (claro) android.graphics.Color.parseColor("#111111") else android.graphics.Color.WHITE)
+                amostra.background = android.graphics.drawable.GradientDrawable().apply { setColor(cor); cornerRadius = dp(14).toFloat() }
+                amostra.textSize = 18f * Store.navTam(this) / 100f
+            }
+            c1.addView(amostra); pintar()
+            val aplicarBarra = { _: Int -> NavFloaterService.aplicar(this) }
+            linhaSlider("Tamanho", 60, 180, Store.navTam(this), { "$it%" }, { Store.setNavTam(this, it); pintar() }, aplicarBarra)
+            val c0 = Store.navCor(this)
+            fun mudaCor(a: Int = android.graphics.Color.alpha(Store.navCor(this)), r: Int = android.graphics.Color.red(Store.navCor(this)), g: Int = android.graphics.Color.green(Store.navCor(this)), b: Int = android.graphics.Color.blue(Store.navCor(this))) {
+                Store.setNavCor(this, android.graphics.Color.argb(a, r, g, b)); pintar()
+            }
+            linhaSlider("Vermelho (R)", 0, 255, android.graphics.Color.red(c0), { "$it" }, { mudaCor(r = it) }, aplicarBarra)
+            linhaSlider("Verde (G)", 0, 255, android.graphics.Color.green(c0), { "$it" }, { mudaCor(g = it) }, aplicarBarra)
+            linhaSlider("Azul (B)", 0, 255, android.graphics.Color.blue(c0), { "$it" }, { mudaCor(b = it) }, aplicarBarra)
+            linhaSlider("Opacidade", 20, 100, android.graphics.Color.alpha(c0) * 100 / 255, { "$it%" }, { mudaCor(a = it * 255 / 100) }, aplicarBarra)
+            val padrao = botao("Voltar ao padrão", false).apply { (layoutParams as LinearLayout.LayoutParams).topMargin = dp(12) }
+            padrao.setOnClickListener { Store.setNavTam(this, 100); Store.setNavCor(this, 0xCC1C2430.toInt()); NavFloaterService.aplicar(this); showCarSettings() }
+            c1.addView(padrao)
         }
         container.addView(c1)
 

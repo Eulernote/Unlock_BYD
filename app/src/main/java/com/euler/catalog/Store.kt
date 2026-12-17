@@ -261,6 +261,11 @@ object Store {
     /** Conjunto de botões: "nav" (voltar+home+multitarefas) ou "close" (fechar apps abertos). */
     fun navModo(ctx: Context): String = prefs(ctx).getString("nav_modo", "nav") ?: "nav"
     fun setNavModo(ctx: Context, m: String) { prefs(ctx).edit().putString("nav_modo", m).apply() }
+    /** v239: tamanho dos botões flutuantes em % (60..180) e cor de fundo (ARGB). */
+    fun navTam(ctx: Context): Int = prefs(ctx).getInt("nav_tam", 100).coerceIn(60, 180)
+    fun setNavTam(ctx: Context, v: Int) { prefs(ctx).edit().putInt("nav_tam", v.coerceIn(60, 180)).apply() }
+    fun navCor(ctx: Context): Int = prefs(ctx).getInt("nav_cor", 0xCC1C2430.toInt())
+    fun setNavCor(ctx: Context, v: Int) { prefs(ctx).edit().putInt("nav_cor", v).apply() }
 
     /** Pede ao servidor permissão pra remover o Device Owner. true se autorizado (uso único). */
     fun requestRemoval(ctx: Context): Boolean {
