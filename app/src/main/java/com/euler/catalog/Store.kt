@@ -152,6 +152,11 @@ object Store {
     fun sentSens(ctx: Context): Int = prefs(ctx).getInt("sent_sens", 1)
     fun setSentSens(ctx: Context, n: Int) { prefs(ctx).edit().putInt("sent_sens", n.coerceIn(0, 2)).apply() }
     fun setRecOn(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("rec_on", on).apply() }
+    // v244: áudio da cabine nas gravações (padrão ligado) e duração de cada clipe (1 a 10 min, padrão 1)
+    fun recAudio(ctx: Context): Boolean = prefs(ctx).getBoolean("rec_audio", true)
+    fun setRecAudio(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("rec_audio", on).apply() }
+    fun recSegMin(ctx: Context): Int = prefs(ctx).getInt("rec_seg", 1).coerceIn(1, 10)
+    fun setRecSegMin(ctx: Context, n: Int) { prefs(ctx).edit().putInt("rec_seg", n.coerceIn(1, 10)).apply() }
     fun getTries(ctx: Context, pkg: String, build: Int): Int = prefs(ctx).getInt("t_${pkg}_$build", 0)
     fun setTries(ctx: Context, pkg: String, build: Int, n: Int) { prefs(ctx).edit().putInt("t_${pkg}_$build", n).apply() }
 

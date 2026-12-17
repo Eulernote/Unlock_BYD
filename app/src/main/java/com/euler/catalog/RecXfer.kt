@@ -82,6 +82,30 @@ object RecXfer {
         }.start()
     }
 
+    /** v244: pedaço [off, off+len) de um clipe, para o painel TOCAR enquanto chega (streaming pelo servidor)
+     *  e para o download em segundo plano. Responde recpart {rid, off, size, d(base64)}. Até 512 KB por pedido. */
+    private val pool = java.util.concurrent.Executors.newFixedThreadPool(3)
+    fun range(ctx: Context, v: String, rel: String, rid: String, off: Long, len: Int, send: (JSONObject) -> Unit) {
+        pool.execute {
+            try {
+                val (root, r2) = raiz(ctx, rel)
+                val f = File(root, r2)
+                if (!f.canonicalPath.startsWith(root.canonicalPath + File.separator) || !f.isFile || !f.name.endsWith(".mp4")) {
+                    send(JSONObject().put("t", "recpart").put("v", v).put("rid", rid).put("err", "arquivo não encontrado")); return@execute
+                }
+                val total = f.length()
+                val o = off.coerceIn(0L, total)
+                val n = minOf(len.coerceIn(1, 512 * 1024).toLong(), total - o).toInt()
+                val buf = ByteArray(n.coerceAtLeast(0))
+                java.io.RandomAccessFile(f, "r").use { raf -> raf.seek(o); var lido = 0; while (lido < n) { val r = raf.read(buf, lido, n - lido); if (r <= 0) break; lido += r } }
+                send(JSONObject().put("t", "recpart").put("v", v).put("rid", rid).put("off", o).put("size", total)
+                    .put("name", f.name).put("d", Base64.encodeToString(buf, Base64.NO_WRAP)))
+            } catch (e: Throwable) {
+                send(JSONObject().put("t", "recpart").put("v", v).put("rid", rid).put("err", e.message ?: "erro"))
+            }
+        }
+    }
+
     fun ack(v: String, seq: Int) { senders[v]?.onAck(seq) }
     fun cancel(v: String) { senders.remove(v)?.stop() }
 

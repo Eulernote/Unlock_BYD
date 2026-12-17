@@ -573,6 +573,7 @@ class MonitorService : Service() {
                     "recfetch" -> if (v.isNotEmpty()) RecXfer.fetch(applicationContext, v, m.optString("f"), send)
                     "recack" -> if (v.isNotEmpty()) RecXfer.ack(v, m.optInt("seq", -1))
                     "recthumb" -> if (v.isNotEmpty()) RecXfer.thumb(applicationContext, v, m.optString("f"), send)
+                    "recrange" -> if (v.isNotEmpty()) RecXfer.range(applicationContext, v, m.optString("f"), m.optString("rid"), m.optLong("off", 0L), m.optInt("len", 512 * 1024), send)
                     "recstop" -> if (v.isNotEmpty()) RecXfer.cancel(v)
                     "apk_list" -> if (v.isNotEmpty()) ApkXfer.list(applicationContext, v, send)
                     "apkfetch" -> if (v.isNotEmpty()) ApkXfer.fetch(applicationContext, v, m.optString("pkg"), send)
@@ -631,6 +632,10 @@ class MonitorService : Service() {
             "sent_off" -> { Store.setSentOn(applicationContext, false); aplicaGravacao(); reply(true, "Sentinela desligado"); return }
             "sent_sens" -> { Store.setSentSens(applicationContext, n); reply(true, "Sensibilidade: " + arrayOf("baixa", "média", "alta")[Store.sentSens(applicationContext)]); return }
             "rec_q" -> { val q = when (n) { 2 -> RecCam.Qual.MAXIMA; 1 -> RecCam.Qual.ALTA; else -> RecCam.Qual.ECONOMICA }; Store.setRecQuality(applicationContext, q); reply(true, "Qualidade: ${q.label}"); return }
+            // v244: áudio da cabine e duração dos clipes (vale a partir do próximo clipe; o áudio, ao religar a gravação)
+            "rec_audio" -> { Store.setRecAudio(applicationContext, n == 1); if (RecCam.isRunning() && !RecCam.sentinela) { RecordingService.desligar(applicationContext); ui.postDelayed({ try { aplicaGravacao() } catch (_: Throwable) {} }, 3000) }
+                reply(true, if (n == 1) "Áudio ligado nas gravações" else "Áudio desligado nas gravações"); return }
+            "rec_seg" -> { Store.setRecSegMin(applicationContext, n); reply(true, "Clipes de ${Store.recSegMin(applicationContext)} min"); return }
             "rec_gb" -> { Store.setRecBudgetGb(applicationContext, n); reply(true, "Armazenamento: ${Store.recBudgetGb(applicationContext)} GB"); return }
             "car_on" -> {
                 if (Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar"); return }

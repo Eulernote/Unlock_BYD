@@ -132,6 +132,7 @@ object RecCam {
             "Quadros recebidos: $quadrosTotal" + (if (ultimoQuadroMs > 0) " (último há ${(System.currentTimeMillis() - ultimoQuadroMs) / 1000}s)" else "") + "\n" +
             "Jeito que funcionou neste carro: " + p.getInt("estagio_ok", -1).let { if (it < 0) "ainda nenhum" else nomes.getOrElse(it) { "?" } } + "\n" +
             "Última falha: " + p.getString("falha_msg", "nenhuma") + "\n" +
+            "Áudio da cabine: " + (if (Store.recAudio(ctx)) RecAudio.estado else "desligado no painel") + " · clipes de ${Store.recSegMin(ctx)} min\n" +
             "Último erro ao iniciar: " + lastError.ifEmpty { "nenhum" }
     }
     @Volatile private var solo = false   // 1 câmera só → tela cheia (sem 2x2 com quadrantes pretos)
@@ -169,7 +170,13 @@ object RecCam {
     private var segFile: File? = null   // v228: clipe aberto (para o faststart/miniatura ao fechar)
     private var muxTrack = -1
     private var muxStarted = false
+    // v244: áudio da cabine no mesmo MP4 (só no modo carro ligado)
+    private var audTrack = -1
+    private var segVidUs = -1L       // pts do 1º quadro de vídeo escrito no clipe
+    private var segVidNs = 0L        // horário (nanoTime) em que ele foi escrito
+    private var audUltUs = -1L
     private var segStartMs = 0L
+    private var segMs = SEG_MS      // v244: duração do clipe escolhida no painel (1 a 10 min)
     private var baseNs = 0L
     private var lastRenderNs = 0L
     private var budget = 0L
@@ -202,6 +209,9 @@ object RecCam {
             .put("sentSens", Store.sentSens(ctx))
             .put("sentAtivo", running && sentinela)
             .put("sentEventos", eventos)
+            .put("audio", Store.recAudio(ctx))
+            .put("audioEstado", RecAudio.estado)
+            .put("seg", Store.recSegMin(ctx))
             .toString()
     }
 
@@ -226,12 +236,9 @@ object RecCam {
         bitrate = Store.recQuality(ctx).bitrate
         budget = Store.recBudgetBytes(ctx)
         rootDir = recRoot(ctx, if (modoSentinela) "desligado" else "ligado")
-        // v242: nunca reserva mais do que o carro tem (livre + o que as gravações já ocupam), com 1 GB de folga
-        try {
-            val r = rootDir!!; val livre = android.os.StatFs(r.absolutePath).availableBytes
-            val cab = livre + dirSize(r) - 1024L * 1024L * 1024L
-            if (cab > 0 && budget > cab) budget = cab
-        } catch (_: Throwable) {}
+        // v244: áudio da cabine junto (só com o carro ligado; o sentinela continua só com imagem)
+        try { if (!modoSentinela && Store.recAudio(ctx)) RecAudio.iniciar() else RecAudio.parar() } catch (_: Throwable) {}
+        limitarAoLivre()
         clips = 0
         try { limparVazios(ctx) } catch (_: Throwable) {}
         estagio = 0; quadros = 0; quadrosTotal = 0; ultimoQuadroMs = 0
@@ -291,7 +298,7 @@ object RecCam {
                 if (temp >= TEMP_PAUSE) { status = "pausado (temperatura ${temp}°C)"; h.postDelayed(this, 5000); return }
                 if (status.startsWith("pausado") && temp > TEMP_RESUME) { h.postDelayed(this, 1000); return }
 
-                if (!sentinela && System.currentTimeMillis() - segStartMs >= SEG_MS) rotacionarSegmento()
+                if (!sentinela && System.currentTimeMillis() - segStartMs >= segMs) rotacionarSegmento()
 
                 val algumPronto = fontes.any { it.ready.get() } || (soloDirect && saidaOk)
                 if (algumPronto) { quadros++; quadrosTotal++; ultimoQuadroMs = System.currentTimeMillis() }
@@ -569,8 +576,9 @@ object RecCam {
 
     private fun abrirSegmento() {
         // relê qualidade/armazenamento a cada clipe, pra mudança do painel valer sem reiniciar
-        appCtx?.let { budget = Store.recBudgetBytes(it); bitrate = Store.recQuality(it).bitrate }
+        appCtx?.let { budget = Store.recBudgetBytes(it); bitrate = Store.recQuality(it).bitrate; segMs = Store.recSegMin(it) * 60_000L }
         val root = rootDir ?: recRoot(appCtx!!, "ligado").also { rootDir = it }
+        limitarAoLivre()
         ensureSpace(root, budget)
         val now = Date()
         val dayDir = File(root, SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)); dayDir.mkdirs()
@@ -621,7 +629,7 @@ object RecCam {
         muxer = null
         if (muxStarted) { clips++; val f = segFile; val c = appCtx; if (f != null && c != null) Mp4Fast.posProcessar(c, f) }
         segFile = null
-        muxStarted = false; muxTrack = -1
+        muxStarted = false; muxTrack = -1; audTrack = -1; segVidUs = -1L; segVidNs = 0L; audUltUs = -1L
     }
 
     private fun drenar(ate: Boolean) {
@@ -636,7 +644,15 @@ object RecCam {
                 if (sentinela) continue          // sentinela: o arquivo só nasce num evento de movimento
                 if (muxer == null) { val sf = segFile ?: break; sf.parentFile?.mkdirs(); muxer = MediaMuxer(sf.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) }
                 val m = muxer ?: break
-                muxTrack = m.addTrack(enc.outputFormat); m.start(); muxStarted = true
+                muxTrack = m.addTrack(enc.outputFormat)
+                // v244: trilha de áudio (o formato do AAC sai logo no começo; espera até 1,5 s só no 1º clipe)
+                audTrack = -1; segVidUs = -1L; segVidNs = 0L; audUltUs = -1L
+                if (appCtx?.let { Store.recAudio(it) } == true) {
+                    var w = 0
+                    while (RecAudio.formato == null && RecAudio.estado.startsWith("abrindo") && w++ < 30) try { Thread.sleep(50) } catch (_: Throwable) {}
+                    RecAudio.formato?.let { af -> audTrack = try { m.addTrack(af) } catch (_: Throwable) { -1 } }
+                }
+                m.start(); muxStarted = true
                 continue
             }
             if (idx < 0) continue
@@ -659,14 +675,47 @@ object RecCam {
             } else if (buf != null && muxStarted && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                 buf.position(info.offset); buf.limit(info.offset + info.size)
                 try { muxer?.writeSampleData(muxTrack, buf, info) } catch (_: Throwable) {}
+                if (segVidUs < 0) { segVidUs = info.presentationTimeUs; segVidNs = System.nanoTime() }
             }
             try { enc.releaseOutputBuffer(idx, false) } catch (_: Throwable) {}
             if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+        }
+        escreverAudio()
+    }
+
+    /** v242: nunca reserva mais do que o carro tem (livre + o que as gravações já ocupam), com 1 GB de folga. */
+    private fun limitarAoLivre() {
+        try {
+            val r = rootDir ?: return
+            val cab = android.os.StatFs(r.absolutePath).availableBytes + dirSize(r) - 1024L * 1024L * 1024L
+            if (cab > 0 && budget > cab) budget = cab
+        } catch (_: Throwable) {}
+    }
+
+    /** v244: passa o áudio captado para o clipe aberto, alinhado ao 1º quadro de vídeo do clipe. */
+    private fun escreverAudio() {
+        val m = muxer
+        if (sentinela || !muxStarted || audTrack < 0 || m == null || segVidUs < 0) {
+            // sem clipe aberto com áudio: descarta o que é velho demais para não acumular
+            val lim = System.nanoTime() - 3_000_000_000L
+            while (true) { val q = RecAudio.fila.peek() ?: break; if (q.ns < lim) RecAudio.fila.poll() else break }
+            return
+        }
+        val bi = MediaCodec.BufferInfo()
+        while (true) {
+            val q = RecAudio.fila.poll() ?: break
+            if (q.ns < segVidNs) continue                       // captado antes do clipe começar
+            val us = segVidUs + (q.ns - segVidNs) / 1000
+            if (us <= audUltUs) continue                        // o MP4 exige horário crescente
+            audUltUs = us
+            bi.set(0, q.dados.size, us, 0)
+            try { m.writeSampleData(audTrack, java.nio.ByteBuffer.wrap(q.dados), bi) } catch (_: Throwable) {}
         }
     }
 
     private fun pararInterno() {
         running = false
+        try { RecAudio.parar() } catch (_: Throwable) {}
         if (evAtivo) try { fecharEvento() } catch (_: Throwable) {}
         try { if (fbo != 0) { GLES20.glDeleteFramebuffers(1, intArrayOf(fbo), 0); GLES20.glDeleteTextures(1, intArrayOf(fboTex), 0) } } catch (_: Throwable) {}
         fbo = 0; fboTex = 0
