@@ -252,7 +252,7 @@ object LiveCam {
     private val statsTick = object : Runnable {
         override fun run() {
             exec.execute {
-                if (avm == null && c2Device == null && bdSurface == null) return@execute
+                if (avm == null && c2Device == null && bdSurface == null && !mosOn) return@execute
                 val n = frames.get(); val fps = (n - lastFrames) / 2; lastFrames = n
                 for ((k, peer) in peers) peerStats(k, peer, fps)
                 main.postDelayed(this, 2000)
@@ -521,7 +521,8 @@ object LiveCam {
         // de câmeras do carro, inclusive a câmera nativa da central).
         if (isGeelyCam()) return listOf("v:360", "v:front", "v:rear", "v:left", "v:right")
         // v232: Chery/DesaySV — sem AVMCamera; as câmeras vêm pelo Camera2 padrão (ids 4..7 no Jaecoo 7).
-        if (usaCamera2()) return c2Ids().map { "c2:$it" }
+        // v236: com 2 ou mais câmeras, "c2:all" = todas juntas numa grade 2x2 (montada no carro).
+        if (usaCamera2()) { val ids = c2Ids(); return (if (ids.size >= 2) listOf("c2:all") else emptyList()) + ids.map { "c2:$it" } }
         val out = ArrayList<String>(); val ids = HashSet<Int>()
         if (panoTag() != null) out.addAll(listOf("v:360", "v:front", "v:rear", "v:left", "v:right"))
         for (t in PRIORITY + arrayOf("dms", "face", "d954_h_m", "d954_h_s", "d954_l_m", "d954_l_s")) {
@@ -593,8 +594,15 @@ object LiveCam {
             applyAdapt(); return
         }
         if (usaCamera2()) {
-            val want = if (want0.startsWith("c2:")) want0 else "c2:" + (c2Ids().firstOrNull() ?: throw IllegalStateException("o carro não tem câmera (Camera2)"))
-            if (c2Device == null || camLabel != want || size != sizeMode) openC2(want, size)
+            val ids = c2Ids()
+            val want = when {
+                want0 == "c2:all" && ids.size >= 2 -> want0
+                want0.startsWith("c2:") && want0 != "c2:all" -> want0
+                ids.size >= 2 -> "c2:all"
+                else -> "c2:" + (ids.firstOrNull() ?: throw IllegalStateException("o carro não tem câmera (Camera2)"))
+            }
+            if (want == "c2:all") { if (!mosOn) openMosaico() }
+            else if (c2Device == null || camLabel != want || size != sizeMode) openC2(want, size)
             viewKey = ""; camKey = want
             applyAdapt(); return
         }
@@ -772,10 +780,169 @@ object LiveCam {
     }
 
     private fun closeC2() {
+        closeMosaico()
         try { c2Session?.close() } catch (_: Throwable) {}; c2Session = null
         try { c2Device?.close() } catch (_: Throwable) {}; c2Device = null
         try { c2Surface?.release() } catch (_: Throwable) {}; c2Surface = null
         try { c2Thread?.quitSafely() } catch (_: Throwable) {}; c2Thread = null
+    }
+
+    // ---------------- v236: todas as câmeras Camera2 juntas (grade 2x2, montada no carro) ----------------
+    // Cada câmera entrega quadros pequenos (YUV) num ImageReader; copiamos cada um no seu quarto de uma imagem
+    // I420 e mandamos essa imagem ao WebRTC 15 vezes por segundo. Câmera que não abrir fica preta (as outras seguem).
+    private class C2Tile(val id: String, val k: Int) {
+        var dev: android.hardware.camera2.CameraDevice? = null
+        var sess: android.hardware.camera2.CameraCaptureSession? = null
+        var reader: android.media.ImageReader? = null
+        var last = 0L
+    }
+    private val mosTiles = ArrayList<C2Tile>()
+    private var mosThread: android.os.HandlerThread? = null
+    private var mosH: Handler? = null
+    @Volatile private var mosOn = false
+    private var mosTW = 640; private var mosTH = 480
+    private var mosY = ByteArray(0); private var mosU = ByteArray(0); private var mosV = ByteArray(0)
+    private val mosLock = Object()
+
+    private fun yuvSizes(cm: android.hardware.camera2.CameraManager, id: String): List<android.util.Size> = try {
+        cm.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(android.graphics.ImageFormat.YUV_420_888)?.toList() ?: emptyList()
+    } catch (_: Throwable) { emptyList() }
+
+    private fun openMosaico() {
+        closeAvm()
+        val ctx = appCtx ?: throw IllegalStateException("contexto")
+        val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+        val ids = c2Ids().take(4)
+        // tamanho de cada quadrado: 640 de largura, altura pela proporção da 1ª câmera
+        val ref = yuvSizes(cm, ids.first()).filter { it.width <= 1280 }.maxByOrNull { it.width * it.height }
+        mosTW = 640; mosTH = if (ref != null && ref.width > 0) ((640L * ref.height / ref.width).toInt() / 2 * 2).coerceIn(240, 640) else 480
+        val W = mosTW * 2; val H = mosTH * 2
+        synchronized(mosLock) {
+            mosY = ByteArray(W * H) { 16.toByte() }; mosU = ByteArray(W * H / 4) { (-128).toByte() }; mosV = ByteArray(W * H / 4) { (-128).toByte() }
+        }
+        val th = android.os.HandlerThread("ubyd-c2m").also { it.start() }
+        val hd = Handler(th.looper)
+        mosThread = th; mosH = hd; mosOn = true
+        val erros = ArrayList<String>()
+        for ((k, id) in ids.withIndex()) {
+            val t = C2Tile(id, k)
+            try { abrirTile(cm, t, hd); synchronized(mosTiles) { mosTiles += t } }
+            catch (e: Throwable) { erros += "$id: ${e.message}"; fecharTile(t) }
+        }
+        if (mosTiles.isEmpty()) { closeMosaico(); throw IllegalStateException("não abri nenhuma câmera (${erros.joinToString("; ")})") }
+        if (erros.isNotEmpty()) Log.w(TAG, "mosaico: ${erros.joinToString("; ")}")
+        camW = W; camH = H; camLabel = "c2:all"; viewKey = ""; camKey = "c2:all"; sizeMode = "auto"
+        hd.post(mosTick)
+        Log.i(TAG, "mosaico Camera2 ${mosTiles.size} câmera(s) ${W}x$H")
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun abrirTile(cm: android.hardware.camera2.CameraManager, t: C2Tile, hd: Handler) {
+        val sizes = yuvSizes(cm, t.id)
+        val sz = sizes.filter { it.width >= mosTW }.minByOrNull { it.width * it.height } ?: sizes.maxByOrNull { it.width * it.height } ?: android.util.Size(1280, 720)
+        val rd = android.media.ImageReader.newInstance(sz.width, sz.height, android.graphics.ImageFormat.YUV_420_888, 3)
+        t.reader = rd
+        rd.setOnImageAvailableListener({ r ->
+            val img = try { r.acquireLatestImage() } catch (_: Throwable) { null } ?: return@setOnImageAvailableListener
+            try {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (mosOn && now - t.last >= 60) { t.last = now; copiarTile(img, t.k) }
+            } catch (e: Throwable) { Log.w(TAG, "mosaico quadro: ${e.message}") } finally { img.close() }
+        }, hd)
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var erro: String? = null
+        cm.openCamera(t.id, object : android.hardware.camera2.CameraDevice.StateCallback() {
+            override fun onOpened(d: android.hardware.camera2.CameraDevice) {
+                t.dev = d
+                try {
+                    @Suppress("DEPRECATION")
+                    d.createCaptureSession(listOf(rd.surface), object : android.hardware.camera2.CameraCaptureSession.StateCallback() {
+                        override fun onConfigured(sess: android.hardware.camera2.CameraCaptureSession) {
+                            try {
+                                val rb = d.createCaptureRequest(android.hardware.camera2.CameraDevice.TEMPLATE_PREVIEW)
+                                rb.addTarget(rd.surface)
+                                sess.setRepeatingRequest(rb.build(), null, hd)
+                                t.sess = sess
+                            } catch (e: Throwable) { erro = "pedido: ${e.message}" }
+                            latch.countDown()
+                        }
+                        override fun onConfigureFailed(sess: android.hardware.camera2.CameraCaptureSession) { erro = "sessão recusada"; latch.countDown() }
+                    }, hd)
+                } catch (e: Throwable) { erro = "sessão: ${e.message}"; latch.countDown() }
+            }
+            override fun onDisconnected(d: android.hardware.camera2.CameraDevice) { try { d.close() } catch (_: Throwable) {}; if (t.dev === d) t.dev = null; latch.countDown() }
+            override fun onError(d: android.hardware.camera2.CameraDevice, e: Int) { erro = "erro $e"; try { d.close() } catch (_: Throwable) {}; t.dev = null; latch.countDown() }
+        }, hd)
+        latch.await(6, java.util.concurrent.TimeUnit.SECONDS)
+        if (t.sess == null) throw IllegalStateException(erro ?: "sem resposta")
+    }
+
+    /** Copia (com redução simples) um quadro YUV_420_888 para o quarto k da imagem I420. */
+    private fun copiarTile(img: android.media.Image, k: Int) {
+        val tw = mosTW; val th = mosTH; val W = tw * 2
+        val iw = img.width; val ih = img.height
+        val dx = (k % 2) * tw; val dy = (k / 2) * th
+        val pl = img.planes
+        synchronized(mosLock) {
+            val y = pl[0].buffer; val ys = pl[0].rowStride; val yp = pl[0].pixelStride
+            for (r in 0 until th) {
+                val sr = (r.toLong() * ih / th).toInt() * ys; val o = (dy + r) * W + dx
+                for (c in 0 until tw) mosY[o + c] = y.get(sr + (c.toLong() * iw / tw).toInt() * yp)
+            }
+            val cw = tw / 2; val chh = th / 2; val W2 = W / 2; val icw = iw / 2; val ich = ih / 2
+            val u = pl[1].buffer; val v = pl[2].buffer; val us = pl[1].rowStride; val up = pl[1].pixelStride
+            val vs = pl[2].rowStride; val vp = pl[2].pixelStride
+            for (r in 0 until chh) {
+                val srow = (r.toLong() * ich / chh).toInt(); val o = (dy / 2 + r) * W2 + dx / 2
+                for (c in 0 until cw) {
+                    val sc = (c.toLong() * icw / cw).toInt()
+                    mosU[o + c] = u.get(srow * us + sc * up); mosV[o + c] = v.get(srow * vs + sc * vp)
+                }
+            }
+        }
+    }
+
+    private val mosTick = object : Runnable {
+        override fun run() {
+            if (!mosOn) return
+            try {
+                val W = mosTW * 2; val H = mosTH * 2
+                val b = org.webrtc.JavaI420Buffer.allocate(W, H)
+                synchronized(mosLock) {
+                    if (mosY.size == W * H) {
+                        val dyb = b.dataY; val du = b.dataU; val dv = b.dataV
+                        for (r in 0 until H) { dyb.position(r * b.strideY); dyb.put(mosY, r * W, W) }
+                        for (r in 0 until H / 2) {
+                            du.position(r * b.strideU); du.put(mosU, r * (W / 2), W / 2)
+                            dv.position(r * b.strideV); dv.put(mosV, r * (W / 2), W / 2)
+                        }
+                    }
+                }
+                try {
+                    synchronized(frameLock) {
+                        if (frameAlive) { frames.incrementAndGet(); source?.capturerObserver?.onFrameCaptured(org.webrtc.VideoFrame(b, 0, System.nanoTime())) }
+                    }
+                } finally { b.release() }
+            } catch (t: Throwable) { Log.w(TAG, "mosaico envio: ${t.message}") }
+            mosH?.postDelayed(this, 1000L / OUT_FPS)
+        }
+    }
+
+    private fun fecharTile(t: C2Tile) {
+        try { t.sess?.close() } catch (_: Throwable) {}; t.sess = null
+        try { t.dev?.close() } catch (_: Throwable) {}; t.dev = null
+        try { t.reader?.close() } catch (_: Throwable) {}; t.reader = null
+    }
+
+    private fun closeMosaico() {
+        if (!mosOn && mosTiles.isEmpty() && mosThread == null) return
+        mosOn = false
+        mosH?.removeCallbacks(mosTick)
+        val ts = synchronized(mosTiles) { val c = ArrayList(mosTiles); mosTiles.clear(); c }
+        for (t in ts) fecharTile(t)
+        try { mosThread?.quitSafely() } catch (_: Throwable) {}
+        mosThread = null; mosH = null
     }
 
     private fun closeAvm() {

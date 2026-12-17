@@ -169,6 +169,28 @@ object CheryScan {
                 val ch = cm.getCameraCharacteristics(id)
                 val face = when (ch.get(android.hardware.camera2.CameraCharacteristics.LENS_FACING)) { 0 -> "frente"; 1 -> "trás"; 2 -> "externa"; else -> "?" }
                 r.l("  id $id ($face)")
+                // v236: todas as resoluções — uma bem larga (ex.: 4× a altura) pode ser o 360 com as 4 câmeras juntas
+                try {
+                    val map = ch.get(android.hardware.camera2.CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+                    val st = map?.getOutputSizes(android.graphics.SurfaceTexture::class.java)?.joinToString(" ") { "${it.width}x${it.height}" } ?: "—"
+                    val yuv = map?.getOutputSizes(android.graphics.ImageFormat.YUV_420_888)?.joinToString(" ") { "${it.width}x${it.height}" } ?: "—"
+                    r.l("     tela: $st")
+                    r.l("     YUV:  $yuv")
+                    val hw = ch.get(android.hardware.camera2.CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)
+                    val phys = try { if (android.os.Build.VERSION.SDK_INT >= 28) ch.physicalCameraIds.joinToString(",") else "" } catch (_: Throwable) { "" }
+                    r.l("     nível=$hw${if (phys.isNotEmpty()) " · câmeras físicas: $phys" else ""}")
+                } catch (t: Throwable) { r.l("     resoluções: ${err(t)}") }
+            }
+            // v236: ids que o sistema esconde da lista — tenta ler (e, em "Varrer e testar", abrir) 0..15
+            val escondidas = ArrayList<String>()
+            for (i in 0..15) {
+                val id = i.toString(); if (id in ids) continue
+                try { cm.getCameraCharacteristics(id); escondidas += id } catch (_: Throwable) {}
+            }
+            r.l("Ids escondidos com características: ${if (escondidas.isEmpty()) "nenhum" else escondidas.joinToString(", ")}")
+            if (atuar) for (i in 0..15) {
+                val id = i.toString(); if (id in ids) continue
+                r.l("  abrir id $id à força: ${abrirCamera(cm, id)}")
             }
         } catch (t: Throwable) { r.l("Camera2: ${err(t)}") }
         r.l("AVMCamera da BYD: " + if (BydCam.klass("android.hardware.AVMCamera") == null) "ausente (normal no Chery)" else "presente")
@@ -261,7 +283,8 @@ object CheryScan {
         for ((nome, m) in mods) {
             val linha = StringBuilder()
             var n = 0
-            for (id in 0..255) {
+            val fim = if (m == DesayBus.M_CAR_SETTING || m == DesayBus.M_READONLY) 511 else 255   // v236: trava pode estar acima de 255
+            for (id in 0..fim) {
                 val v = DesayBus.ler(app, m, id) ?: continue
                 if (v.isEmpty() || v.all { it == 0 }) { val k = "$nome/$id"; if (antes.containsKey(k)) mudou += "$k: ${antes[k]} → 0"; continue }
                 val t = DesayBus.texto(v); val k = "$nome/$id"
@@ -276,7 +299,19 @@ object CheryScan {
         else { r.l("  ★ MUDOU desde a anterior (${mudou.size}):"); mudou.take(80).forEach { r.l("     $it") } }
         try { arq.writeText(agora.entries.joinToString("\n") { "${it.key}=${it.value}" }) } catch (_: Throwable) {}
 
-        if (!atuar) { r.l("(só leitura — \"Varrer e testar\" aciona o ar e testa teto/vidro com o carro parado em P)"); return }
+        // v236: CarState (com.desaysv.ivi.vds.carstate) — estado de energia/tela da central
+        r.l("")
+        r.l("CARSTATE (energia/tela; a SDK só tem esses eventos — a trava não está aqui):")
+        val evCs = listOf("POWER_STATUS" to 196609, "SCREEN_LIGHT_STATUS" to 196610, "SCREEN_OFF_STATE" to 196612,
+            "TRANS_MODE" to 196615, "INENERGY_MODE" to 196616, "ENERGY_MODE_LEVEL" to 196617, "TOD_STATUS" to 196621)
+        if (!DesayBus.disponivel(app, DesayBus.Svc.CAR_STATE)) r.l("  não conectou")
+        else for ((nome, ev) in evCs) {
+            val b = try { DesayBus.get(app, DesayBus.Svc.CAR_STATE, ev, null) } catch (t: Throwable) { r.l("  $nome: ${err(t)}"); continue }
+            val txt = b?.let { bb -> bb.keySet().joinToString(" ") { k -> "$k=" + (bb.get(k)?.let { x -> if (x is IntArray) x.joinToString(",", "[", "]") else x.toString() } ?: "null") } } ?: "sem resposta"
+            r.l("  $nome: $txt")
+        }
+
+        if (!atuar) { r.l("(só leitura — \"Varrer e testar\" aciona o ar, testa teto/vidro do motorista com o carro parado em P e tenta abrir câmeras escondidas)"); return }
 
         r.l("")
         r.l("ACIONAMENTO (sempre volta ao estado anterior):")
@@ -306,15 +341,36 @@ object CheryScan {
                 r.l("  Teto solar: antes=$teto → abrir(11) → $ab → fechar(1) → ${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)}  (veja se o teto se mexeu)")
             }
         } catch (t: Throwable) { r.l("  Teto solar: ${err(t)}") }
-        // JANELA por comando de voz (VR 120) — códigos ainda desconhecidos: tenta os do teto (11 abre, 1 fecha)
+        // v236: VIDRO DO MOTORISTA — o 162 lê 1 fechado / 2 aberto (Jetour T2). Testa se escrever nele move o vidro.
         try {
-            val vid = { (100..103).joinToString(",") { DesayBus.texto(DesayBus.ler(app, DesayBus.M_CAR_SETTING, it)) } }
-            val a0 = vid()
-            DesayBus.escrever(app, DesayBus.M_VR, 120, 11); SystemClock.sleep(3000)
-            val a1 = vid()
-            DesayBus.escrever(app, DesayBus.M_VR, 120, 1); SystemClock.sleep(5000)
-            r.l("  Vidros (VR 120): leitura 100..103 antes=[$a0] → abrir(11)=[$a1] → fechar(1)=[${vid()}]  (anote se algum vidro desceu/subiu)")
-        } catch (t: Throwable) { r.l("  Vidros: ${err(t)}") }
+            val v0 = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 162)
+            if (v0 != 1 && v0 != 2) r.l("  Vidro motorista (162): leitura=$v0 — carro sem esse item, pulado")
+            else {
+                val alvo = if (v0 == 1) 2 else 1
+                DesayBus.escrever(app, DesayBus.M_CAR_SETTING, 162, alvo); SystemClock.sleep(5000)
+                val v1 = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 162)
+                DesayBus.escrever(app, DesayBus.M_CAR_SETTING, 162, v0); SystemClock.sleep(6000)
+                val v2 = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 162)
+                r.l("  Vidro motorista (162): antes=$v0 → mandei $alvo → $v1 ${if (v1 == alvo) "✅ obedeceu" else "❌ não mudou"} → voltei $v0 → $v2  (veja se o vidro se mexeu)")
+            }
+        } catch (t: Throwable) { r.l("  Vidro motorista: ${err(t)}") }
+    }
+
+    /** v236: tenta abrir uma câmera por 1,5 s e fecha. Devolve "abriu ✅" ou o motivo. */
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun abrirCamera(cm: android.hardware.camera2.CameraManager, id: String): String {
+        val th = android.os.HandlerThread("ubyd-probe").also { it.start() }
+        val latch = CountDownLatch(1)
+        var res = "sem resposta"
+        try {
+            cm.openCamera(id, object : android.hardware.camera2.CameraDevice.StateCallback() {
+                override fun onOpened(d: android.hardware.camera2.CameraDevice) { res = "abriu ✅"; try { d.close() } catch (_: Throwable) {}; latch.countDown() }
+                override fun onDisconnected(d: android.hardware.camera2.CameraDevice) { res = "desconectou"; try { d.close() } catch (_: Throwable) {}; latch.countDown() }
+                override fun onError(d: android.hardware.camera2.CameraDevice, e: Int) { res = "erro $e"; try { d.close() } catch (_: Throwable) {}; latch.countDown() }
+            }, android.os.Handler(th.looper))
+            latch.await(1500, TimeUnit.MILLISECONDS)
+        } catch (t: Throwable) { res = err(t) } finally { th.quitSafely() }
+        return res
     }
 
     /** Lê as propriedades do carro pelo android.car (CarPropertyManager), uma a uma. */

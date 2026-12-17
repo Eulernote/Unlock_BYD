@@ -59,9 +59,10 @@ object DesayBus {
      * Muitos itens têm VÁRIOS BYTES: ler o vetor inteiro (o 1º elemento sozinho é só o byte alto).
      */
     val LEITURAS = listOf(
-        Item("Bateria % (BMS, igual ao painel)", M_NEW_ENERGY, 10),
+        Item("Bateria % (2 bytes ÷100 no Jetour T2; 1 byte em outros)", M_NEW_ENERGY, 10),
         Item("Bateria % do painel (2 bytes ÷100)", M_NEW_ENERGY, 44),
         Item("Autonomia elétrica km (2 bytes)", M_NEW_ENERGY, 42),
+        Item("Autonomia elétrica km (2 bytes, Jetour T2)", M_READONLY, 152),
         Item("Saúde da bateria %", M_NEW_ENERGY, 25),
         Item("Cabo de carga (0 solto, 1 plugado)", M_NEW_ENERGY, 26),
         Item("Modo de condução (0 Eco,1 Normal,2 Sport)", M_NEW_ENERGY, 4),
@@ -95,9 +96,14 @@ object DesayBus {
         Item("Ar: automático (1)", M_HVAC, 4),
         Item("Ar: recirculação (0 = recircula)", M_HVAC, 8),
         Item("Ar: painel do ar aberto (bit 0)", M_HVAC, 9),
-        Item("Temp. motorista (cru +15 = °C)", M_HVAC, 10),
+        Item("Temp. motorista (cru +15, ou ÷2 se > 31)", M_HVAC, 10),
+        Item("Temp. passageiro (cru +15, ou ÷2 se > 31)", M_HVAC, 13),
         Item("Ventilação (1..10)", M_HVAC, 12),
-        Item("Temp. externa ((cru÷2)−55)", M_HVAC, 19),
+        Item("Temp. externa ((cru÷2)−40)", M_HVAC, 19),
+        Item("Vidro motorista (1 fechado, 2 aberto)", M_CAR_SETTING, 162),
+        Item("Vidro 2 (1 fechado, 2 aberto)", M_CAR_SETTING, 163),
+        Item("Vidro 3 (1 fechado, 2 aberto)", M_CAR_SETTING, 164),
+        Item("Vidro 4 (1 fechado, 2 aberto)", M_CAR_SETTING, 165),
         Item("Chave em uso (1..4)", M_CAR_SETTING, 57),
         Item("Auto-trava (config.)", M_CAR_SETTING, 2),
         Item("Posição das portas", M_CAR_SETTING, 29),
@@ -305,8 +311,23 @@ object DesayDec {
     fun odometro(v: IntArray?): Long? = v?.takeIf { it.size >= 4 }?.let { tudo(it.copyOf(4)) }?.takeIf { it in 1..2_000_000 }
     fun v12(v: IntArray?): Double? = v?.takeIf { it.size == 2 }?.let { (b(it[0]) * 256 + b(it[1])) }?.takeIf { it != 0xFFFF }
         ?.let { it / 1024.0 + 3.0 }?.takeIf { it in 6.0..20.0 }
-    fun tempExterna(raw: Int?): Int? = raw?.let { it / 2 - 55 }?.takeIf { it in -40..70 }
-    fun tempCabine(raw: Int?): Int? = raw?.let { it + 15 }?.takeIf { it in 15..31 }
+    /** v236: ÷2 − 40 (Jetour T2: cru 137 = 28,5 °C, conferido no painel). */
+    fun tempExterna(raw: Int?): Double? = raw?.takeIf { it in 1..254 }?.let { it / 2.0 - 40 }?.takeIf { it in -40.0..70.0 }
+    /** v236: dois formatos — Jaecoo 7: cru+15 (cru 1..16); Jetour T2: cru÷2 (38 = 19 °C, 41 = 20,5 °C). */
+    fun tempCabine(raw: Int?): Double? = when {
+        raw == null -> null
+        raw in 32..64 -> raw / 2.0
+        raw in 0..16 -> (raw + 15).toDouble()
+        else -> null
+    }
+    /** v236: bateria — 2 bytes ÷100 (Jetour T2: [23,199] = 60,9 %, painel 61 %) ou 1 byte já em %. */
+    fun socBms(v: IntArray?): Double? = when {
+        v == null || v.isEmpty() -> null
+        v.size >= 2 -> w16(v)?.takeIf { it in 1..10000 }?.let { Math.round(it / 10.0) / 10.0 }
+        else -> v[0].takeIf { it in 1..100 }?.toDouble()
+    }
+    /** v236: vidros (CAR_SETTING 162..165): 1 fechado, 2 aberto. */
+    fun vidro(raw: Int?): String? = when (raw) { 1 -> "fechado"; 2 -> "aberto"; else -> null }
     fun pneusKpa(v: IntArray?): List<Double?>? = v?.takeIf { it.size >= 4 }?.take(4)?.map { r -> b(r).takeIf { it in 1..254 }?.let { Math.round(it * 1.373 * 10) / 10.0 } }
     fun marcha(raw: Int?): String? = when (raw) { 1 -> "P"; 2 -> "R"; 3 -> "N"; 4 -> "D"; else -> null }
     fun ignicao(raw: Int?): String? = when (raw) { 1 -> "desligado"; 2 -> "ACC"; 4 -> "pronto"; else -> null }
@@ -317,7 +338,10 @@ object DesayDec {
         val r = v.firstOrNull()
         return when (modulo to id) {
             DesayBus.M_NEW_ENERGY to 44 -> socPainel(v)?.let { "= $it %" }
-            DesayBus.M_NEW_ENERGY to 42 -> autonomiaEle(v)?.let { "= $it km" }
+            DesayBus.M_NEW_ENERGY to 42, DesayBus.M_READONLY to 152 -> autonomiaEle(v)?.let { "= $it km" }
+            DesayBus.M_NEW_ENERGY to 10 -> socBms(v)?.let { "= $it %" }
+            DesayBus.M_HVAC to 13 -> tempCabine(r)?.let { "= $it °C" }
+            DesayBus.M_CAR_SETTING to 162, DesayBus.M_CAR_SETTING to 163, DesayBus.M_CAR_SETTING to 164, DesayBus.M_CAR_SETTING to 165 -> vidro(r)?.let { "= $it" }
             DesayBus.M_READONLY to 72 -> autonomiaGas(v)?.let { "= $it km" }
             DesayBus.M_READONLY to 68 -> gasPct(v)?.let { "= $it %" }
             DesayBus.M_READONLY to 71 -> odometro(v)?.let { "= $it km" }
@@ -344,9 +368,11 @@ object DesayDec {
 fun DesayBus.telemetria(ctx: Context, o: org.json.JSONObject) {
     if (!disponivel(ctx)) return
     val d = DesayDec
-    (lerInt(ctx, M_NEW_ENERGY, 10)?.takeIf { it in 1..100 }?.toDouble() ?: d.socPainel(ler(ctx, M_NEW_ENERGY, 44)))
+    (d.socBms(ler(ctx, M_NEW_ENERGY, 10)) ?: d.socPainel(ler(ctx, M_NEW_ENERGY, 44)))
         ?.let { o.put("soc", it); o.put("socSrc", "desay") }
-    d.autonomiaEle(ler(ctx, M_NEW_ENERGY, 42))?.let { o.put("range", it) }
+    // v236: autonomia elétrica — NE 42 (Jaecoo) ou READONLY 152 (Jetour T2: 88 km, conferido no painel)
+    val r42 = d.autonomiaEle(ler(ctx, M_NEW_ENERGY, 42)); val r152 = d.autonomiaEle(ler(ctx, M_READONLY, 152))
+    (r42?.takeIf { it > 0 } ?: r152?.takeIf { it > 0 } ?: r42 ?: r152)?.let { o.put("range", it) }
     d.autonomiaGas(ler(ctx, M_READONLY, 72))?.let { o.put("grange", it) }
     d.gasPct(ler(ctx, M_READONLY, 68))?.let { o.put("gas", Math.round(it * 10) / 10.0) }
     d.odometro(ler(ctx, M_READONLY, 71))?.let { o.put("odo", it) }
@@ -361,6 +387,10 @@ fun DesayBus.telemetria(ctx: Context, o: org.json.JSONObject) {
     d.tempExterna(lerInt(ctx, M_HVAC, 19))?.let { o.put("otemp", it) }
     val ign = lerInt(ctx, M_READONLY, 13)
     if (ign in listOf(1, 2, 4)) { o.put("pwr", ign); o.put("acc", if (ign == 2 || ign == 4) 1 else 0); o.put("accSrc", "desay") }
+    else lerInt(ctx, M_READONLY, 74)?.takeIf { it == 0 || it == 1 }?.let { o.put("acc", it); o.put("accSrc", "desay74") }   // v236: Jetour T2 não tem o 13
+    // v236: vidros (só leitura) — [motorista, 2, 3, 4]: 1 fechado, 2 aberto
+    val vid = (162..165).map { lerInt(ctx, M_CAR_SETTING, it) }
+    if (vid.all { it == 1 || it == 2 }) o.put("vidros", org.json.JSONArray(vid.map { if (it == 2) 1 else 0 }))
     d.marcha(lerInt(ctx, M_READONLY, 26))?.let { o.put("gear", it) }
     lerInt(ctx, M_HVAC, 18)?.let { o.put("ac", if (it == 1) 1 else 0) }
     d.tempCabine(lerInt(ctx, M_HVAC, 10))?.let { o.put("actemp", it) }
