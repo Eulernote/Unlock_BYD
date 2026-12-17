@@ -71,7 +71,7 @@ export class CarHub {
     try{
       if(!this._batx) this._batx = (await this.ctx.storage.get('batx')) || {};
       const snap = Object.assign({}, this._batx);
-      ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc','gas','grange','kmh','otemp','chg','mov','acc'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
+      ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc','gas','grange','kmh','otemp','chg','mov','acc','teto'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
       // v228: leitura com bateria e SEM combustível = carro sem tanque (ou valor falso descartado) → apaga a
       // gasolina antiga do resumo (o Geely EX2 elétrico mostrava ícone de gasolina por um valor velho).
       // v236: vidros do Chery/Jetour (só leitura): [motorista, passageiro, tras. esq., tras. dir.], 1 = aberto
@@ -253,7 +253,7 @@ export class CarHub {
         const ok = {lock:1, unlock:1, flash:1, find:1, ac_on:1, ac_off:1, car_on:1, car_off:1, mic_reset:1, reboot_unit:1,
                     review_on:1, review_off:1, wallpaper:1, wallpaper_reset:1, perms_repair:1, loc_fix:1,
                     stats:1, rec_on:1, rec_off:1, rec_get:1, sent_on:1, sent_off:1,
-                    win_open:1, win_close:1, win_stop:1, win_vent:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3) || (cmd === 'rec_q' && n >= 0 && n <= 2) || (cmd === 'rec_gb' && n >= 1 && n <= 512) || (cmd === 'sent_sens' && n >= 0 && n <= 2);
+                    win_open:1, win_close:1, win_stop:1, win_vent:1, roof_open:1, roof_close:1, shade_open:1, shade_close:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3) || (cmd === 'rec_q' && n >= 0 && n <= 2) || (cmd === 'rec_gb' && n >= 1 && n <= 512) || (cmd === 'sent_sens' && n >= 0 && n <= 2);
         if(!ok) return send(ws, {t: 'ctlres', ok: false, msg: 'comando inválido'});
         return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win' || cmd === 'rec_q' || cmd === 'rec_gb' || cmd === 'sent_sens') ? n : 0});
       }

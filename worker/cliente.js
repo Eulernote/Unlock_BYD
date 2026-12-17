@@ -914,18 +914,22 @@ function ctlPanel(i){var s=ctlState(i);
   '<div class="cg">'+b('lock',null,'🔒 Trancar')+b('unlock',null,'🔓 Destrancar')+'</div>'+
   '<div class="cg">'+b('flash',null,'💡 Piscar')+b('find',null,'📣 Achar o carro')+'</div>'+
   '<div class="cg">'+b('win',1,'⬇ Abrir janelas')+b('win',2,'⬆ Fechar janelas')+'</div>'+
+  ((CARS[i]&&CARS[i].bat&&CARS[i].bat.teto!=null)?('<div class="ctlh" style="margin-top:14px">☀ Teto solar <span style="font-weight:500;color:var(--mu)">('+(CARS[i].bat.teto?'aberto':'fechado')+')</span></div>'+
+   '<div class="cg">'+b('roof_open',null,'⬅ Abrir teto')+b('roof_close',null,'➡ Fechar teto')+'</div>'+
+   '<div class="cg">'+b('shade_open',null,'Abrir cortina')+b('shade_close',null,'Fechar cortina')+'</div>'):'')+
 
   '<div class="dot" id="cs-'+i+'" style="min-height:18px;margin-top:6px"></div></div>';}
 function applyAc(i,ac){if(!ac)return;var c=CARS[i];if(c)c.ac=ac;var s=CTL[i];if(!s)s=ctlState(i);if(!s.want)s.want={};
  if(ac.temp!=null&&acWant(s,'temp',ac.temp)){s.temp=ac.temp;var e=$('ct-'+i);if(e)e.textContent=ac.temp+' °C';}
  if(ac.fan!=null&&acWant(s,'fan',ac.fan)){s.fan=ac.fan;var f=$('cf-'+i);if(f)f.textContent=ac.fan;}
  if(ac.on!=null&&acWant(s,'on',!!ac.on)){s.on=!!ac.on;var on=$('ac-on-'+i),off=$('ac-off-'+i);if(on)on.classList.toggle('cp',s.on);if(off)off.classList.toggle('cp',!s.on);}}
-var CTLN={ac_on:'Ligando o ar',ac_off:'Desligando o ar',car_on:'Ligando o veículo',car_off:'Desligando o veículo',temp:'Ajustando a temperatura',fan:'Ajustando a velocidade',lock:'Trancando',unlock:'Destrancando',flash:'Piscando os faróis',find:'Piscando e buzinando',win:'Movendo as janelas',mic_reset:'Reiniciando o microfone',reboot_unit:'Reiniciando a central'};
+var CTLN={ac_on:'Ligando o ar',ac_off:'Desligando o ar',car_on:'Ligando o veículo',car_off:'Desligando o veículo',temp:'Ajustando a temperatura',fan:'Ajustando a velocidade',lock:'Trancando',unlock:'Destrancando',flash:'Piscando os faróis',find:'Piscando e buzinando',win:'Movendo as janelas',roof_open:'Abrindo o teto',roof_close:'Fechando o teto',shade_open:'Abrindo a cortina',shade_close:'Fechando a cortina',mic_reset:'Reiniciando o microfone',reboot_unit:'Reiniciando a central'};
 function ctl(i,cmd,n){var c=CARS[i],s=ctlState(i);if(!c)return;var st=$('cs-'+i);s.touched=Date.now();if(!s.want)s.want={};var ALVO=20000;
  if(cmd==='ac_on'||cmd==='ac_off'){s.on=(cmd==='ac_on');s.want.on={val:s.on,until:Date.now()+ALVO};var on=$('ac-on-'+i),off=$('ac-off-'+i);if(on)on.classList.toggle('cp',s.on);if(off)off.classList.toggle('cp',!s.on);}
  if(cmd==='temp'){s.temp=Math.max(17,Math.min(33,s.temp+n));n=s.temp;s.want.temp={val:s.temp,until:Date.now()+ALVO};$('ct-'+i).textContent=n+' °C';}
  if(cmd==='fan'){s.fan=Math.max(1,Math.min(7,s.fan+n));n=s.fan;s.want.fan={val:s.fan,until:Date.now()+ALVO};$('cf-'+i).textContent=n;}
  if(cmd==='win'&&n===1&&!confirm('Abrir as janelas do carro?'))return;
+ if(cmd==='roof_open'&&!confirm('Abrir o teto solar?'))return;
  if(cmd==='reboot_unit'&&!confirm('Reiniciar a central do carro? A tela vai desligar e voltar em ~1 min. Faça só com o carro parado.'))return;
  clearTimeout(s.deb);s.deb=setTimeout(function(){
   st.textContent='⏳ '+CTLN[cmd]+'…';st.style.color='var(--mu)';
