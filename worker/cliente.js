@@ -915,8 +915,7 @@ function ctlPanel(i){var s=ctlState(i);
   '<div class="cg">'+b('flash',null,'💡 Piscar')+b('find',null,'📣 Achar o carro')+'</div>'+
   '<div class="cg">'+b('win',1,'⬇ Abrir janelas')+b('win',2,'⬆ Fechar janelas')+'</div>'+
   ((CARS[i]&&CARS[i].bat&&CARS[i].bat.teto!=null)?('<div class="ctlh" style="margin-top:14px">☀ Teto solar <span style="font-weight:500;color:var(--mu)">('+(CARS[i].bat.teto?'aberto':'fechado')+')</span></div>'+
-   '<div class="cg">'+b('roof_open',null,'⬅ Abrir teto')+b('roof_close',null,'➡ Fechar teto')+'</div>'+
-   '<div class="cg">'+b('shade_open',null,'Abrir cortina')+b('shade_close',null,'Fechar cortina')+'</div>'):'')+
+   '<div class="cg">'+b('roof_open',null,'⬅ Abrir teto')+b('roof_close',null,'➡ Fechar teto')+'</div>'):'')+
 
   '<div class="dot" id="cs-'+i+'" style="min-height:18px;margin-top:6px"></div></div>';}
 function applyAc(i,ac){if(!ac)return;var c=CARS[i];if(c)c.ac=ac;var s=CTL[i];if(!s)s=ctlState(i);if(!s.want)s.want={};
