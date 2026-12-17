@@ -253,16 +253,20 @@ class NavFloaterService : android.app.Service() {
             try { Thread.sleep(700) } catch (_: Throwable) {}
             val teclados = try { (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).inputMethodList.map { it.packageName }.toSet() } catch (_: Throwable) { emptySet<String>() }
             val lista = synchronized(AutostartService.abertos) { AutostartService.abertos.toList() }.filter { it != packageName && it !in teclados }
+            // v240: para quem está tocando (YouTube, Spotify…) — o serviço de música não morre sem shell
+            val parados = try { ClusterMusica.pararMidia(applicationContext, lista) } catch (_: Throwable) { emptyList<String>() }
+            if (parados.isNotEmpty()) try { Thread.sleep(1200) } catch (_: Throwable) {}   // o app sai do primeiro plano ao parar
             val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val todos = (lista + parados).distinct()
             for (rodada in 1..2) {   // 2 rodadas: o app que acabou de sair da frente demora um pouco a virar 2º plano
-                for (p in lista) try { am.killBackgroundProcesses(p) } catch (_: Throwable) {}
+                for (p in todos) try { am.killBackgroundProcesses(p) } catch (_: Throwable) {}
                 try { Thread.sleep(800) } catch (_: Throwable) {}
             }
             AutostartService.abertos.clear()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                try { android.widget.Toast.makeText(applicationContext, if (lista.isNotEmpty()) "Fechei ${lista.size} app(s)" else "Nenhum app aberto para fechar", android.widget.Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
+                try { android.widget.Toast.makeText(applicationContext, if (todos.isNotEmpty()) "Fechei ${todos.size} app(s)" + (if (parados.isNotEmpty()) " e parei a música" else "") else "Nenhum app aberto para fechar", android.widget.Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
             }
-            try { CrashReport.teste(applicationContext, "Botão flutuante: fechar tudo", true, "encerrados em 2º plano: ${lista.joinToString(",")}") } catch (_: Throwable) {}
+            try { CrashReport.teste(applicationContext, "Botão flutuante: fechar tudo", true, "encerrados em 2º plano: ${todos.joinToString(",")} · música parada: ${parados.joinToString(",").ifEmpty { "nenhuma" }}") } catch (_: Throwable) {}
         }.start()
     }
 

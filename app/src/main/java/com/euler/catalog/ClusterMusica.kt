@@ -42,6 +42,34 @@ object ClusterMusica {
 
     fun componente(ctx: Context) = ComponentName(ctx, MusicaListener::class.java)
 
+    /**
+     * v240: para a reprodução dos apps indicados (ou de todos os de terceiros, se [pacotes] for null).
+     * Usado pelo "fechar tudo": app tocando música (YouTube…) roda um serviço em primeiro plano que o
+     * Android não deixa encerrar sem shell — mas aceita o "parar" pela sessão de mídia.
+     * Devolve os pacotes que estavam tocando e receberam o parar.
+     */
+    fun pararMidia(ctx: Context, pacotes: Collection<String>?): List<String> {
+        val app = ctx.applicationContext
+        val parados = ArrayList<String>()
+        try {
+            val msm = app.getSystemService(Context.MEDIA_SESSION_SERVICE) as android.media.session.MediaSessionManager
+            val sessoes = msm.getActiveSessions(componente(app))
+            for (s in sessoes) {
+                val p = s.packageName ?: continue
+                if (p == app.packageName || p.startsWith("com.desaysv") || p.startsWith("com.android")) continue
+                if (pacotes != null && p !in pacotes) {
+                    // app de terceiro tocando que não foi "aberto" pelo nosso registro (ex.: aberto antes do app iniciar)
+                    val terceiro = try { (app.packageManager.getApplicationInfo(p, 0).flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 } catch (_: Throwable) { false }
+                    if (!terceiro) continue
+                }
+                try { s.transportControls.pause() } catch (_: Throwable) {}
+                try { s.transportControls.stop() } catch (_: Throwable) {}
+                parados.add(p)
+            }
+        } catch (_: Throwable) {}
+        return parados
+    }
+
     /** Libera o ouvinte de notificações nas configurações (precisa de WRITE_SECURE_SETTINGS). */
     fun liberarOuvinte(ctx: Context): Boolean = try {
         val cr = ctx.contentResolver
