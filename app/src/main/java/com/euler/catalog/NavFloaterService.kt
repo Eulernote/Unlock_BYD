@@ -262,11 +262,24 @@ class NavFloaterService : android.app.Service() {
                 for (p in todos) try { am.killBackgroundProcesses(p) } catch (_: Throwable) {}
                 try { Thread.sleep(800) } catch (_: Throwable) {}
             }
+            // v240: o YouTube (e o YouTube Music) não larga a música nem pausado. Só para ESTES, usa o
+            // "esconder e devolver" do Device Owner (encerra de verdade). Ele perde só o "sobrepor telas"
+            // (que ele não precisa); nos outros apps isso apagaria "instalar apps"/"arquivos", então não usa.
+            val youtube = todos.filter { it in YOUTUBES }
+            var escondeu = 0
+            if (youtube.isNotEmpty()) try {
+                val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+                val ad = android.content.ComponentName(this, CatalogAdminReceiver::class.java)
+                if (dpm.isDeviceOwnerApp(packageName)) for (p in youtube) {
+                    try { if (dpm.setApplicationHidden(ad, p, true)) { escondeu++; Thread.sleep(300) } } catch (_: Throwable) {}
+                    for (t in 1..3) try { if (!dpm.isApplicationHidden(ad, p) || dpm.setApplicationHidden(ad, p, false)) break } catch (_: Throwable) { Thread.sleep(200) }
+                }
+            } catch (_: Throwable) {}
             AutostartService.abertos.clear()
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 try { android.widget.Toast.makeText(applicationContext, if (todos.isNotEmpty()) "Fechei ${todos.size} app(s)" + (if (parados.isNotEmpty()) " e parei a música" else "") else "Nenhum app aberto para fechar", android.widget.Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
             }
-            try { CrashReport.teste(applicationContext, "Botão flutuante: fechar tudo", true, "encerrados em 2º plano: ${todos.joinToString(",")} · música parada: ${parados.joinToString(",").ifEmpty { "nenhuma" }}") } catch (_: Throwable) {}
+            try { CrashReport.teste(applicationContext, "Botão flutuante: fechar tudo", true, "encerrados em 2º plano: ${todos.joinToString(",")} · música parada: ${parados.joinToString(",").ifEmpty { "nenhuma" }} · youtube encerrado: $escondeu") } catch (_: Throwable) {}
         }.start()
     }
 
@@ -324,6 +337,9 @@ class NavFloaterService : android.app.Service() {
     }
 
     companion object {
+        /** v240: apps que o "fechar tudo" pode esconder e devolver (não dependem de permissões especiais). */
+        val YOUTUBES = setOf("app.revanced.android.youtube", "com.google.android.youtube", "app.rvx.android.youtube",
+            "com.google.android.apps.youtube.music", "app.revanced.android.apps.youtube.music", "app.rvx.android.apps.youtube.music")
         @Volatile private var inst: NavFloaterService? = null
         @Volatile private var ocultoPeloInstalador = false
         /**
