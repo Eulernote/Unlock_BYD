@@ -799,6 +799,7 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
             '<div id="recq-'+i+'" style="display:flex;gap:5px"><button type="button" onclick="recQ('+i+',0)">Econômica</button><button type="button" onclick="recQ('+i+',1)">Alta</button><button type="button" onclick="recQ('+i+',2)">Máxima</button></div>'+
             '<div style="display:flex;justify-content:space-between;margin:14px 0 6px" class="recx-mu"><span>Espaço reservado no carro</span><span id="recgbv-'+i+'">16 GB</span></div>'+
             '<input type="range" min="2" max="128" step="2" value="16" id="recgb-'+i+'" style="width:100%" oninput="recGbLbl('+i+',this.value)" onchange="recGb('+i+',this.value)">'+
+            '<div class="mut" id="recgbmax-'+i+'" style="font-size:11px;margin-top:2px"></div>'+
             '<div id="recest-'+i+'" style="font-size:12px;color:var(--ac);margin-top:8px;font-weight:600">—</div>'+
             '<div class="recx-mu" style="margin-top:8px;line-height:1.5">Ao encher, apaga o clipe mais antigo. Assistir não gasta a memória do carro; baixar salva no seu aparelho.</div>'+
           '</details>'+
@@ -1232,6 +1233,8 @@ function sendCarCmd(i,cmd,elId,okMsg,n){var c=CARS[i];if(!c)return;var st=elId?$
   else if(m.t==='offline')end('✕ O carro está desligado da internet agora.',false);};
  ws.onerror=function(){end('✕ Sem conexão com o servidor.',false);};}
 /* Gravações (v189): controla o RecCam no carro pelo painel. */
+/* v242: o limite de armazenamento nunca passa do espaço que o carro tem livre (+ o que as gravações já ocupam), deixando 1 GB de folga */
+function recGbMax(i,j){var gb=$('recgb-'+i);if(!gb||j.freeMb==null)return;var cab=Math.floor(((j.freeMb||0)+(j.mb||0))/1024)-1;cab=Math.max(2,Math.min(128,cab-(cab%2)));gb.max=cab;var e=$('recgbmax-'+i);if(e)e.textContent='Máximo neste carro: '+cab+' GB (espaço livre na central)';}
 function recGbLbl(i,v){var e=$('recgbv-'+i);if(e)e.textContent=Math.round(v)+' GB';recEst(i);}
 function recActiveQ(i,n){RECQ[i]=n;var box=$('recq-'+i);if(!box)return;var bs=box.getElementsByTagName('button');for(var k=0;k<bs.length;k++){bs[k].style.cssText='flex:1;padding:7px;border-radius:7px;font-size:12px;cursor:pointer;'+(k===n?'background:var(--ac);color:#04201D;font-weight:600;border:1px solid var(--ac)':'background:transparent;color:var(--mu);border:1px solid var(--bd)');}recEst(i);}
 var RECMODE={};
@@ -1246,7 +1249,7 @@ function recRefresh(i){var c=CARS[i];if(!c)return;recActiveQ(i,0);var s=$('recst
  var to=setTimeout(function(){if(!done&&s)s.textContent='';try{ws.close();}catch(e){}},12000);
  ws.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
   if(m.t==='hello'){if(!m.online){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}return;}ws.send(JSON.stringify({t:'ctl',cmd:'rec_get',n:0}));}
-  else if(m.t==='ctlres'){done=true;clearTimeout(to);try{var j=JSON.parse(m.msg);var cb=$('recon-'+i);if(cb)cb.checked=!!j.on;var sb=$('senton-'+i);if(sb)sb.checked=!!j.sent;if(j.sentSens!=null)sentActive(i,j.sentSens);if(j.freeMb!=null||j.totalMb!=null)RECFREE[i]={free:j.freeMb,total:j.totalMb};recActiveQ(i,j.q==='MAXIMA'?2:(j.q==='ALTA'?1:0));var gb=$('recgb-'+i);if(gb)gb.value=j.gb;recGbLbl(i,j.gb);if(s){s.textContent=j.running?('Gravando · '+(j.clips||0)+' clipes · '+(j.mb||0)+' MB'):'Parada';s.className='recx-pill'+(j.running?' rec':'');}}catch(x){if(s)s.textContent='';}try{ws.close();}catch(e){}}
+  else if(m.t==='ctlres'){done=true;clearTimeout(to);try{var j=JSON.parse(m.msg);var cb=$('recon-'+i);if(cb)cb.checked=!!j.on;var sb=$('senton-'+i);if(sb)sb.checked=!!j.sent;if(j.sentSens!=null)sentActive(i,j.sentSens);if(j.freeMb!=null||j.totalMb!=null)RECFREE[i]={free:j.freeMb,total:j.totalMb};recActiveQ(i,j.q==='MAXIMA'?2:(j.q==='ALTA'?1:0));var gb=$('recgb-'+i);if(gb){recGbMax(i,j);gb.value=Math.min(j.gb,gb.max);}recGbLbl(i,gb?gb.value:j.gb);if(s){s.textContent=j.running?('Gravando · '+(j.clips||0)+' clipes · '+(j.mb||0)+' MB'):'Parada';s.className='recx-pill'+(j.running?' rec':'');}}catch(x){if(s)s.textContent='';}try{ws.close();}catch(e){}}
   else if(m.t==='offline'){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}}};
  ws.onerror=function(){if(s)s.textContent='';try{ws.close();}catch(e){}};}
 function recWS(c){return new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));}
