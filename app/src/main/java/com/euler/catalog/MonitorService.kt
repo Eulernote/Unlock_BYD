@@ -627,6 +627,20 @@ class MonitorService : Service() {
             "reboot_unit" -> {
                 Thread { val r = AdbShell.rebootUnit(applicationContext); reply(r.ok, r.output) }.start(); return
             }
+            // v238: teto solar e cortina (Chery/Jetour)
+            "roof_open", "roof_close", "shade_open", "shade_close" -> {
+                if (!DesayBus.isDesay()) { reply(false, "Ainda não disponível neste carro"); return }
+                Thread {
+                    val abrir = cmd.endsWith("_open")
+                    val r = if (cmd.startsWith("roof")) DesayBus.teto(applicationContext, abrir) else DesayBus.cortina(applicationContext, abrir)
+                    val nome = if (cmd.startsWith("roof")) "Teto" else "Cortina"
+                    reply(r == "ok", if (r == "ok") "$nome: ${if (abrir) "abrindo" else "fechando"}" else r)
+                }.start(); return
+            }
+            // v238: no Chery a trava, os faróis e a temperatura/velocidade do ar ainda não têm comando conhecido
+            "lock", "unlock", "flash", "find", "temp", "fan" -> if (DesayBus.isDesay()) {
+                reply(false, "Ainda não disponível neste carro"); return
+            }
             "ac_on", "ac_off" -> if (DesayBus.isDesay()) {
                 // v237: Chery/Jetour — liga/desliga pelo barramento DesaySV (sem shell)
                 if (cmd == "ac_on" && Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar o ar"); return }

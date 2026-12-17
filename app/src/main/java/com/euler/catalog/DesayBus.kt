@@ -275,6 +275,22 @@ object DesayBus {
         }
     } catch (t: Throwable) { "ERRO ${t.javaClass.simpleName}: ${t.message}" }
 
+    // ---------- v238: teto solar e cortina ----------
+    /** Vidro do teto: CAR_SETTING 6 = 1 fechado, 11 aberto (255/0 = carro sem teto). */
+    fun tetoAberto(ctx: Context): Boolean? = when (lerInt(ctx, M_CAR_SETTING, 6)) { 1 -> false; 11 -> true; else -> null }
+
+    /** Vidro do teto: VR 123 = 11 abre, 1 fecha (confirmado no Jetour T2). Não mandar outro comando com ele andando. */
+    fun teto(ctx: Context, abrir: Boolean): String = try {
+        if (tetoAberto(ctx) == null) "ERRO este carro não tem teto solar"
+        else { escrever(ctx, M_VR, 123, if (abrir) 11 else 1); "ok" }
+    } catch (t: Throwable) { "ERRO ${t.javaClass.simpleName}: ${t.message}" }
+
+    /** Cortina do teto: VR 124 = 5 abre, 6 fecha (jconfig-carbus; testando no Jetour T2). */
+    fun cortina(ctx: Context, abrir: Boolean): String = try {
+        if (tetoAberto(ctx) == null) "ERRO este carro não tem teto solar"
+        else { escrever(ctx, M_VR, 124, if (abrir) 5 else 6); "ok" }
+    } catch (t: Throwable) { "ERRO ${t.javaClass.simpleName}: ${t.message}" }
+
     fun texto(v: IntArray?): String = when {
         v == null -> "sem resposta"
         v.isEmpty() -> "vazio"
@@ -433,6 +449,7 @@ fun DesayBus.telemetria(ctx: Context, o: org.json.JSONObject) {
     // v236: vidros (só leitura) — [motorista, 2, 3, 4]: 1 fechado, 2 aberto
     val vid = (162..165).map { lerInt(ctx, M_CAR_SETTING, it) }
     if (vid.all { it == 1 || it == 2 }) o.put("vidros", org.json.JSONArray(vid.map { if (it == 2) 1 else 0 }))
+    tetoAberto(ctx)?.let { o.put("teto", if (it) 1 else 0) }   // v238
     d.marcha(lerInt(ctx, M_READONLY, 26))?.let { o.put("gear", it) }
     arLigado(ctx)?.let { o.put("ac", if (it) 1 else 0) }   // v237: Jetour lê invertido
     d.tempCabine(lerInt(ctx, M_HVAC, 10))?.let { o.put("actemp", it) }

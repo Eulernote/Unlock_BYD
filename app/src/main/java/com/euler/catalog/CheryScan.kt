@@ -347,26 +347,63 @@ object CheryScan {
             r.l("  Vidro $nome ($id): antes=$v0 → mandei $alvo → $v1 ${if (v1 == alvo) "✅" else "❌"} → voltei $v0 → $v2")
         } catch (t: Throwable) { r.l("  Vidro $nome: ${err(t)}") }
         r.l("     (anote qual vidro se mexeu em cada linha: 163, 164 e 165 ainda não sabemos qual é qual)")
-        // TETO SOLAR (VR 123): na v236 o 11 abriu metade e o 1 não fechou — provavelmente o 1 chegou com o teto
-        // ainda andando (só 4 s) e virou "parar". Agora: FECHA primeiro (o teto ficou aberto), espera o movimento
-        // terminar; depois abre com 18 s e fecha com 18 s. Se o 1 não fechar, tenta o item 122 e a cortina (124).
+        // v238: TETO SOLAR — VR 123: 11 abre / 1 fecha (confirmado). CORTINA — VR 124: 5 abre / 6 fecha (testando).
+        // Termina SEMPRE com o vidro do teto e a cortina fechados.
         try {
             val teto = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)
             if (teto == null || teto == 255 || teto == 0) r.l("  Teto solar: carro sem teto (posição=$teto) — pulado")
             else {
-                val pos = { "CS6=${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)} CS5=${DesayBus.texto(DesayBus.ler(app, DesayBus.M_CAR_SETTING, 5))} VR123=${DesayBus.texto(DesayBus.ler(app, DesayBus.M_VR, 123))}" }
-                r.l("  Teto solar — OLHE O TETO e anote o que acontece em cada passo:")
+                val pos = { "teto(CS6)=${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)} CS5=${DesayBus.texto(DesayBus.ler(app, DesayBus.M_CAR_SETTING, 5))} CS10=${DesayBus.texto(DesayBus.ler(app, DesayBus.M_CAR_SETTING, 10))} VR124=${DesayBus.texto(DesayBus.ler(app, DesayBus.M_VR, 124))} VR131=${DesayBus.texto(DesayBus.ler(app, DesayBus.M_VR, 131))}" }
+                r.l("  Teto solar e cortina — OLHE O TETO e anote o que acontece em cada passo:")
                 r.l("     antes: ${pos()}")
-                DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(18000)
-                r.l("     passo 1 — fechar (VR123=1), 18 s: ${pos()}")
+                if (DesayBus.tetoAberto(app) == true) {
+                    DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(18000)
+                    r.l("     passo 0 — o vidro do teto estava aberto: fechar (123=1), 18 s: ${pos()}")
+                }
+                DesayBus.escrever(app, DesayBus.M_VR, 124, 6); SystemClock.sleep(15000)
+                r.l("     passo 1 — FECHAR CORTINA (124=6), 15 s: ${pos()}")
+                DesayBus.escrever(app, DesayBus.M_VR, 124, 5); SystemClock.sleep(15000)
+                r.l("     passo 2 — ABRIR CORTINA (124=5), 15 s: ${pos()}")
+                DesayBus.escrever(app, DesayBus.M_VR, 124, 6); SystemClock.sleep(15000)
+                r.l("     passo 3 — FECHAR CORTINA (124=6), 15 s: ${pos()}")
                 DesayBus.escrever(app, DesayBus.M_VR, 123, 11); SystemClock.sleep(18000)
-                r.l("     passo 2 — abrir (VR123=11), 18 s: ${pos()}")
+                r.l("     passo 4 — ABRIR VIDRO DO TETO (123=11), 18 s: ${pos()}")
                 DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(18000)
-                r.l("     passo 3 — fechar (VR123=1), 18 s: ${pos()}")
-                DesayBus.escrever(app, DesayBus.M_VR, 122, 1); SystemClock.sleep(15000)
-                r.l("     passo 4 — reserva: VR122=1 (fechar?), 15 s: ${pos()}")
+                r.l("     passo 5 — FECHAR VIDRO DO TETO (123=1), 18 s: ${pos()}")
+                // garantia: vidro fechado e cortina fechada no fim
+                if (DesayBus.tetoAberto(app) == true) { DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(18000) }
+                DesayBus.escrever(app, DesayBus.M_VR, 124, 6); SystemClock.sleep(12000)
+                r.l("     fim (vidro e cortina mandados fechar): ${pos()}")
             }
         } catch (t: Throwable) { r.l("  Teto solar: ${err(t)}") }
+        // v238: TEMPERATURA (escreve no 76) e VELOCIDADE DO AR (escreve no 77) — jconfig-carbus; lê de volta 10 e 12.
+        try {
+            val t0 = DesayBus.lerInt(app, DesayBus.M_HVAC, 10); val f0 = DesayBus.lerInt(app, DesayBus.M_HVAC, 12)
+            r.l("  Ar: temp(10)=$t0 (${DesayDec.tempCabine(t0)} °C) · ventilação(12)=$f0")
+            val c0 = DesayDec.tempCabine(t0)
+            if (t0 != null && c0 != null) {
+                val alvo = Math.round(c0).toInt() + 1
+                // formato A (Jaecoo): °C − 15
+                DesayBus.escrever(app, DesayBus.M_HVAC, 76, alvo - 15); SystemClock.sleep(2500)
+                val ta = DesayBus.lerInt(app, DesayBus.M_HVAC, 10)
+                r.l("     temp formato A: 76=${alvo - 15} (°C−15 → $alvo °C) → leitura $ta ${if (ta != t0) "✅ mudou" else "❌"}")
+                // formato B (Jetour lê ÷2): °C × 2
+                DesayBus.escrever(app, DesayBus.M_HVAC, 76, alvo * 2); SystemClock.sleep(2500)
+                val tb = DesayBus.lerInt(app, DesayBus.M_HVAC, 10)
+                r.l("     temp formato B: 76=${alvo * 2} (°C×2 → $alvo °C) → leitura $tb ${if (tb != t0 && tb != ta) "✅ mudou" else "—"}")
+                // volta
+                DesayBus.escrever(app, DesayBus.M_HVAC, 76, t0); SystemClock.sleep(1500)   // a leitura usa o mesmo formato da escrita
+                if (DesayBus.lerInt(app, DesayBus.M_HVAC, 10) != t0) { DesayBus.escrever(app, DesayBus.M_HVAC, 76, Math.round(c0).toInt() - 15); SystemClock.sleep(1500) }
+                r.l("     temp voltou: leitura ${DesayBus.lerInt(app, DesayBus.M_HVAC, 10)} (antes $t0)")
+            }
+            if (f0 != null && f0 in 1..9) {
+                DesayBus.escrever(app, DesayBus.M_HVAC, 77, f0 + 1); SystemClock.sleep(2500)
+                val f1 = DesayBus.lerInt(app, DesayBus.M_HVAC, 12)
+                DesayBus.escrever(app, DesayBus.M_HVAC, 77, f0); SystemClock.sleep(2000)
+                r.l("     ventilação: 77=${f0 + 1} → leitura $f1 ${if (f1 == f0 + 1) "✅ obedeceu" else "❌"} → voltei $f0 → ${DesayBus.lerInt(app, DesayBus.M_HVAC, 12)}")
+            }
+            r.l("     painel do ar: " + DesayBus.fecharPainelAr(app))
+        } catch (t: Throwable) { r.l("  Ar temp/ventilação: ${err(t)}") }
     }
 
     /** v236: tenta abrir uma câmera por 1,5 s e fecha. Devolve "abriu ✅" ou o motivo. */
