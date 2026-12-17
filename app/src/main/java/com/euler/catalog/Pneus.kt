@@ -16,7 +16,7 @@ object Pneus {
     private fun psi(kpa: Double?): Int? = if (kpa == null || kpa.isNaN() || kpa < 100 || kpa > 450) null else Math.round(kpa * KPA_PSI).toInt()
 
     private fun arr(v: List<Int?>): JSONArray? =
-        if (v.all { it == null }) null else JSONArray().apply { v.forEach { put(it ?: JSONArray.NULL) } }
+        if (v.all { it == null }) null else JSONArray().apply { v.forEach { x -> if (x != null) put(x) else put(org.json.JSONObject.NULL) } }
 
     /** [dev] = instância do BYDAutoTyreDevice. */
     fun byd(dev: Any?): JSONArray? {
