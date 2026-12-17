@@ -94,6 +94,7 @@ object RecCam {
     @Volatile var sentinela = false; private set
     @Volatile var eventos = 0; private set
     @Volatile var ultimoMovimentoMs = 0L; private set
+    private var ultChecDeslMs = 0L; private var ultDesl = true
     /** Avisado (thread da gravação) quando um evento do sentinela começa — o MonitorService manda ao painel. */
     @Volatile var aoMovimento: ((String) -> Unit)? = null
     private var evAtivo = false
@@ -359,11 +360,19 @@ object RecCam {
             return
         }
         val cls = avmCls ?: throw IllegalStateException("sem classe AVMCamera")
+        // v241: Google 100F — não disputa a câmera com o carro; se ele pedir de volta, a gravação para.
+        val google = appCtx?.let { try { Store.isGoogle(it) } catch (_: Throwable) { false } } ?: false
+        if (google && Cam100F.carroUsando()) throw IllegalStateException("a câmera está com o carro agora (${Cam100F.usuarioAtual()})")
         var abertas = 0
         for (f in fontes) {
             try {
                 val obj: Any = AvmOpen.abrir(cls, f.id, appCtx) ?: continue
                 f.avm = obj
+                if (google) Cam100F.registrarCeder(obj) { ev ->
+                    val c = appCtx
+                    try { CrashReport.mark("gravação: o carro pediu a câmera ($ev) — parando") } catch (_: Throwable) {}
+                    if (c != null) android.os.Handler(android.os.Looper.getMainLooper()).post { try { RecordingService.desligar(c) } catch (_: Throwable) {} }
+                }
                 try { method(cls, "setCameraFps", 1)?.invoke(obj, 25) } catch (_: Throwable) {}
                 val dw = try { method(cls, "getPreviewWidth", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
                 val dh = try { method(cls, "getPreviewHeight", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
@@ -379,8 +388,11 @@ object RecCam {
                     mm.isAccessible = true
                     try { if (mm.invoke(obj, st, 0) != false) bound = true } catch (_: Throwable) {}
                 }
+                // v241: 100F não tem addTexture — liga por addPreviewSurface(Surface, 0).
+                if (!bound && google) { val sf = Surface(st); if (Cam100F.ligarSurface(obj, sf, 0)) bound = true else try { sf.release() } catch (_: Throwable) {} }
                 if (!bound) { fecharAvm(obj); f.avm = null; continue }
-                if (method(cls, "startPreview", 0)?.invoke(obj) == false) { fecharAvm(obj); f.avm = null; continue }
+                if (!(google && Cam100F.emPreview(obj) == true))
+                    if (method(cls, "startPreview", 0)?.invoke(obj) == false) { fecharAvm(obj); f.avm = null; continue }
                 abertas++
             } catch (_: Throwable) {}
         }
@@ -699,7 +711,11 @@ object RecCam {
     private fun gerirEvento() {
         val agora = System.currentTimeMillis()
         val mov = agora - ultimoMovimentoMs < 1500
-        if (!evAtivo && mov) iniciarEvento()
+        // v241: carro ligado (ignição ou tela acesa) → não abre evento nem avisa; o serviço troca o modo em seguida.
+        if (!evAtivo && mov) {
+            if (agora - ultChecDeslMs > 2000) { ultChecDeslMs = agora; ultDesl = appCtx?.let { Store.carroDesligado(it) } ?: true }
+            if (ultDesl) iniciarEvento() else ultimoMovimentoMs = 0L
+        }
         else if (evAtivo) {
             val dur = agora - evInicioMs
             if ((agora - ultimoMovimentoMs > EV_SOBRA_MS && dur > EV_MIN_MS) || dur > EV_MAX_MS) fecharEvento()

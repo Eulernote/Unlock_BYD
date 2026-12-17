@@ -66,6 +66,8 @@ object LiveCam {
     private var avm: Any? = null
     private var bdSurface: android.view.Surface? = null   // Geely: Surface do bdstar.render.engine
     private var camLabel = ""
+    @Volatile private var avmSurface: android.view.Surface? = null   // v241: 100F (addPreviewSurface)
+    @Volatile private var avmIniciouPreview = true
     @Volatile private var viewKey = ""   // "" = imagem inteira; "v:front"... = recorte de uma câmera do 360
     private var camKey = ""              // o que o celular escolheu (tag real ou "v:...")
     private var camW = 0
@@ -676,11 +678,19 @@ object LiveCam {
         val id = cameraId(tag)
         if (id < 0) throw IllegalStateException("o carro não tem a câmera '$tag'")
         val cls = bydClass("android.hardware.AVMCamera") ?: throw IllegalStateException("este carro não tem a câmera da BYD (AVMCamera)")
+        // v241: Google 100F — não disputa a câmera com o carro (ré/360 da tela abertas pelo sistema).
+        val google = appCtx?.let { try { Store.isGoogle(it) } catch (_: Throwable) { false } } ?: false
+        if (google && Cam100F.carroUsando()) throw IllegalStateException("a câmera está com o carro agora (${Cam100F.usuarioAtual()}) — tente de novo em instantes")
         // Escada de fábricas (DiLink3 e DiLink5): open(int)/getLocalCamera(int)/open(int,int)/
         // open(int,WatermarkRender)/construtor+open(). No DiLink5 o open(int) sozinho volta null.
         val obj: Any = AvmOpen.abrir(cls, id, appCtx) { Log.i(TAG, "abrir câmera id $id: $it") }
             ?: throw IllegalStateException("não consegui abrir a câmera da BYD (id $id)")
         avm = obj
+        // v241: aviso de "devolva a câmera" (como o Connect Pulse) — o carro pede, a gente solta na hora.
+        if (google) {
+            val ok = Cam100F.registrarCeder(obj) { ev -> main.post { try { if (avm === obj) { closeAvm(); CrashReport.mark("câmera: o carro pediu a câmera ($ev) — soltamos") } } catch (_: Throwable) {} } }
+            Log.i(TAG, "100F: aviso de ceder " + if (ok) "registrado" else "indisponível")
+        }
         try { method(cls, "setCameraFps", 1)?.invoke(obj, 25) } catch (_: Throwable) {}
         // Tamanho padrão da câmera (antes de qualquer setPreviewSize).
         defW = try { method(cls, "getPreviewWidth", 0)?.invoke(obj) as? Int ?: 0 } catch (_: Throwable) { 0 }
@@ -703,8 +713,16 @@ object LiveCam {
             mm.isAccessible = true
             try { if (mm.invoke(obj, st, 0) != false) bound = true } catch (_: Throwable) {}
         }
+        // v241: 100F não tem addTexture — liga por addPreviewSurface(Surface, 0) (faixa inteira).
+        if (!bound) {
+            val sf = android.view.Surface(st)
+            if (Cam100F.ligarSurface(obj, sf, 0)) { bound = true; avmSurface = sf } else try { sf.release() } catch (_: Throwable) {}
+        }
         if (!bound) throw IllegalStateException("não consegui ligar a imagem da câmera")
-        if (method(cls, "startPreview", 0)?.invoke(obj) == false) throw IllegalStateException("startPreview falhou")
+        // v241: se o carro já está com a câmera em preview (360 na tela), só pega carona — não reinicia.
+        avmIniciouPreview = true
+        if (google && Cam100F.emPreview(obj) == true) avmIniciouPreview = false
+        else if (method(cls, "startPreview", 0)?.invoke(obj) == false) throw IllegalStateException("startPreview falhou")
         camW = w; camH = hh; camLabel = tag
         viewKey = ""; camKey = tag
         Log.i(TAG, "câmera $tag (id $id) ${w}x$hh (padrão ${defW}x$defH) aberta")
@@ -955,8 +973,12 @@ object LiveCam {
         val o = avm ?: return
         avm = null
         val c = o.javaClass
+        avmSurface?.let { sf -> Cam100F.soltarSurface(o, sf); try { sf.release() } catch (_: Throwable) {} }
+        avmSurface = null
         try { helper?.surfaceTexture?.let { st -> c.methods.firstOrNull { it.name == "rmTexture" && it.parameterTypes.size == 2 }?.invoke(o, st, 0) } } catch (_: Throwable) {}
-        for (n in listOf("stopPreview", "close")) try { method(c, n, 0)?.invoke(o) } catch (_: Throwable) {}
+        // v241: se pegamos carona no preview do carro (360 na tela), não paramos o preview dele.
+        for (n in if (avmIniciouPreview) listOf("stopPreview", "close") else listOf("close")) try { method(c, n, 0)?.invoke(o) } catch (_: Throwable) {}
+        avmIniciouPreview = true
     }
 
     private fun closeCamera() {

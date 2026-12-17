@@ -1271,22 +1271,41 @@ class MainActivity : Activity() {
         val all = Button(this); all.text = "Instalar todos os que faltam"; styleBtn(all, SURFACE2, TEXT)
         all.background = rounded(SURFACE2, 10, 1, BORDER); all.setTextColor(TEXT)
         val alp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); alp.topMargin = dp(4); all.layoutParams = alp
-        all.setOnClickListener { askInstallSource(visible) }
+        all.setOnClickListener {
+            // v241: o "Instalar todos" também liga o guardião (acessibilidade) — antes só a ativação/boot ligavam
+            val app = applicationContext
+            Thread { try { val g = LiberarTudo.ligarGuardiao(app); VLog.add(app, "instalar todos → $g") } catch (_: Throwable) {} }.start()
+            askInstallSource(visible)
+        }
         container.addView(all)
 
-        // Carros com sistema Google: botão pra liberar a instalação de apps pelo próprio Upgrade Lab.
-        if (Store.grupo(this) == "byd_google") {
-            val lib = Button(this); lib.text = "✓ Liberar instalação nesta loja"; styleBtn(lib, SURFACE2, TEXT)
+        // v241: em TODOS os carros — libera tudo que o app precisa (usuários 0 e 10), conforme o grupo.
+        run {
+            val lib = Button(this); lib.text = "✓ Liberar todas as permissões para este aplicativo"; styleBtn(lib, SURFACE2, TEXT)
             lib.background = rounded(SURFACE2, 10, 1, BORDER); lib.setTextColor(TEXT)
             val liblp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); liblp.topMargin = dp(8); lib.layoutParams = liblp
             lib.setOnClickListener {
-                toast("Liberando instalação…")
+                toast("Liberando todas as permissões… (até 1 minuto)")
+                lib.isEnabled = false
                 Thread {
-                    val r = AdbShell.grantInstallPermission(applicationContext, applicationContext.packageName)
-                    runOnUiThread { toast(if (r.ok) "Instalação liberada ✓ — já pode instalar apps" else "Não consegui liberar: ${r.reason}") }
+                    val r = try { LiberarTudo.rodar(applicationContext) } catch (t: Throwable) { "Erro: ${t.message}" }
+                    runOnUiThread { lib.isEnabled = true; if (!isFinishing && !isDestroyed) showDiagnostic(r, jaEnviado = true) }
                 }.start()
             }
             container.addView(lib)
+            // v241: limpar dados de apps desinstalados (todos os usuários)
+            val lz = Button(this); lz.text = "🧹 Limpar dados de apps desinstalados"; styleBtn(lz, SURFACE2, TEXT)
+            lz.background = rounded(SURFACE2, 10, 1, BORDER); lz.setTextColor(TEXT)
+            val lzlp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT); lzlp.topMargin = dp(8); lz.layoutParams = lzlp
+            lz.setOnClickListener {
+                toast("Procurando restos de apps desinstalados…")
+                lz.isEnabled = false
+                Thread {
+                    val r = try { Limpeza.orfaos(applicationContext) } catch (t: Throwable) { "Erro: ${t.message}" }
+                    runOnUiThread { lz.isEnabled = true; if (!isFinishing && !isDestroyed) showDiagnostic(r, jaEnviado = true) }
+                }.start()
+            }
+            container.addView(lz)
         }
 
         // Projeção no cluster (opcional, via ADB). Abre a tela de configuração.

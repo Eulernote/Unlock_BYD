@@ -125,6 +125,7 @@ class MonitorService : Service() {
     @Volatile private var teleLastSoc = -1.0   // v181: p/ inferir carga pela subida do soc
     private var beat = 0
     private var scrRx: android.content.BroadcastReceiver? = null
+    private var pkgRx: android.content.BroadcastReceiver? = null
     private fun netName(): String = try {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         val n = cm.activeNetwork; val c = n?.let { cm.getNetworkCapabilities(it) }
@@ -174,7 +175,7 @@ class MonitorService : Service() {
             val on = Store.recOn(c)
             // v234: carro desligado + sentinela ligado = vigia por movimento (no lugar da gravação contínua).
             // Respeita o corte do modo guardião (12V baixa / bateria < 5%).
-            val sent = !Store.accOn(c) && Store.sentOn(c) && Vigia.armed(c)
+            val sent = Store.carroDesligado(c) && Store.sentOn(c) && Vigia.armed(c)
             val quer = on || sent
             RecCam.aoMovimento = { hora -> try { ws?.send(JSONObject().put("t", "sentinela").put("hora", hora).toString()) } catch (_: Throwable) {} }
             if (RecCam.isRunning() && quer && RecCam.sentinela != sent) {      // trocou ligado ↔ sentinela
@@ -213,6 +214,10 @@ class MonitorService : Service() {
         running = true
         beat()
         try { ModoRevisao.curarIcone(this) } catch (_: Throwable) {}
+        // v241: reserva da acessibilidade (acesso ao uso) e "liberar todas as permissões" 1x por versão
+        try { AppNaTela.iniciar(this) } catch (_: Throwable) {}
+        try { LiberarTudo.automatico(this) } catch (_: Throwable) {}
+        try { val app = applicationContext; Thread { try { Thread.sleep(40_000); VLog.add(app, PortaMalas.descobrir(app)) } catch (_: Throwable) {} }.start() } catch (_: Throwable) {}
         try {
             // v181: nos BYD simples a BYD zera o início automático ao atualizar/reexibir; re-garante o
             // do próprio app em silêncio (no máx. 1x/30min), sem abrir tela. No Google não precisa.
@@ -261,6 +266,9 @@ class MonitorService : Service() {
                         if (a.endsWith("ACC_ON")) { Store.setAccOn(c.applicationContext, true); Thread { try { Trips.onAcc(c.applicationContext, true) } catch (_: Throwable) {} }.start() }
                         else if (a.endsWith("ACC_OFF") || a == Intent.ACTION_SHUTDOWN) { Store.setAccOn(c.applicationContext, false); Thread { try { Trips.onAcc(c.applicationContext, false) } catch (_: Throwable) {} }.start() }
                     } catch (_: Throwable) {}
+                    // v241: ligou/desligou o carro ou a tela → reavalia na hora gravação × sentinela (antes esperava até 60 s)
+                    if (a.endsWith("ACC_ON") || a.endsWith("ACC_OFF") || a == Intent.ACTION_SCREEN_ON || a == Intent.ACTION_SCREEN_OFF)
+                        ui.postDelayed({ try { aplicaGravacao() } catch (_: Throwable) {} }, 2500)
                 }
             }
             val f = android.content.IntentFilter().apply {
@@ -269,6 +277,12 @@ class MonitorService : Service() {
                 addAction("com.byd.action.ACC_OFF"); addAction("com.byd.action.ACC_ON"); addAction("android.intent.action.ACTION_ACC_OFF"); addAction("android.intent.action.ACTION_ACC_ON")
             }
             registerReceiver(rx, f); scrRx = rx
+            // v241: app desinstalado de verdade → tira dos outros usuários e apaga as pastas que sobraram
+            val prx = object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) { try { Limpeza.aoRemover(c, i) } catch (_: Throwable) {} }
+            }
+            val pf = android.content.IntentFilter().apply { addAction(Intent.ACTION_PACKAGE_REMOVED); addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED); addDataScheme("package") }
+            try { registerReceiver(prx, pf); pkgRx = prx } catch (_: Throwable) {}
         } catch (_: Exception) {}
         connect()
         ui.postDelayed(pinger, 30_000)
@@ -385,6 +399,8 @@ class MonitorService : Service() {
         running = false
         VLog.add(this, "serviço encerrado")
         try { scrRx?.let { unregisterReceiver(it) } } catch (_: Exception) {}
+        try { pkgRx?.let { unregisterReceiver(it) } } catch (_: Exception) {}
+        try { AppNaTela.parar() } catch (_: Exception) {}
         ui.removeCallbacksAndMessages(null)
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Exception) {}
@@ -453,7 +469,12 @@ class MonitorService : Service() {
                         if (!telaOn && t.optInt("mov", 0) == 0 && Store.accOn(applicationContext)) Store.setAccOn(applicationContext, false)
                         t.put("acc", if (Store.accOn(applicationContext) || t.optInt("mov", 0) == 1) 1 else 0)
                         t.put("accSrc", "acc")
-                    } else if (t.optInt("mov", 0) == 1) t.put("acc", 1)
+                    } else {
+                        if (t.optInt("mov", 0) == 1) t.put("acc", 1)
+                        // v241: carros que informam a ignição pela telemetria (Chery/Google) passam a atualizar o ACC salvo
+                        Store.setAccOn(applicationContext, t.optInt("acc", 1) == 1)
+                    }
+                    if (PortaMalas.tem(applicationContext) == true) t.put("pm", 1)   // v241: painel mostra os botões do porta-malas
                     teleUltimoAtivo = t.optInt("chg", 0) == 1 || t.optInt("mov", 0) == 1
                     if (t.has("soc") || t.has("v12") || t.has("lat")) ws?.send(t.toString())
                     if (t.has("lat")) try { LivePos.enviar(applicationContext) } catch (_: Throwable) {}
@@ -648,6 +669,16 @@ class MonitorService : Service() {
                     val r = DesayBus.ar(applicationContext, cmd == "ac_on")
                     reply(r == "ok", if (r == "ok") (if (cmd == "ac_on") "Ar ligado" else "Ar desligado") else r)
                     try { val a = DesayBus.acJson(applicationContext); if (a != null) { lastAc = a.optBoolean("on").toString() + "/" + a.optInt("temp", -1) + "/" + a.optInt("fan", -1); ws?.send(a.toString()) } } catch (_: Throwable) {}
+                }.start(); return
+            }
+            // v241: porta-malas elétrico — só nos carros que têm (descoberto sozinho; ver PortaMalas)
+            "trunk_open", "trunk_close", "trunk_stop" -> {
+                if (PortaMalas.tem(applicationContext) == false) { reply(false, "Este carro não tem porta-malas elétrico"); return }
+                Thread {
+                    val st = when (cmd) { "trunk_open" -> 1; "trunk_close" -> 3; else -> 2 }
+                    val r = try { AdbShell.carCtl(applicationContext, "trunk $st") } catch (e: Exception) { AdbShell.Result(false, e.message ?: "erro") }
+                    val nome = when (st) { 1 -> "Porta-malas abrindo"; 3 -> "Porta-malas fechando"; else -> "Porta-malas parado" }
+                    reply(r.ok, if (r.ok) nome else "Não consegui mexer no porta-malas: " + (r.output.ifBlank { r.reason }).take(160))
                 }.start(); return
             }
             "win_open", "win_close", "win_stop", "win_vent" -> {

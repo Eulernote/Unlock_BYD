@@ -32,6 +32,7 @@ import android.widget.TextView
 class NavFloaterService : android.app.Service() {
     private lateinit var wm: WindowManager
     private var bar: View? = null
+    private var wmBar: WindowManager? = null   // v241: o WindowManager que de fato desenhou a barra
     private var lp: WindowManager.LayoutParams? = null
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -99,7 +100,7 @@ class NavFloaterService : android.app.Service() {
                         // gravity BOTTOM|END: x cresce para a esquerda, y cresce para cima.
                         p.x = (startX - ddx).toInt().coerceAtLeast(0)
                         p.y = (startY - ddy).toInt().coerceAtLeast(0)
-                        bar?.let { try { wm.updateViewLayout(it, p) } catch (_: Throwable) {} }
+                        bar?.let { try { (wmBar ?: wm).updateViewLayout(it, p) } catch (_: Throwable) {} }
                     }
                     true
                 }
@@ -138,7 +139,24 @@ class NavFloaterService : android.app.Service() {
         p.x = Store.navFloaterX(this); p.y = Store.navFloaterY(this)
         lp = p
         // O arrastar é tratado em cada botão (wireTouch): pressionar e segurar move a barra.
-        try { wm.addView(row, p); bar = row; if (ocultoPeloInstalador) row.visibility = View.GONE } catch (_: Throwable) { stopSelf() }
+        // v241: sem a permissão de sobrepor (ou se o sistema recusar a janela), desenha a barra pela
+        // ACESSIBILIDADE (TYPE_ACCESSIBILITY_OVERLAY) — não precisa da permissão de sobreposição.
+        val podeSobrepor = try { android.provider.Settings.canDrawOverlays(this) } catch (_: Throwable) { true }
+        fun pelaAcessibilidade(): Boolean {
+            val acc = AutostartService.instance ?: return false
+            if (Build.VERSION.SDK_INT < 22) return false
+            return try {
+                val wa = acc.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+                p.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+                wa.addView(row, p); wmBar = wa; bar = row
+                if (ocultoPeloInstalador) row.visibility = View.GONE
+                VLog.add(applicationContext, "botões flutuantes pela acessibilidade (sem permissão de sobrepor)")
+                true
+            } catch (_: Throwable) { false }
+        }
+        if (!podeSobrepor && pelaAcessibilidade()) return
+        try { wm.addView(row, p); wmBar = wm; bar = row; if (ocultoPeloInstalador) row.visibility = View.GONE }
+        catch (_: Throwable) { if (!pelaAcessibilidade()) stopSelf() }
     }
 
     private fun acao(action: Int) {
@@ -315,7 +333,8 @@ class NavFloaterService : android.app.Service() {
 
     private fun remover() {
         val b = bar ?: return; bar = null
-        try { wm.removeView(b) } catch (_: Throwable) {}
+        try { (wmBar ?: wm).removeView(b) } catch (_: Throwable) {}
+        wmBar = null
     }
 
     override fun onDestroy() { if (inst === this) inst = null; remover(); super.onDestroy() }

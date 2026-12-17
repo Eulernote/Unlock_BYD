@@ -26,6 +26,21 @@ object AvmOpen {
     fun abrir(cls: Class<*>, id: Int, ctx: Context?, log: ((String) -> Unit)? = null): Any? {
         fun usavel(o: Any?) = o != null && o !is Boolean && cls.isInstance(o)
 
+        // v241: Google 100F (Atto 2, Song Pro Flex…) — o jeito do Connect Pulse: new AVMCamera(id, 0) + open().
+        // Vem PRIMEIRO no Google; antes ele caía em fábricas que devolviam um objeto que não abria.
+        if (ctx != null && (try { Store.isGoogle(ctx) } catch (_: Throwable) { false })) {
+            try {
+                val c = cls.getDeclaredConstructor(I, I); c.isAccessible = true
+                val o = c.newInstance(id, 0)
+                val op = (cls.methods + cls.declaredMethods).firstOrNull { it.name == "open" && !Modifier.isStatic(it.modifiers) && it.parameterTypes.isEmpty() }?.also { it.isAccessible = true }
+                val r = op?.invoke(o)
+                if (op != null && r != false) { log?.invoke("100F: AVMCamera($id,0) + open(): ok"); return o }
+                log?.invoke("100F: AVMCamera($id,0) + open() = $r")
+                try { (cls.methods.firstOrNull { it.name == "close" && it.parameterTypes.isEmpty() })?.invoke(o) } catch (_: Throwable) {}
+            } catch (_: NoSuchMethodException) {
+            } catch (t: Throwable) { log?.invoke("100F: ${(t.cause ?: t).javaClass.simpleName}: ${(t.cause ?: t).message?.take(80)}") }
+        }
+
         // 1) Fábricas estáticas de 1 argumento (int): open(int), getLocalCamera(int).
         for (nome in listOf("open", "getLocalCamera")) {
             val m = estatico(cls, nome, arrayOf(I)) ?: continue

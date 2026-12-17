@@ -133,6 +133,7 @@ object Telemetry5 {
         if (geely) try { kwhGeely(ctx, o.optDouble("soc", -1.0), o.optInt("chg", 0) == 1)?.let { o.put("kwh", it) } } catch (_: Throwable) {}
         // SOH continua pelo shell (igual ao SentryEV), já guardado em cache
         try { Soh.cache(ctx)?.let { o.put("soh", it) } } catch (_: Throwable) {}
+        try { Pneus.car(m)?.let { o.put("pneus", it) } } catch (_: Throwable) {}   // v241: calibragem (psi)
         // sem carga = não vale a pena; deixa o caminho antigo tentar
         if (!o.has("soc") && !o.has("rangeTot")) return null
         return o

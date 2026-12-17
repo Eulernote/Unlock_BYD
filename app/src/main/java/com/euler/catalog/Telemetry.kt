@@ -82,6 +82,8 @@ object Telemetry {
         val o = JSONObject().put("t", "tele")
         val stat = device(ctx, "android.hardware.bydauto.statistic.BYDAutoStatisticDevice")
         val body = device(ctx, "android.hardware.bydauto.bodywork.BYDAutoBodyworkDevice")
+        // v241: calibragem dos pneus (psi)
+        try { Pneus.byd(device(ctx, "android.hardware.bydauto.tyre.BYDAutoTyreDevice")?.second)?.let { o.put("pneus", it) } } catch (_: Throwable) {}
         num(stat, "getElecPercentageValue")?.let { if (it > 0 && it <= 100) o.put("soc", Math.round(it * 10) / 10.0) }
         // v180: carros HÍBRIDOS — % de gasolina (getFuelPercentageValue), além da bateria. Nos elétricos
         // puros (ex.: Dolphin) isso devolve 255 e a autonomia de combustível 2046/2047 (sentinelas) → não
@@ -173,7 +175,7 @@ object Telemetry {
         }
         j ?: return
         var usou = false
-        for (k in listOf("soc", "odo", "range", "kwh", "btemp", "soh", "gas", "grange", "chg", "v12", "sys")) {
+        for (k in listOf("soc", "odo", "range", "kwh", "btemp", "soh", "gas", "grange", "chg", "v12", "sys", "pneus")) {
             if (!o.has(k) && j.has(k)) { o.put(k, j.get(k)); usou = true }
         }
         if (usou) { o.put("via", "shell"); o.remove("err") }

@@ -121,6 +121,8 @@ object Permissoes {
             val opArg = if (op == "REQUEST_INSTALL_PACKAGES" && desay) "66" else op
             sb.append("appops set $alvo $opArg allow 2>/dev/null; ")
             if (op == "MANAGE_EXTERNAL_STORAGE" && alvo == pkg) sb.append("appops set --uid $pkg $op allow 2>/dev/null; ")
+            // v241: também nos usuários 0 e 10 (carros Google/Automotive têm dois; o app pode estar em qualquer um)
+            if (!desay && alvo == pkg) sb.append("for U in 0 10; do appops set --user \$U $pkg $op allow 2>/dev/null; done; ")
         }
         sb.append("echo UBYD_OK")
         val r = try { AdbShell.run(ctx, sb.toString(), 30000) } catch (_: Throwable) { null }

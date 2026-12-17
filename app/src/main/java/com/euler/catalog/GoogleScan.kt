@@ -132,6 +132,7 @@ object GoogleScan {
             etapa("DESCOBERTA: PACOTES E PROVEDORES DA BYD") { pacotes(r) }
             etapa("DESCOBERTA: MENU DESENVOLVEDOR / ADB (caça)") { menuDev(r) }
             etapa("DESCOBERTA: SONDA DE TRAVA (DiLink5 — OMS/IBydCar)") { sondaTrava(r) }
+            etapa("DESCOBERTA: SONDA DE TRAVAS E PISCA (só leitura, v241)") { sondaTravaPisca(r, shellOk[0]) }
             etapa("DESCOBERTA: CLASSES DA BYD / AUTOMOTIVE NO SISTEMA") { classes(r) }
         }
         try { car.fechar() } catch (_: Throwable) {}
@@ -1006,6 +1007,58 @@ object GoogleScan {
                 r.l("    métodos de interesse: " + (if (ms.isEmpty()) "(nenhum)" else ms.joinToString("; ")))
             } else r.l("    interface $iface não está no nosso classpath — precisa decompilar o app da BYD que tranca (ex.: com.byd.carsettings)")
         }
+    }
+
+    /** v241: sonda de TRAVAS e PISCA do DiLink5 — SÓ LEITURA (não aciona nada). Três fontes:
+     *  1) métodos dos aparelhos BYDAuto de trava/luz pelo shell; 2) as interfaces OMS/IBydCar achadas
+     *  dentro dos APKs da BYD (carrega o APK só para listar os métodos); 3) propriedades android.car de
+     *  porta/trava/pisca que o carro declara (id, áreas e se é de escrita). */
+    private fun sondaTravaPisca(r: Rel, shellOk: Boolean) {
+        if (shellOk) {
+            val m = try { AdbShell.carCtlShell(r.app, "metodos").output } catch (t: Throwable) { "ERRO ${err(t)}" }
+            r.l("BYDAuto (pelo shell):"); m.split(" || ").forEach { r.l("  • " + it.take(900)) }
+        } else r.l("BYDAuto: sem shell")
+        val ifaces = listOf("com.byd.oms.aidl.vehicle.IVehicleService", "com.byd.drivingrestrictionlib.IBydCar",
+            "com.byd.oms.aidl.setting.ISettingService", "com.byd.oms.aidl.setting.IFullSettingService")
+        val pastas = listOf("/system/app", "/system/priv-app", "/product/app", "/product/priv-app", "/system_ext/app", "/system_ext/priv-app", "/vendor/app")
+        val apks = pastas.flatMap { d -> java.io.File(d).listFiles()?.toList() ?: emptyList() }
+            .flatMap { f -> if (f.isDirectory) (f.listFiles()?.filter { it.name.endsWith(".apk") } ?: emptyList()) else listOf(f) }
+            .filter { Regex("(?i)byd|oms|car|vehicle|setting|body|light").containsMatchIn(it.absolutePath) }
+        r.l("APKs da BYD vasculhados: ${apks.size}")
+        val rx = Regex("(?i)lock|door|light|flash|hazard|blink|emerg|turn|warn|lamp|find")
+        val achou = HashSet<String>()
+        for (apk in apks) {
+            if (achou.size == ifaces.size) break
+            val nomes = try { @Suppress("DEPRECATION") val df = dalvik.system.DexFile(apk.absolutePath); val e = df.entries(); val l = ArrayList<String>(); while (e.hasMoreElements()) l += e.nextElement(); df.close(); l } catch (_: Throwable) { continue }
+            for (i in ifaces) {
+                if (i in achou || i !in nomes) continue
+                achou += i
+                val cl = try { dalvik.system.PathClassLoader(apk.absolutePath, GoogleScan::class.java.classLoader) } catch (_: Throwable) { null }
+                val c = try { cl?.let { Class.forName(i, false, it) } } catch (_: Throwable) { null }
+                val ms = c?.methods?.filter { rx.containsMatchIn(it.name) }?.map { it.name + "(" + it.parameterTypes.joinToString(",") { p -> p.simpleName } + ")" }?.distinct()?.sorted() ?: emptyList()
+                r.l("• $i  [${apk.name}]\n    " + (if (ms.isEmpty()) "(sem métodos de trava/luz)" else ms.joinToString("; ").take(1500)))
+            }
+        }
+        ifaces.filter { it !in achou }.forEach { r.l("• $it: não achada nos APKs") }
+        try {
+            val carCls = Class.forName("android.car.Car")
+            val car = carCls.getMethod("createCar", Context::class.java).invoke(null, r.app)
+            val cpm = car?.let { carCls.getMethod("getCarManager", String::class.java).invoke(it, "property") }
+            val lst = cpm?.javaClass?.getMethod("getPropertyList")?.invoke(cpm) as? List<*>
+            val pid = try { Class.forName("android.car.VehiclePropertyIds") } catch (_: Throwable) { null }
+            var n = 0
+            lst?.forEach { cfg0 ->
+                val cfg = cfg0 ?: return@forEach
+                val id = (cfg.javaClass.getMethod("getPropertyId").invoke(cfg) as? Int) ?: return@forEach
+                val nome = try { pid?.getMethod("toString", Int::class.javaPrimitiveType)?.invoke(null, id) as? String } catch (_: Throwable) { null } ?: "0x" + Integer.toHexString(id)
+                if (!Regex("(?i)DOOR|LOCK|HAZARD|TURN_SIGNAL|LIGHT|HORN").containsMatchIn(nome)) return@forEach
+                val acc = try { cfg.javaClass.getMethod("getAccess").invoke(cfg) } catch (_: Throwable) { "?" }
+                val areas = try { (cfg.javaClass.getMethod("getAreaIds").invoke(cfg) as? IntArray)?.joinToString(",") { "0x" + Integer.toHexString(it) } } catch (_: Throwable) { "?" }
+                r.l("  android.car $nome (0x${Integer.toHexString(id)}) acesso=$acc (1 leitura · 2 escrita · 3 ambos) áreas=$areas"); n++
+            }
+            if (n == 0) r.l("android.car: nenhuma propriedade de porta/trava/pisca declarada")
+            try { car?.javaClass?.getMethod("disconnect")?.invoke(car) } catch (_: Throwable) {}
+        } catch (t: Throwable) { r.l("android.car: ${err(t)}") }
     }
 
     /** Vasculha os .jar do sistema atrás de classes da BYD/Automotive e lista os métodos úteis. */

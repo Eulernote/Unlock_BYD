@@ -241,6 +241,7 @@ object CarCtl {
             if (v in 5.0..20.0) o.put("v12", Math.round(v * 100) / 100.0)
         }
         primeiro(body, "getAutoSystemState")?.let { o.put("sys", it.toInt()) }
+        try { Pneus.byd(dev(ctx, "tyre"))?.let { o.put("pneus", it) } } catch (_: Throwable) {}   // v241
         if (!o.has("soc") && lastDevErr.isNotEmpty()) o.put("err", lastDevErr.take(160))
         return o
     }
@@ -286,6 +287,26 @@ object CarCtl {
             "call" -> call(dev(ctx, a.getOrNull(0) ?: ""), a.getOrNull(1) ?: "", *a.drop(2).mapNotNull { it.toIntOrNull() }.toIntArray())
             "buf" -> buf(ctx, ints.firstOrNull() ?: 22)
             // v186: vidros pelo mesmo método do BydControl (setAllWindowState), para rodar também pelo shell.
+            // v241: SONDA (só leitura) — lista os métodos de trava/pisca/luz dos aparelhos da BYD, sem chamar nenhum.
+            "metodos" -> {
+                val rx = Regex("(?i)lock|door|light|flash|hazard|blink|emerg|turn|horn|find|warn|lamp|backdoor")
+                val chaves = a.ifEmpty { listOf("lock", "lock2", "light", "special", "body", "setting") }
+                chaves.joinToString(" || ") { k ->
+                    val o = dev(ctx, k)
+                    if (o == null) "$k: não abriu ($lastDevErr)" else "$k: " + o.javaClass.methods.filter { rx.containsMatchIn(it.name) && it.declaringClass.name.contains("bydauto") }
+                        .map { it.name + "(" + it.parameterTypes.joinToString(",") { t -> t.simpleName } + ")" }.distinct().sorted().joinToString(" ").ifBlank { "(nenhum)" }
+                }
+            }
+            // v241: porta-malas elétrico (igual ao Connect Pulse): voiceCtlBackDoor 1 abre · 2 para · 3 fecha
+            "trunk" -> { val st = dev(ctx, "setting"); call(st, "voiceCtlBackDoor", ints.firstOrNull() ?: 1) }
+            // v241: o carro tem porta-malas elétrico? lê os getters do porta-malas (sem acionar nada)
+            "trunk_cap" -> {
+                val st = dev(ctx, "setting")
+                val nomes = st?.javaClass?.methods?.map { it.name }?.filter { Regex("(?i)backdoor|tail|trunk").containsMatchIn(it) }?.distinct()?.sorted() ?: emptyList()
+                val vals = listOf("getBackDoorElectricMode", "getBackDoorOpenedHeight", "getBackDoorState", "getElectricBackDoorState")
+                    .mapNotNull { n -> numCall(st, n)?.let { "$n=${it.toInt()}" } }
+                "metodos=${nomes.joinToString(",").ifBlank { "-" }} valores=${vals.joinToString(",").ifBlank { "-" }}"
+            }
             "winall" -> { val body = dev(ctx, "body"); val v = (0..3).map { ints.getOrNull(it) ?: 3 }; call(body, "setAllWindowState", *v.toIntArray()) }
             "acjson" -> acJson(ctx)?.toString() ?: "ERRO sem leitura do ar ($lastDevErr)"
             "tele" -> teleJson(ctx).toString()

@@ -136,6 +136,13 @@ object Store {
     // Ignição do carro (ACC). Persistido pra sobreviver a restart (ex.: central reinicia carregando com o carro desligado).
     fun accOn(ctx: Context): Boolean = prefs(ctx).getBoolean("acc_on", true)
     fun setAccOn(ctx: Context, v: Boolean) { prefs(ctx).edit().putBoolean("acc_on", v).apply() }
+    /** v241: o sentinela só vale com o carro DESLIGADO de verdade: ignição desligada E tela da central apagada.
+     *  (Antes bastava o ACC salvo, que às vezes ficava "desligado" com o carro ligado → avisava movimento rodando.) */
+    fun carroDesligado(ctx: Context): Boolean {
+        if (accOn(ctx)) return false
+        val tela = try { (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isInteractive } catch (_: Throwable) { false }
+        return !tela
+    }
     fun recBudgetBytes(ctx: Context): Long = recBudgetGb(ctx).toLong() * 1024L * 1024L * 1024L
     /** Gravação com o carro ligado (contínua) habilitada pelo cliente no painel. v189. */
     fun recOn(ctx: Context): Boolean = prefs(ctx).getBoolean("rec_on", false)
