@@ -89,8 +89,11 @@ object Permissoes {
         val uid = pi.applicationInfo?.uid ?: return emptyList()
         val aom = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
         val out = ArrayList<String>()
+        val proprio = pi.packageName == ctx.packageName
         for ((perm, op) in ESPECIAIS) {
             if (perm !in pedidas) continue
+            // v242: "acesso a todos os arquivos" só existe no Android 11+ (no Android 10 o armazenamento comum basta)
+            if (op == "MANAGE_EXTERNAL_STORAGE" && Build.VERSION.SDK_INT < 30) continue
             val opStr = when (op) {
                 "SYSTEM_ALERT_WINDOW" -> AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW
                 "REQUEST_INSTALL_PACKAGES" -> "android:request_install_packages"
@@ -100,9 +103,33 @@ object Permissoes {
                 if (Build.VERSION.SDK_INT >= 29) aom.unsafeCheckOpNoThrow(opStr, uid, pi.packageName)
                 else @Suppress("DEPRECATION") aom.checkOpNoThrow(opStr, uid, pi.packageName)
             } catch (_: Throwable) { -1 }
+            // v242: o Android não deixa um app ler as permissões de OUTRO app (-1) — aí não dá para afirmar que falta;
+            // quem confere esses é o shell (conferirPeloShell).
+            if (modo == -1 && !proprio) { out += "?$op"; continue }
             if (modo != AppOpsManager.MODE_ALLOWED) out += op
         }
         return out
+    }
+
+    /** v242: confere pelo shell (appops get) o que o app não consegue ler dos outros apps. Devolve só o que falta de verdade. */
+    private fun conferirPeloShell(ctx: Context, faltas: Map<String, List<String>>): Map<String, List<String>>? {
+        val alvo = faltas.filterValues { it.isNotEmpty() }
+        if (alvo.isEmpty()) return emptyMap()
+        val sb = StringBuilder()
+        for ((pkg, ops) in alvo) for (o in ops) { val op = o.removePrefix("?"); sb.append("echo \"@@ $pkg $op \$(appops get $pkg $op 2>&1 | tr '\\n' ' ')\"; ") }
+        sb.append("echo UBYD_OK")
+        val r = try { AdbShell.run(ctx, sb.toString(), 30000) } catch (_: Throwable) { null } ?: return null
+        if (!r.output.contains("UBYD_OK")) return null
+        val res = LinkedHashMap<String, MutableList<String>>()
+        for (ln in r.output.lines()) {
+            if (!ln.startsWith("@@ ")) continue
+            val parts = ln.removePrefix("@@ ").split(' ', limit = 3)
+            if (parts.size < 2) continue
+            val pkg = parts[0]; val op = parts[1]; val txt = parts.getOrElse(2) { "" }
+            val ok = Regex("$op: allow", RegexOption.IGNORE_CASE).containsMatchIn(txt) || txt.contains("allow;") || txt.trim().endsWith("allow")
+            if (!ok) res.getOrPut(pkg) { ArrayList() }.add(op)
+        }
+        return res
     }
 
     fun nome(op: String) = NOME_ESPECIAL[op] ?: op
@@ -116,7 +143,7 @@ object Permissoes {
         val desay = DesayBus.isDesay() || Store.isChery(ctx)
         val pm = ctx.packageManager
         val sb = StringBuilder()
-        for ((pkg, ops) in faltas) for (op in ops) {
+        for ((pkg, ops0) in faltas) for (op in ops0.map { it.removePrefix("?") }) {
             val alvo = if (pkg.contains("install", true)) (try { pm.getApplicationInfo(pkg, 0).uid.toString() } catch (_: Throwable) { continue }) else pkg
             val opArg = if (op == "REQUEST_INSTALL_PACKAGES" && desay) "66" else op
             sb.append("appops set $alvo $opArg allow 2>/dev/null; ")
@@ -160,7 +187,15 @@ object Permissoes {
                 faltas.clear(); faltas.putAll(rest)
             }
         }
-        sb.append("Shell (ADB local): ").append(if (shellOk) "ok — especiais liberadas" else if (faltas.isEmpty()) "não precisou" else "indisponível").append('\n')
+        // v242: o que o app não consegue ler dos outros ("?op") é conferido pelo shell; sem shell, fica como "não confirmado"
+        var naoConfirmado = 0
+        if (faltas.values.any { l -> l.any { it.startsWith("?") } }) {
+            val conf = if (usarShell) conferirPeloShell(app, faltas) else null
+            if (conf != null) { faltas.clear(); faltas.putAll(conf) }
+            else { naoConfirmado = faltas.values.sumOf { l -> l.count { it.startsWith("?") } }; val limpo = faltas.mapValues { e -> e.value.map { it.removePrefix("?") } }; faltas.clear(); faltas.putAll(limpo) }
+        }
+        sb.append("Shell (ADB local): ").append(if (shellOk) "ok — especiais liberadas e conferidas" else if (faltas.isEmpty()) "não precisou" else "indisponível").append('\n')
+        if (naoConfirmado > 0) sb.append("Sem shell para conferir $naoConfirmado permissão(ões) especial(is) dos outros apps (listadas abaixo como faltando)\n")
         if (faltas.isEmpty()) sb.append("Permissões especiais: todas ok ✅\n")
         else {
             sb.append("Permissões especiais FALTANDO (precisam de shell ou de um toque no carro):\n")
@@ -183,6 +218,8 @@ object Permissoes {
         concederPerigosas(app, pi)
         var f = especiaisFaltando(app, pi)
         if (f.isNotEmpty() && liberarPeloShell(app, mapOf(pkg to f))) f = especiaisFaltando(app, pi)
+        // v242: o que o app não consegue ler é conferido pelo shell; sem shell, conta como faltando (abre a tela de ajuste)
+        if (f.any { it.startsWith("?") }) f = conferirPeloShell(app, mapOf(pkg to f))?.get(pkg) ?: f.map { it.removePrefix("?") }
         return f
     }
 

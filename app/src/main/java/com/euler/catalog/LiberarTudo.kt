@@ -74,7 +74,10 @@ object LiberarTudo {
             }
             val pm = app.packageManager
             fun tem(p: String) = try { app.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED } catch (_: Throwable) { false }
-            l(try { pm.canRequestPackageInstalls() } catch (_: Throwable) { false }, "Instalar apps")
+            // v242: com targetSdk 25 o canRequestPackageInstalls() sempre diz "não" — o que vale é a operação liberada
+            // (ou ser Device Owner, que instala direto pela loja).
+            l(opOk(app, "android:request_install_packages") || AdbShell.isDeviceOwner(app) || (try { pm.canRequestPackageInstalls() } catch (_: Throwable) { false }), "Instalar apps",
+              if (AdbShell.isDeviceOwner(app) && !opOk(app, "android:request_install_packages")) "pelo Device Owner" else "")
             l(if (Build.VERSION.SDK_INT >= 30) (try { Environment.isExternalStorageManager() } catch (_: Throwable) { false }) || tem("android.permission.WRITE_EXTERNAL_STORAGE")
               else tem("android.permission.WRITE_EXTERNAL_STORAGE"), "Armazenamento")
             l(try { Settings.canDrawOverlays(app) } catch (_: Throwable) { false }, "Sobreposição (barra flutuante)")
