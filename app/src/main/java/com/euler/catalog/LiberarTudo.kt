@@ -46,7 +46,7 @@ object LiberarTudo {
             val byd = g == "byd_simples" || google
             val chery = g == "chery"
             val sb = StringBuilder()
-            sb.append("LIBERAR TODAS AS PERMISSÕES (v241 · $origem)\nGrupo: $g · usuário do app: ${Platform.androidUserId()}\n\n")
+            sb.append("LIBERAR TODAS AS PERMISSÕES (v${try { app.packageManager.getPackageInfo(app.packageName, 0).versionCode } catch (_: Throwable) { 0 }} · $origem)\nGrupo: $g · usuário do app: ${Platform.androidUserId()}\n\n")
 
             // 1) Device Owner (todos os grupos que o têm): comuns de todos os apps + política AUTO_GRANT
             val perm = try { Permissoes.aplicarTodos(app, usarShell = true) } catch (t: Throwable) { null }
