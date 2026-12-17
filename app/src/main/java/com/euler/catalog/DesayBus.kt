@@ -91,7 +91,7 @@ object DesayBus {
         Item("Porta traseira dir.", M_READONLY, 18),
         Item("Porta-malas", M_READONLY, 19),
         Item("Pisca-alerta", M_READONLY, 79),
-        Item("Ar: sistema (1 ligado)", M_HVAC, 18),
+        Item("Ar: sistema (Jaecoo 1 = ligado; Jetour 0 = ligado)", M_HVAC, 18),
         Item("Ar: compressor A/C (1 ligado)", M_HVAC, 1),
         Item("Ar: automático (1)", M_HVAC, 4),
         Item("Ar: recirculação (0 = recircula)", M_HVAC, 8),
@@ -232,6 +232,48 @@ object DesayBus {
         }
         if (fechou) "fechei" else "não abriu"
     } catch (t: Throwable) { "erro ${t.javaClass.simpleName}" }
+
+    // ---------- v237: controles (vidros, ar) ----------
+
+    /** Jetour (T2…): a leitura do ar é invertida (HVAC 18: 0 = ligado, 1 = desligado). */
+    fun isJetour(ctx: Context): Boolean =
+        ctx.getSharedPreferences("ubyd", Context.MODE_PRIVATE).getString("model", "").orEmpty().contains("jetour", true)
+
+    /** Ar ligado? Jaecoo: 18 = 1 ligado. Jetour: 18 = 0 ligado, 1 desligado. */
+    fun arLigado(ctx: Context): Boolean? {
+        val r = lerInt(ctx, M_HVAC, 18) ?: return null
+        return if (isJetour(ctx)) when (r) { 0 -> true; 1 -> false; else -> null } else r == 1
+    }
+
+    /** Liga (true) ou desliga o ar: HVAC 18 = 1 liga, 2 desliga (igual nos dois carros). */
+    fun ar(ctx: Context, ligar: Boolean): String = try {
+        escrever(ctx, M_HVAC, 18, if (ligar) 1 else 2)
+        Thread.sleep(2500)
+        val agora = arLigado(ctx)
+        fecharPainelAr(ctx)
+        if (agora == ligar) "ok" else "ERRO o ar não mudou (leitura ${lerInt(ctx, M_HVAC, 18)})"
+    } catch (t: Throwable) { "ERRO ${t.javaClass.simpleName}: ${t.message}" }
+
+    /** Estado do ar para o painel (mesmo formato do BYD). */
+    fun acJson(ctx: Context): org.json.JSONObject? {
+        if (!disponivel(ctx)) return null
+        val on = arLigado(ctx) ?: return null
+        val o = org.json.JSONObject().put("t", "ac").put("on", on)
+        DesayDec.tempCabine(lerInt(ctx, M_HVAC, 10))?.let { o.put("temp", Math.round(it).toInt()) }
+        lerInt(ctx, M_HVAC, 12)?.takeIf { it in 0..10 }?.let { o.put("fan", it) }
+        return o
+    }
+
+    /** Vidros (CAR_SETTING 162..165): escrever 2 abre, 1 fecha (motorista confirmado no Jetour T2). Não há "parar". */
+    fun vidros(ctx: Context, abrir: Boolean): String = try {
+        val alvo = if (abrir) 2 else 1
+        val antes = (162..165).map { lerInt(ctx, M_CAR_SETTING, it) }
+        if (antes.none { it == 1 || it == 2 }) "ERRO este carro não tem os itens de vidro"
+        else {
+            for ((k, id) in (162..165).withIndex()) if (antes[k] == 1 || antes[k] == 2) { escrever(ctx, M_CAR_SETTING, id, alvo); Thread.sleep(150) }
+            "ok"
+        }
+    } catch (t: Throwable) { "ERRO ${t.javaClass.simpleName}: ${t.message}" }
 
     fun texto(v: IntArray?): String = when {
         v == null -> "sem resposta"
@@ -392,7 +434,7 @@ fun DesayBus.telemetria(ctx: Context, o: org.json.JSONObject) {
     val vid = (162..165).map { lerInt(ctx, M_CAR_SETTING, it) }
     if (vid.all { it == 1 || it == 2 }) o.put("vidros", org.json.JSONArray(vid.map { if (it == 2) 1 else 0 }))
     d.marcha(lerInt(ctx, M_READONLY, 26))?.let { o.put("gear", it) }
-    lerInt(ctx, M_HVAC, 18)?.let { o.put("ac", if (it == 1) 1 else 0) }
+    arLigado(ctx)?.let { o.put("ac", if (it) 1 else 0) }   // v237: Jetour lê invertido
     d.tempCabine(lerInt(ctx, M_HVAC, 10))?.let { o.put("actemp", it) }
     d.pneusKpa(ler(ctx, M_READONLY, 140))?.let { p -> if (p.any { it != null }) o.put("tpms", org.json.JSONArray(p.map { it ?: org.json.JSONObject.NULL })) }
     val sk = d.tudo(ler(ctx, M_READONLY, 93)); val sd = d.tudo(ler(ctx, M_READONLY, 94))

@@ -147,6 +147,8 @@ object CarCtl {
 
     /** Estado atual do ar: {t:'ac', on, temp, fan} ou null se não conseguir ler. Usado pelo painel em tempo real. */
     fun acState(ctx: Context): org.json.JSONObject? {
+        // v237: Chery/Jetour (DesaySV) — pelo barramento da própria central
+        if (DesayBus.isDesay()) return try { DesayBus.acJson(ctx.applicationContext) } catch (_: Throwable) { null }
         val local = try { acJson(BydUnlock.BypassCtx(ctx.applicationContext)) } catch (_: Throwable) { null }
         if (local != null) return local
         // v186: carros onde o app não tem permissão (ex.: Denza) — lê pelo shell, se já aprendeu que funciona.

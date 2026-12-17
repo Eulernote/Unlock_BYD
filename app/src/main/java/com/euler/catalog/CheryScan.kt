@@ -319,41 +319,54 @@ object CheryScan {
         val vel = DesayBus.lerInt(app, DesayBus.M_READONLY, 0)
         val parado = marcha == 1 && (vel ?: 1) == 0
         r.l("  Carro: marcha=${DesayDec.marcha(marcha) ?: marcha} · velocidade=$vel km/h → ${if (parado) "parado em P ✅" else "NÃO está parado em P — testes de teto/vidro pulados"}")
-        // AR: item 18 — comando 1 liga / 2 desliga; status 1 = ligado
+        // AR: item 18 — comando 1 liga / 2 desliga. Leitura: Jaecoo 1 = ligado; Jetour 0 = ligado (invertida).
         try {
-            val antes18 = DesayBus.lerInt(app, DesayBus.M_HVAC, 18)
-            val ligado = antes18 == 1
-            DesayBus.escrever(app, DesayBus.M_HVAC, 18, if (ligado) 2 else 1); SystemClock.sleep(3000)
-            val depois = DesayBus.lerInt(app, DesayBus.M_HVAC, 18)
-            r.l("  Ar: antes=$antes18 → mandei ${if (ligado) "desligar (2)" else "ligar (1)"} → depois=$depois ${if ((depois == 1) != ligado) "✅ obedeceu" else "❌ não mudou"}")
-            DesayBus.escrever(app, DesayBus.M_HVAC, 18, if (ligado) 1 else 2); SystemClock.sleep(2500)
-            r.l("     voltou: ${DesayBus.lerInt(app, DesayBus.M_HVAC, 18)} · painel do ar: " + DesayBus.fecharPainelAr(app))
+            val r0 = DesayBus.lerInt(app, DesayBus.M_HVAC, 18)
+            val ligado = DesayBus.arLigado(app)
+            if (ligado == null) r.l("  Ar: leitura $r0 desconhecida — teste pulado")
+            else {
+                r.l("  Ar: leitura=$r0 → ${if (ligado) "LIGADO" else "desligado"}${if (DesayBus.isJetour(app)) " (Jetour: 0 = ligado)" else ""}")
+                val res1 = DesayBus.ar(app, !ligado)
+                r.l("     mandei ${if (ligado) "desligar (2)" else "ligar (1)"} → ${if (res1 == "ok") "✅ obedeceu" else res1}")
+                SystemClock.sleep(1500)
+                val res2 = DesayBus.ar(app, ligado)
+                r.l("     voltei a ${if (ligado) "ligar" else "desligar"} → ${if (res2 == "ok") "✅ voltou" else res2} · leitura agora ${DesayBus.lerInt(app, DesayBus.M_HVAC, 18)}")
+            }
         } catch (t: Throwable) { r.l("  Ar: ${err(t)}") }
         if (!parado) return
-        // TETO SOLAR (VR 123: 11 abre, 1 fecha — confirmado no Jaecoo 7) só se o carro tiver (CAR_SETTING 6 != 255)
+        // VIDROS 162..165: 2 abre, 1 fecha (motorista confirmado). Testa os quatro, um de cada vez.
+        val nomes = mapOf(162 to "motorista", 163 to "vidro 2", 164 to "vidro 3", 165 to "vidro 4")
+        for ((id, nome) in nomes) try {
+            val v0 = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, id)
+            if (v0 != 1 && v0 != 2) { r.l("  Vidro $nome ($id): leitura=$v0 — pulado"); continue }
+            val alvo = if (v0 == 1) 2 else 1
+            DesayBus.escrever(app, DesayBus.M_CAR_SETTING, id, alvo); SystemClock.sleep(5000)
+            val v1 = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, id)
+            DesayBus.escrever(app, DesayBus.M_CAR_SETTING, id, v0); SystemClock.sleep(6000)
+            val v2 = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, id)
+            r.l("  Vidro $nome ($id): antes=$v0 → mandei $alvo → $v1 ${if (v1 == alvo) "✅" else "❌"} → voltei $v0 → $v2")
+        } catch (t: Throwable) { r.l("  Vidro $nome: ${err(t)}") }
+        r.l("     (anote qual vidro se mexeu em cada linha: 163, 164 e 165 ainda não sabemos qual é qual)")
+        // TETO SOLAR (VR 123): na v236 o 11 abriu metade e o 1 não fechou — provavelmente o 1 chegou com o teto
+        // ainda andando (só 4 s) e virou "parar". Agora: FECHA primeiro (o teto ficou aberto), espera o movimento
+        // terminar; depois abre com 18 s e fecha com 18 s. Se o 1 não fechar, tenta o item 122 e a cortina (124).
         try {
             val teto = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)
             if (teto == null || teto == 255 || teto == 0) r.l("  Teto solar: carro sem teto (posição=$teto) — pulado")
             else {
-                DesayBus.escrever(app, DesayBus.M_VR, 123, 11); SystemClock.sleep(4000)
-                val ab = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)
-                DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(6000)
-                r.l("  Teto solar: antes=$teto → abrir(11) → $ab → fechar(1) → ${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)}  (veja se o teto se mexeu)")
+                val pos = { "CS6=${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)} CS5=${DesayBus.texto(DesayBus.ler(app, DesayBus.M_CAR_SETTING, 5))} VR123=${DesayBus.texto(DesayBus.ler(app, DesayBus.M_VR, 123))}" }
+                r.l("  Teto solar — OLHE O TETO e anote o que acontece em cada passo:")
+                r.l("     antes: ${pos()}")
+                DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(18000)
+                r.l("     passo 1 — fechar (VR123=1), 18 s: ${pos()}")
+                DesayBus.escrever(app, DesayBus.M_VR, 123, 11); SystemClock.sleep(18000)
+                r.l("     passo 2 — abrir (VR123=11), 18 s: ${pos()}")
+                DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(18000)
+                r.l("     passo 3 — fechar (VR123=1), 18 s: ${pos()}")
+                DesayBus.escrever(app, DesayBus.M_VR, 122, 1); SystemClock.sleep(15000)
+                r.l("     passo 4 — reserva: VR122=1 (fechar?), 15 s: ${pos()}")
             }
         } catch (t: Throwable) { r.l("  Teto solar: ${err(t)}") }
-        // v236: VIDRO DO MOTORISTA — o 162 lê 1 fechado / 2 aberto (Jetour T2). Testa se escrever nele move o vidro.
-        try {
-            val v0 = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 162)
-            if (v0 != 1 && v0 != 2) r.l("  Vidro motorista (162): leitura=$v0 — carro sem esse item, pulado")
-            else {
-                val alvo = if (v0 == 1) 2 else 1
-                DesayBus.escrever(app, DesayBus.M_CAR_SETTING, 162, alvo); SystemClock.sleep(5000)
-                val v1 = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 162)
-                DesayBus.escrever(app, DesayBus.M_CAR_SETTING, 162, v0); SystemClock.sleep(6000)
-                val v2 = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 162)
-                r.l("  Vidro motorista (162): antes=$v0 → mandei $alvo → $v1 ${if (v1 == alvo) "✅ obedeceu" else "❌ não mudou"} → voltei $v0 → $v2  (veja se o vidro se mexeu)")
-            }
-        } catch (t: Throwable) { r.l("  Vidro motorista: ${err(t)}") }
     }
 
     /** v236: tenta abrir uma câmera por 1,5 s e fecha. Devolve "abriu ✅" ou o motivo. */

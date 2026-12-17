@@ -576,6 +576,8 @@ class MonitorService : Service() {
         val app = applicationContext
         // v212: Geely vai pela API android.car (CarGeely), não pelo BYDAuto.
         if (Store.isGeely(app)) return try { CarGeely.cmd(app, "win $st").startsWith("ok") } catch (_: Throwable) { false }
+        // v237: Chery/Jetour (DesaySV): 1 abre, 2 fecha; não existe "parar"
+        if (DesayBus.isDesay()) return when (st) { 1 -> DesayBus.vidros(app, true) == "ok"; 2 -> DesayBus.vidros(app, false) == "ok"; else -> false }
         if (!AdbShell.ctlViaShell(app) && com.euler.catalog.assistant.BydControl.setWindows(app, st, st, st, st)) return true
         return try { AdbShell.carCtl(app, "winall $st $st $st $st").ok } catch (_: Throwable) { false }
     }
@@ -625,7 +627,17 @@ class MonitorService : Service() {
             "reboot_unit" -> {
                 Thread { val r = AdbShell.rebootUnit(applicationContext); reply(r.ok, r.output) }.start(); return
             }
+            "ac_on", "ac_off" -> if (DesayBus.isDesay()) {
+                // v237: Chery/Jetour — liga/desliga pelo barramento DesaySV (sem shell)
+                if (cmd == "ac_on" && Vigia.socLow(applicationContext)) { reply(false, "Bateria de tração abaixo de 5%: não dá para ligar o ar"); return }
+                Thread {
+                    val r = DesayBus.ar(applicationContext, cmd == "ac_on")
+                    reply(r == "ok", if (r == "ok") (if (cmd == "ac_on") "Ar ligado" else "Ar desligado") else r)
+                    try { val a = DesayBus.acJson(applicationContext); if (a != null) { lastAc = a.optBoolean("on").toString() + "/" + a.optInt("temp", -1) + "/" + a.optInt("fan", -1); ws?.send(a.toString()) } } catch (_: Throwable) {}
+                }.start(); return
+            }
             "win_open", "win_close", "win_stop", "win_vent" -> {
+                if ((cmd == "win_stop" || cmd == "win_vent") && DesayBus.isDesay()) { reply(false, "Neste carro os vidros só abrem ou fecham por completo"); return }
                 Thread {
                     val ok = when (cmd) {
                         "win_open" -> vidros(1)
