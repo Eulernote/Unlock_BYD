@@ -226,6 +226,12 @@ object RecCam {
         bitrate = Store.recQuality(ctx).bitrate
         budget = Store.recBudgetBytes(ctx)
         rootDir = recRoot(ctx, if (modoSentinela) "desligado" else "ligado")
+        // v242: nunca reserva mais do que o carro tem (livre + o que as gravações já ocupam), com 1 GB de folga
+        try {
+            val r = rootDir!!; val livre = android.os.StatFs(r.absolutePath).availableBytes
+            val cab = livre + dirSize(r) - 1024L * 1024L * 1024L
+            if (cab > 0 && budget > cab) budget = cab
+        } catch (_: Throwable) {}
         clips = 0
         try { limparVazios(ctx) } catch (_: Throwable) {}
         estagio = 0; quadros = 0; quadrosTotal = 0; ultimoQuadroMs = 0
@@ -237,10 +243,15 @@ object RecCam {
                 descobrirFontes()
                 if (fontes.isEmpty()) throw IllegalStateException("nenhuma câmera encontrada neste carro")
                 abrirSegmento()          // cria encoder + contexto EGL + programa + texturas das fontes
-                ligarFontes()            // abre AVM de cada fonte e começa o preview
+                // v242: se o jeito normal nem abre a câmera (ex.: Mini só com a ré), tenta JÁ os outros jeitos
+                // aqui — antes a escada só rodava depois de começar, então o Mini nunca chegava neles.
+                var erro: Throwable? = try { ligarFontes(); null } catch (e: Throwable) { e }
+                if (erro != null && geelyDvr) throw erro
+                while (erro != null && estagio < 2) { erro = try { avancarEstagio(semRelatorio = true); null } catch (e: Throwable) { e } }
+                if (erro != null) throw erro
                 // v233: começa no jeito que já funcionou neste carro (não perde 10-20 s toda vez)
                 val ok = appCtx!!.getSharedPreferences("rec", Context.MODE_PRIVATE).getInt("estagio_ok", 0)
-                if (!geelyDvr && ok > 0) for (k in 1..ok) avancarEstagio(semRelatorio = true)
+                if (!geelyDvr && ok > estagio) for (k in estagio + 1..ok) avancarEstagio(semRelatorio = true)
                 estagioDesdeMs = System.currentTimeMillis()
                 running = true
                 status = "iniciando…"
@@ -334,6 +345,19 @@ object RecCam {
             quads.add(Quad(0, 0.25f, 0.50f, SLOTS[3])) // esquerda
             return
         }
+        // v242: carro com UMA câmera (ex.: Dolphin Mini, só a ré): grava só ela, em tela cheia, do mesmo jeito
+        // que o "ao vivo" abre. Antes tentava abrir 4 (ids crus 0..5) e a câmera de verdade não entregava imagem.
+        // Só quando o PRÓPRIO carro diz que tem 1 câmera (BmmCameraInfo.getCameraNumbers) — assim os de 4 câmeras
+        // sem faixa pano continuam como estavam.
+        val temOutras = listOf("front", "left", "right").any { cameraId(it) >= 0 }
+        val unica = listOf("rvs", "rear").firstOrNull { cameraId(it) >= 0 }
+        val nCam = try { (bydClass("android.hardware.BmmCameraInfo")?.getMethod("getCameraNumbers")?.invoke(null) as? Number)?.toInt() ?: -1 } catch (_: Throwable) { -1 }
+        if (!temOutras && unica != null && nCam in 1..1) {
+            fontes.add(Fonte(unica, cameraId(unica)))
+            quads.add(Quad(0, 0f, 1f, SLOTS[0])); solo = true
+            modoFonte = "1 câmera [$unica#${cameraId(unica)}] (tela cheia)"
+            return
+        }
         // Sem pano: abre até 4 câmeras separadas. Tenta tags nomeadas; completa com ids crus 0..5.
         val usados = HashSet<Int>()
         for (tag in listOf("front", "rear", "left", "right", "rvs", "rf", "rear_l", "front_l")) {
@@ -342,7 +366,7 @@ object RecCam {
         }
         var i = 0
         while (fontes.size < 4 && i <= 5) { if (usados.add(i)) fontes.add(Fonte("id:$i", i)); i++ }
-        modoFonte = "4 câmeras [" + fontes.joinToString(", ") { it.tag + "#" + it.id } + "]"
+        modoFonte = "4 câmeras [" + fontes.joinToString(", ") { it.tag + "#" + it.id } + "]" + (if (nCam >= 0) " · o carro diz $nCam câmera(s)" else "")
         // cada fonte num quadrante, na ordem descoberta (o teste confirma a posição visualmente)
         for ((idx, f) in fontes.withIndex()) {
             if (idx >= SLOTS.size) break
