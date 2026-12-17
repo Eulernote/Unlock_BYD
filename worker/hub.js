@@ -76,6 +76,9 @@ export class CarHub {
       // gasolina antiga do resumo (o Geely EX2 elétrico mostrava ícone de gasolina por um valor velho).
       // v236: vidros do Chery/Jetour (só leitura): [motorista, passageiro, tras. esq., tras. dir.], 1 = aberto
       if(Array.isArray(m.vidros) && m.vidros.length === 4) snap.vidros = m.vidros.map(function(x){ return x ? 1 : 0; });
+      // v241: calibragem dos pneus (psi) [dian. esq., dian. dir., tras. esq., tras. dir.] e porta-malas elétrico
+      if(Array.isArray(m.pneus) && m.pneus.length === 4) snap.pneus = m.pneus.map(function(x){ const v = num(x); return (v != null && v > 5 && v < 80) ? Math.round(v) : null; });
+      if(m.pm === 1) snap.pm = 1; else if(num(m.soc) != null) delete snap.pm;   // leitura completa sem pm = carro sem porta-malas elétrico
       if(num(m.soc) != null && num(m.gas) == null){ delete snap.gas; delete snap.grange; }
       snap.ts = now;
       // Acumuladores de VIDA (bateria usada / tempo dirigindo) p/ Trip A/B — contados NO CARRO (mesmo
@@ -253,7 +256,7 @@ export class CarHub {
         const ok = {lock:1, unlock:1, flash:1, find:1, ac_on:1, ac_off:1, car_on:1, car_off:1, mic_reset:1, reboot_unit:1,
                     review_on:1, review_off:1, wallpaper:1, wallpaper_reset:1, perms_repair:1, loc_fix:1,
                     stats:1, rec_on:1, rec_off:1, rec_get:1, sent_on:1, sent_off:1,
-                    win_open:1, win_close:1, win_stop:1, win_vent:1, roof_open:1, roof_close:1, shade_open:1, shade_close:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3) || (cmd === 'rec_q' && n >= 0 && n <= 2) || (cmd === 'rec_gb' && n >= 1 && n <= 512) || (cmd === 'sent_sens' && n >= 0 && n <= 2);
+                    win_open:1, win_close:1, win_stop:1, win_vent:1, trunk_open:1, trunk_close:1, trunk_stop:1, roof_open:1, roof_close:1, shade_open:1, shade_close:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3) || (cmd === 'rec_q' && n >= 0 && n <= 2) || (cmd === 'rec_gb' && n >= 1 && n <= 512) || (cmd === 'sent_sens' && n >= 0 && n <= 2);
         if(!ok) return send(ws, {t: 'ctlres', ok: false, msg: 'comando inválido'});
         return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win' || cmd === 'rec_q' || cmd === 'rec_gb' || cmd === 'sent_sens') ? n : 0});
       }

@@ -829,6 +829,7 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
     '<div class="card" style="padding:3px 14px;margin:12px 0 0"><div class="trow2"><span class="mu" style="color:var(--mu)">Odômetro</span><b id="odo-'+i+'">—</b></div>'+
       '<div class="trow2" id="otr-'+i+'" style="display:none"><span style="color:var(--mu)">Temperatura externa</span><b id="ot-'+i+'">—</b></div>'+
       '<div class="trow2" id="vdr-'+i+'" style="display:none"><span style="color:var(--mu)">Vidros</span><b id="vd-'+i+'">—</b></div>'+
+      '<div class="trow2" id="pnr-'+i+'" style="display:none"><span style="color:var(--mu)">Pneus (psi)</span><b id="pn-'+i+'" style="text-align:right;line-height:1.35">—</b></div>'+
       '<div class="trow2"><span style="color:var(--mu)">Trip A</span><span style="display:flex;align-items:center"><b id="ta-'+i+'">—</b><button class="zer" onclick="tripDetails('+i+',\\'a\\')">detalhes</button><button class="zer" onclick="tripReset('+i+',\\'a\\')">zerar</button></span></div>'+
       '<div class="trow2"><span style="color:var(--mu)">Trip B</span><span style="display:flex;align-items:center"><b id="tb2-'+i+'">—</b><button class="zer" onclick="tripDetails('+i+',\\'b\\')">detalhes</button><button class="zer" onclick="tripReset('+i+',\\'b\\')">zerar</button></span></div></div>'+
     '<div class="sect">Consumo e histórico</div><div id="bat-'+i+'" style="margin-top:4px"></div>';
@@ -914,6 +915,9 @@ function ctlPanel(i){var s=ctlState(i);
   '<div class="cg">'+b('lock',null,'🔒 Trancar')+b('unlock',null,'🔓 Destrancar')+'</div>'+
   '<div class="cg">'+b('flash',null,'💡 Piscar')+b('find',null,'📣 Achar o carro')+'</div>'+
   '<div class="cg">'+b('win',1,'⬇ Abrir janelas')+b('win',2,'⬆ Fechar janelas')+'</div>'+
+  ((CARS[i]&&CARS[i].bat&&CARS[i].bat.pm===1)?('<div class="ctlh" style="margin-top:14px">🧳 Porta-malas</div>'+
+   '<div class="cg">'+b('trunk_open',null,'⬆ Abrir')+b('trunk_close',null,'⬇ Fechar')+'</div>'+
+   '<div class="cg">'+b('trunk_stop',null,'⏸ Parar')+'</div>'):'')+
   ((CARS[i]&&CARS[i].bat&&CARS[i].bat.teto!=null)?('<div class="ctlh" style="margin-top:14px">☀ Teto solar <span style="font-weight:500;color:var(--mu)">('+(CARS[i].bat.teto?'aberto':'fechado')+')</span></div>'+
    '<div class="cg">'+b('roof_open',null,'⬅ Abrir teto')+b('roof_close',null,'➡ Fechar teto')+'</div>'):'')+
 
@@ -922,13 +926,14 @@ function applyAc(i,ac){if(!ac)return;var c=CARS[i];if(c)c.ac=ac;var s=CTL[i];if(
  if(ac.temp!=null&&acWant(s,'temp',ac.temp)){s.temp=ac.temp;var e=$('ct-'+i);if(e)e.textContent=ac.temp+' °C';}
  if(ac.fan!=null&&acWant(s,'fan',ac.fan)){s.fan=ac.fan;var f=$('cf-'+i);if(f)f.textContent=ac.fan;}
  if(ac.on!=null&&acWant(s,'on',!!ac.on)){s.on=!!ac.on;var on=$('ac-on-'+i),off=$('ac-off-'+i);if(on)on.classList.toggle('cp',s.on);if(off)off.classList.toggle('cp',!s.on);}}
-var CTLN={ac_on:'Ligando o ar',ac_off:'Desligando o ar',car_on:'Ligando o veículo',car_off:'Desligando o veículo',temp:'Ajustando a temperatura',fan:'Ajustando a velocidade',lock:'Trancando',unlock:'Destrancando',flash:'Piscando os faróis',find:'Piscando e buzinando',win:'Movendo as janelas',roof_open:'Abrindo o teto',roof_close:'Fechando o teto',shade_open:'Abrindo a cortina',shade_close:'Fechando a cortina',mic_reset:'Reiniciando o microfone',reboot_unit:'Reiniciando a central'};
+var CTLN={ac_on:'Ligando o ar',ac_off:'Desligando o ar',car_on:'Ligando o veículo',car_off:'Desligando o veículo',temp:'Ajustando a temperatura',fan:'Ajustando a velocidade',lock:'Trancando',unlock:'Destrancando',flash:'Piscando os faróis',find:'Piscando e buzinando',win:'Movendo as janelas',trunk_open:'Abrindo o porta-malas',trunk_close:'Fechando o porta-malas',trunk_stop:'Parando o porta-malas',roof_open:'Abrindo o teto',roof_close:'Fechando o teto',shade_open:'Abrindo a cortina',shade_close:'Fechando a cortina',mic_reset:'Reiniciando o microfone',reboot_unit:'Reiniciando a central'};
 function ctl(i,cmd,n){var c=CARS[i],s=ctlState(i);if(!c)return;var st=$('cs-'+i);s.touched=Date.now();if(!s.want)s.want={};var ALVO=20000;
  if(cmd==='ac_on'||cmd==='ac_off'){s.on=(cmd==='ac_on');s.want.on={val:s.on,until:Date.now()+ALVO};var on=$('ac-on-'+i),off=$('ac-off-'+i);if(on)on.classList.toggle('cp',s.on);if(off)off.classList.toggle('cp',!s.on);}
  if(cmd==='temp'){s.temp=Math.max(17,Math.min(33,s.temp+n));n=s.temp;s.want.temp={val:s.temp,until:Date.now()+ALVO};$('ct-'+i).textContent=n+' °C';}
  if(cmd==='fan'){s.fan=Math.max(1,Math.min(7,s.fan+n));n=s.fan;s.want.fan={val:s.fan,until:Date.now()+ALVO};$('cf-'+i).textContent=n;}
  if(cmd==='win'&&n===1&&!confirm('Abrir as janelas do carro?'))return;
  if(cmd==='roof_open'&&!confirm('Abrir o teto solar?'))return;
+ if(cmd==='trunk_open'&&!confirm('Abrir o porta-malas?'))return;
  if(cmd==='reboot_unit'&&!confirm('Reiniciar a central do carro? A tela vai desligar e voltar em ~1 min. Faça só com o carro parado.'))return;
  clearTimeout(s.deb);s.deb=setTimeout(function(){
   st.textContent='⏳ '+CTLN[cmd]+'…';st.style.color='var(--mu)';
@@ -998,6 +1003,8 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  setTxt('v12-'+i,b.v12!=null?(nb(b.v12,2)+' V'):'—');
  setTxt('odo-'+i,b.odo!=null?(nb(b.odo,1)+' km'):'—');
  (function(){var r=$('otr-'+i);if(r){r.style.display=b.otemp!=null?'':'none';if(b.otemp!=null)setTxt('ot-'+i,nb(b.otemp,1)+' °C');}
+  (function(){var pr=$('pnr-'+i);if(!pr)return;var p=b.pneus;var ok=p&&p.length===4&&p.some(function(x){return x!=null;});pr.style.display=ok?'':'none';if(!ok)return;
+   var f=function(x){return x==null?'—':x;};var el=$('pn-'+i);if(el)el.innerHTML='<span style="color:var(--mu);font-weight:500">Diant.</span> '+f(p[0])+' · '+f(p[1])+'<br><span style="color:var(--mu);font-weight:500">Tras.</span> '+f(p[2])+' · '+f(p[3]);})();
   var w=$('vdr-'+i);if(!w)return;var v=b.vidros;if(!v||v.length!==4){w.style.display='none';return;}w.style.display='';
   var nm=['motorista','passageiro','traseiro esq.','traseiro dir.'];var ab=[];v.forEach(function(x,k){if(x)ab.push(nm[k]);});
   var el=$('vd-'+i);if(el){el.textContent=ab.length?('Aberto: '+ab.join(', ')):'Todos fechados';el.style.color=ab.length?'#e0a640':'';}})();
