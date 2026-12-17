@@ -128,7 +128,18 @@ class AutostartService : AccessibilityService() {
             // usa isso no Google, onde o parse do dumpsys erra quando o app abre em freeform.
             if (pkg != applicationContext.packageName && !pkg.startsWith("com.android.systemui")
                 && !pkg.startsWith("com.byd.launcher") && !pkg.startsWith("com.android.launcher")
-                && !pkg.startsWith("com.desaysv")) ultimoForegroundPkg = pkg   // v232: ignora o launcher/sistema DesaySV (Chery)
+                && !pkg.startsWith("com.desaysv")) {
+                ultimoForegroundPkg = pkg   // v232: ignora o launcher/sistema DesaySV (Chery)
+                // v238: apps de terceiros abertos desde o último "fechar tudo" (o Chery não tem tela de recentes)
+                try {
+                    val ai = packageManager.getApplicationInfo(pkg, 0)
+                    val sys = (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                        (ai.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
+                    if (!sys) abertos.add(pkg)
+                } catch (_: Throwable) {}
+            }
+            // v238: guarda a janela do app (tela principal) para o "voltar" saber onde está o foco
+            ultimaTelaApp = pkg
             try { Freeform.onForeground(applicationContext, pkg) } catch (_: Throwable) {}
         }
         if (!armed) return
@@ -491,7 +502,10 @@ class AutostartService : AccessibilityService() {
 
     companion object {
         @Volatile var instance: AutostartService? = null
-        @Volatile var ultimoForegroundPkg: String? = null   // v200: último app não-sistema em primeiro plano (p/ o cluster no Google)
+        @Volatile var ultimoForegroundPkg: String? = null
+        /** v238: apps de terceiros que vieram para a frente desde o último "fechar tudo". */
+        val abertos: MutableSet<String> = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+        @Volatile var ultimaTelaApp: String? = null   // v200: último app não-sistema em primeiro plano (p/ o cluster no Google)
         @Volatile var armed = false
         @Volatile var lastResult = "(ainda não rodou)"
         @Volatile var lastDump = ""

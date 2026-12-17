@@ -139,7 +139,12 @@ class NavFloaterService : android.app.Service() {
         val svc = AutostartService.instance
         // v230: no Geely a acessibilidade não lê a tela (diagnóstico: pkg=?) — vai direto pelo ADB,
         // sem abrir os recentes nem arriscar clique em ícone da tela inicial.
-        if (svc != null && !Store.isGeely(applicationContext)) { try { svc.performGlobalAction(action) } catch (_: Throwable) {} }
+        if (svc != null && !Store.isGeely(applicationContext)) {
+            val ok = try { svc.performGlobalAction(action) } catch (_: Throwable) { false }
+            // v238: registra no painel as primeiras tentativas (o "voltar" não funcionava no Jetour T2)
+            diagVoltar(svc, action, ok)
+            if (!ok && action == AccessibilityService.GLOBAL_ACTION_BACK) voltarPorTela(svc)
+        }
         else {
             // sem acessibilidade ativa: cai pro keyevent via shell (back=4, recents=187)
             val key = if (action == AccessibilityService.GLOBAL_ACTION_RECENTS) 187 else 4
@@ -159,6 +164,47 @@ class NavFloaterService : android.app.Service() {
                 }
             }.start()
         }
+    }
+
+    @Volatile private var diagN = 0
+    private fun diagVoltar(svc: AutostartService, action: Int, ok: Boolean) {
+        if (diagN >= 3) return
+        diagN++
+        Thread {
+            try {
+                Thread.sleep(700)
+                val ativa = try { svc.rootInActiveWindow?.packageName?.toString() } catch (_: Throwable) { null }
+                val janelas = try {
+                    if (Build.VERSION.SDK_INT >= 30) {
+                        val sa = svc.windowsOnAllDisplays; val sb = StringBuilder()
+                        for (k in 0 until sa.size()) for (w in sa.valueAt(k)) sb.append("d${sa.keyAt(k)}:${w.root?.packageName ?: "?"}${if (w.isFocused) "*" else ""}${if (w.isActive) "a" else ""} ")
+                        sb.toString().trim()
+                    } else svc.windows.joinToString(" ") { "${it.root?.packageName ?: "?"}${if (it.isFocused) "*" else ""}" }
+                } catch (t: Throwable) { "erro ${t.javaClass.simpleName}" }
+                val nome = when (action) { AccessibilityService.GLOBAL_ACTION_BACK -> "voltar"; AccessibilityService.GLOBAL_ACTION_RECENTS -> "recentes"; else -> "ação $action" }
+                CrashReport.teste(applicationContext, "Botão flutuante: $nome", ok,
+                    "performGlobalAction=$ok · app na frente=${AutostartService.ultimaTelaApp} · janela ativa=$ativa · janelas: $janelas")
+            } catch (_: Throwable) {}
+        }.start()
+    }
+
+    /** v238: se o sistema recusar o "voltar" global, procura na tela do app um botão de voltar/fechar e toca nele. */
+    private fun voltarPorTela(svc: AutostartService) {
+        Thread {
+            try {
+                val root = svc.rootInActiveWindow ?: return@Thread
+                val q = ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>(); q.add(root); var n = 0
+                while (q.isNotEmpty() && n < 3000) {
+                    val x = q.removeFirst(); n++
+                    val d = (x.contentDescription?.toString() ?: "").lowercase()
+                    val id = (x.viewIdResourceName ?: "").lowercase()
+                    if (d in setOf("navigate up", "voltar", "back", "navegar para cima", "subir um nível") || id.endsWith(":id/up") || id.endsWith("/home") && d.isNotEmpty()) {
+                        if (x.isClickable && x.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) return@Thread
+                    }
+                    for (i in 0 until x.childCount) x.getChild(i)?.let { q.add(it) }
+                }
+            } catch (_: Throwable) {}
+        }.start()
     }
 
     private fun acaoHome() {
@@ -181,11 +227,48 @@ class NavFloaterService : android.app.Service() {
     private fun fecharApps() {
         // 1) Acessibilidade (sem ADB): abre recentes e clica no "limpar tudo" — caminho p/ Chery.
         val svc = AutostartService.instance
+        // v238: Chery/Jetour (DesaySV) não tem tela de recentes com "limpar tudo" — fecha como Device Owner.
+        if (DesayBus.isDesay()) { fecharComoDono(); return }
         if (svc != null) {
             svc.fecharTudoAcess { ok -> if (!ok) fecharAppsFallback() }
             return
         }
         fecharAppsFallback()
+    }
+
+    /**
+     * v238: fecha de verdade sem ADB (Chery): volta pra Home e, como Device Owner, esconde e devolve na hora
+     * cada app de terceiros que foi aberto desde o último "fechar tudo" — esconder um app faz o sistema
+     * encerrá-lo (como um "forçar parada"); ele volta visível em seguida, com os dados intactos.
+     */
+    private fun fecharComoDono() {
+        acaoHome()
+        Thread {
+            try { Thread.sleep(600) } catch (_: Throwable) {}
+            val dpm = getSystemService(Context.DEVICE_POLICY_SERVICE) as android.app.admin.DevicePolicyManager
+            val ad = android.content.ComponentName(this, CatalogAdminReceiver::class.java)
+            val dono = try { dpm.isDeviceOwnerApp(packageName) } catch (_: Throwable) { false }
+            // nunca mexe em teclados (esconder um teclado faria o carro perder o teclado escolhido)
+            val teclados = try { (getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).inputMethodList.map { it.packageName }.toSet() } catch (_: Throwable) { emptySet<String>() }
+            val lista = synchronized(AutostartService.abertos) { AutostartService.abertos.toList() }.filter { it != packageName && it !in teclados }
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            var n = 0
+            for (p in lista) {
+                if (dono) {
+                    try {
+                        if (dpm.setApplicationHidden(ad, p, true)) { Thread.sleep(250); n++ }
+                    } catch (_: Throwable) {}
+                    // devolve SEMPRE, mesmo se algo falhou acima
+                    for (t in 1..3) try { if (!dpm.isApplicationHidden(ad, p) || dpm.setApplicationHidden(ad, p, false)) break } catch (_: Throwable) { Thread.sleep(200) }
+                }
+                try { am.killBackgroundProcesses(p) } catch (_: Throwable) {}
+            }
+            AutostartService.abertos.clear()
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try { android.widget.Toast.makeText(applicationContext, if (n > 0) "Fechei $n app(s)" else "Nenhum app aberto para fechar", android.widget.Toast.LENGTH_SHORT).show() } catch (_: Throwable) {}
+            }
+            try { CrashReport.teste(applicationContext, "Botão flutuante: fechar tudo", true, "dono=$dono · fechados=$n · lista=${lista.joinToString(",")}") } catch (_: Throwable) {}
+        }.start()
     }
 
     private fun fecharAppsFallback() {
