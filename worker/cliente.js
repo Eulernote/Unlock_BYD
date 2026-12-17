@@ -986,6 +986,8 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  var e=b.est;
  // Google híbrido: mostra autonomia combinada (rangeTot) + da bateria (range). Senão, só a do carro (range).
  setTxt('rngc-'+i, b.rangeTot!=null ? ('Combinada '+b.rangeTot+' km'+(b.range!=null?' · Bateria '+b.range+' km':'')) : (b.range!=null?(b.range+' km'):'—'));
+ // Híbrido com gasolina (Jetour/Chery): mostra a autonomia elétrica e a da gasolina juntas
+ if(b.rangeTot==null&&b.grange!=null){var rc=$('rngc-'+i);if(rc)rc.innerHTML='<div>\u26a1 '+(b.range!=null?b.range+' km':'—')+'</div><div style="color:#e0a640;margin-top:2px">\u26fd '+b.grange+' km</div>';}
  if(e&&e.km!=null){setTxt('rng-'+i,'≈ '+e.km+' km');
   setTxt('rngs-'+i,(e.cons!=null?('Seu consumo médio: '+nb(e.cons,1)+' kWh/100 km · '):'')+(e.base>=50?'últimos 50 km':('ainda aprendendo seu consumo ('+e.base+' de 50 km)')));}
  else{setTxt('rng-'+i,'—');setTxt('rngs-'+i,'Aparece depois que o carro rodar alguns km.');}
