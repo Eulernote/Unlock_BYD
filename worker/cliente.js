@@ -822,11 +822,13 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
      '<div class="mcard" style="text-align:center"><div class="l" style="line-height:1.3">Autonomia estimada pelo carro</div><div class="v" style="color:var(--mu);margin-top:6px" id="rngc-'+i+'">—</div></div>'+
      '<div class="mcard" style="text-align:center;border:1.5px solid var(--ac)"><div class="l" style="line-height:1.3">Autonomia real pelo seu consumo</div><div class="v" style="color:var(--ac);margin-top:6px" id="rng-'+i+'">—</div></div></div>'+
     '<div class="mcard" style="text-align:left;margin-top:10px;padding:12px 14px;font-size:12px;line-height:1.5;color:var(--mu)">'+
-     '<div><b style="color:var(--tx);font-weight:600">Estimada pelo carro:</b> número que a própria BYD mostra no painel. Usa uma média de fábrica e costuma ser otimista.</div>'+
+     '<div><b style="color:var(--tx);font-weight:600">Estimada pelo carro:</b> número que o próprio carro mostra no painel. Usa uma média de fábrica e costuma ser otimista.</div>'+
      '<div style="margin-top:6px"><b style="color:var(--ac);font-weight:600">Real:</b> calculada com o seu jeito de dirigir nos últimos 50 km rodados.</div>'+
      '<div style="margin-top:6px" id="rngs-'+i+'"></div></div>'+
     '<div id="map-'+i+'" style="margin-top:12px;width:100%;aspect-ratio:1/1;background:var(--s1);border:1px solid var(--bd);border-radius:14px;overflow:hidden;position:relative"><div id="mapph-'+i+'" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--mu);font-size:12.5px;text-align:center;padding:16px">Localização em tempo real aparece aqui quando o carro estiver com GPS.</div></div>'+
     '<div class="card" style="padding:3px 14px;margin:12px 0 0"><div class="trow2"><span class="mu" style="color:var(--mu)">Odômetro</span><b id="odo-'+i+'">—</b></div>'+
+      '<div class="trow2" id="otr-'+i+'" style="display:none"><span style="color:var(--mu)">Temperatura externa</span><b id="ot-'+i+'">—</b></div>'+
+      '<div class="trow2" id="vdr-'+i+'" style="display:none"><span style="color:var(--mu)">Vidros</span><b id="vd-'+i+'">—</b></div>'+
       '<div class="trow2"><span style="color:var(--mu)">Trip A</span><span style="display:flex;align-items:center"><b id="ta-'+i+'">—</b><button class="zer" onclick="tripDetails('+i+',\\'a\\')">detalhes</button><button class="zer" onclick="tripReset('+i+',\\'a\\')">zerar</button></span></div>'+
       '<div class="trow2"><span style="color:var(--mu)">Trip B</span><span style="display:flex;align-items:center"><b id="tb2-'+i+'">—</b><button class="zer" onclick="tripDetails('+i+',\\'b\\')">detalhes</button><button class="zer" onclick="tripReset('+i+',\\'b\\')">zerar</button></span></div></div>'+
     '<div class="sect">Consumo e histórico</div><div id="bat-'+i+'" style="margin-top:4px"></div>';
@@ -990,6 +992,10 @@ function fillPainel(i){var c=CARS[i];if(!c)return;var b=c.bat||{};
  setTxt('bt-'+i,b.btemp!=null?(b.btemp+' °C'):'—');
  setTxt('v12-'+i,b.v12!=null?(nb(b.v12,2)+' V'):'—');
  setTxt('odo-'+i,b.odo!=null?(nb(b.odo,1)+' km'):'—');
+ (function(){var r=$('otr-'+i);if(r){r.style.display=b.otemp!=null?'':'none';if(b.otemp!=null)setTxt('ot-'+i,nb(b.otemp,1)+' °C');}
+  var w=$('vdr-'+i);if(!w)return;var v=b.vidros;if(!v||v.length!==4){w.style.display='none';return;}w.style.display='';
+  var nm=['motorista','passageiro','traseiro esq.','traseiro dir.'];var ab=[];v.forEach(function(x,k){if(x)ab.push(nm[k]);});
+  var el=$('vd-'+i);if(el){el.textContent=ab.length?('Aberto: '+ab.join(', ')):'Todos fechados';el.style.color=ab.length?'#e0a640':'';}})();
  var tr=c.trips||{};
  setTxt('ta-'+i,(b.odo!=null&&tr.a!=null)?(nb(Math.max(0,b.odo-tr.a),1)+' km'):'—');
  setTxt('tb2-'+i,(b.odo!=null&&tr.b!=null)?(nb(Math.max(0,b.odo-tr.b),1)+' km'):'—');
@@ -1442,8 +1448,8 @@ function onOffer(L,sdp){dropPc(L);var pc=new RTCPeerConnection({iceServers:L.ice
  pc.setRemoteDescription({type:'offer',sdp:sdp}).then(function(){return pc.createAnswer();}).then(function(a){return pc.setLocalDescription(a);})
   .then(function(){return gathered(pc,2500);}).then(function(){if(L.done||L.pc!==pc)return;L.ws.send(JSON.stringify({t:'answer',sdp:pc.localDescription.sdp}));ov(L.i,'Conectando o vídeo…');})
   .catch(function(e){ov(L.i,'Erro ao abrir o vídeo: '+(e&&e.message||e));});}
-var CAMN={'v:360':'Todas','v:front':'Frente','v:rear':'Ré','v:left':'Esquerda','v:right':'Direita',rvs:'Ré',rear:'Ré',front:'Frente',pano_h:'Todas','pano_l':'Todas',byd_apa:'Todas',apa:'Todas',rf:'Direita',dms:'Motorista',face:'Rosto','g:avm':'Todas','g:rvc':'Ré','g:left':'Esquerda','g:right':'Direita'};
-function camName(k){return CAMN[k]||(k.indexOf('id:')===0?('Câmera '+k.slice(3)):k);}
+var CAMN={'c2:all':'Todas','v:360':'Todas','v:front':'Frente','v:rear':'Ré','v:left':'Esquerda','v:right':'Direita',rvs:'Ré',rear:'Ré',front:'Frente',pano_h:'Todas','pano_l':'Todas',byd_apa:'Todas',apa:'Todas',rf:'Direita',dms:'Motorista',face:'Rosto','g:avm':'Todas','g:rvc':'Ré','g:left':'Esquerda','g:right':'Direita'};
+function camName(k){return CAMN[k]||(k.indexOf('id:')===0?('Câmera '+k.slice(3)):k.indexOf('c2:')===0?('Câmera '+k.slice(3)):k);}
 function camRotApply(i,cam){var c=CARS[i];var r=(c&&c.camRot&&c.camRot[cam])||'0';
  var t=(r.indexOf('180')===0?'rotate(180deg)':'')+(r.slice(-1)==='m'?' scaleX(-1)':'');
  ['vid-'+i,'cv-'+i].forEach(function(id){var e=$(id);if(e)e.style.transform=t;});

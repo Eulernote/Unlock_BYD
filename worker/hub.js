@@ -74,6 +74,8 @@ export class CarHub {
       ['soc','v12','v12lvl','soh','odo','range','btemp','kwh','lat','lng','spd','gpsAcc','gas','grange','kmh','otemp','chg','mov','acc'].forEach(function(k){ const x = num(m[k]); if(x != null) snap[k] = x; });
       // v228: leitura com bateria e SEM combustível = carro sem tanque (ou valor falso descartado) → apaga a
       // gasolina antiga do resumo (o Geely EX2 elétrico mostrava ícone de gasolina por um valor velho).
+      // v236: vidros do Chery/Jetour (só leitura): [motorista, passageiro, tras. esq., tras. dir.], 1 = aberto
+      if(Array.isArray(m.vidros) && m.vidros.length === 4) snap.vidros = m.vidros.map(function(x){ return x ? 1 : 0; });
       if(num(m.soc) != null && num(m.gas) == null){ delete snap.gas; delete snap.grange; }
       snap.ts = now;
       // Acumuladores de VIDA (bateria usada / tempo dirigindo) p/ Trip A/B — contados NO CARRO (mesmo
