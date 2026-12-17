@@ -211,6 +211,7 @@ object CheryScan {
         }
         if (!algum) r.l("→ nenhuma classe DesaySV de cluster acessível: o caminho DesaySV precisaria da SDK deles (vem embutida no APK do JConfig).")
 
+        r.l("Música no cluster: " + try { ClusterMusica.iniciar(app); SystemClock.sleep(800); ClusterMusica.ultimoEstado } catch (t: Throwable) { err(t) })
         r.l("Aviso ao cluster pela CarLan (bind): " + (if (DesayBus.disponivel(app, DesayBus.Svc.CAR_LAN)) "conecta ✅" else "não conecta ❌"))
         if (atuar) {
             val a = DesayBus.clusterHandshake(app, true); SystemClock.sleep(1500)
@@ -233,43 +234,87 @@ object CheryScan {
         return r.sb.toString()
     }
 
-    /** v232: lê todos os itens conhecidos pelo CarInfo da DesaySV; com [atuar], testa ar e trava (e volta). */
+    /** v235: lê os itens conhecidos (com decodificação), varre os módulos 0..255 comparando com a última
+     *  varredura (para achar trava/vidros: mude algo no carro e rode de novo) e, com [atuar], testa ar e teto/vidro. */
     private fun lerDesay(app: Context, r: Rel, atuar: Boolean) {
         val ok = DesayBus.disponivel(app)
         r.l("CarInfo (com.desaysv.ivi.vds.carinfo): " + if (ok) "conectado ✅" else "NÃO conectou ❌")
         if (!ok) return
         for (it in DesayBus.LEITURAS) {
             val v = DesayBus.ler(app, it.modulo, it.id)
-            r.l("  ${it.nome} [${it.modulo - 327680}/${it.id}]: ${DesayBus.texto(v)}")
+            r.l("  ${it.nome} [${it.modulo - 327680}/${it.id}]: ${DesayBus.texto(v)}${DesayDec.legivel(it.modulo, it.id, v)}")
         }
         val tele = org.json.JSONObject().put("t", "tele")
         try { DesayBus.telemetria(app, tele) } catch (_: Throwable) {}
-        r.l("→ telemetria montada (o que vai ao painel): $tele")
-        if (!atuar) { r.l("(só leitura — use \"Varrer e testar\" para acionar ar e trava)"); return }
+        r.l("→ telemetria que vai ao painel: $tele")
+
+        // ── varredura completa 0..255, só o que não é zero, e o que MUDOU desde a última ──
+        r.l("")
+        r.l("VARREDURA DOS MÓDULOS (0..255, só diferente de zero; ★ = mudou desde a varredura anterior):")
+        val arq = java.io.File(app.filesDir, "desay_varredura.txt")
+        val antes = HashMap<String, String>()
+        try { if (arq.exists()) arq.readLines().forEach { l -> val i = l.indexOf('='); if (i > 0) antes[l.substring(0, i)] = l.substring(i + 1) } } catch (_: Throwable) {}
+        val agora = LinkedHashMap<String, String>()
+        val mods = listOf("CAR_SETTING" to DesayBus.M_CAR_SETTING, "NEW_ENERGY" to DesayBus.M_NEW_ENERGY,
+            "READONLY" to DesayBus.M_READONLY, "HVAC" to DesayBus.M_HVAC, "VR" to DesayBus.M_VR)
+        val mudou = ArrayList<String>()
+        for ((nome, m) in mods) {
+            val linha = StringBuilder()
+            var n = 0
+            for (id in 0..255) {
+                val v = DesayBus.ler(app, m, id) ?: continue
+                if (v.isEmpty() || v.all { it == 0 }) { val k = "$nome/$id"; if (antes.containsKey(k)) mudou += "$k: ${antes[k]} → 0"; continue }
+                val t = DesayBus.texto(v); val k = "$nome/$id"
+                agora[k] = t; n++
+                val marca = if (antes.isNotEmpty() && antes[k] != t) { mudou += "$k: ${antes[k] ?: "0"} → $t"; "★" } else ""
+                linha.append("$marca$id=$t ")
+            }
+            r.l("  $nome ($n itens): ${linha.toString().trim()}")
+        }
+        if (antes.isEmpty()) r.l("  (primeira varredura neste carro — rode de novo depois de mudar algo: trancar, abrir um vidro…)")
+        else if (mudou.isEmpty()) r.l("  ★ nada mudou desde a varredura anterior")
+        else { r.l("  ★ MUDOU desde a anterior (${mudou.size}):"); mudou.take(80).forEach { r.l("     $it") } }
+        try { arq.writeText(agora.entries.joinToString("\n") { "${it.key}=${it.value}" }) } catch (_: Throwable) {}
+
+        if (!atuar) { r.l("(só leitura — \"Varrer e testar\" aciona o ar e testa teto/vidro com o carro parado em P)"); return }
 
         r.l("")
         r.l("ACIONAMENTO (sempre volta ao estado anterior):")
-        // AR (HVAC / AC_WORKING 18)
+        val marcha = DesayBus.lerInt(app, DesayBus.M_READONLY, 26)
+        val vel = DesayBus.lerInt(app, DesayBus.M_READONLY, 0)
+        val parado = marcha == 1 && (vel ?: 1) == 0
+        r.l("  Carro: marcha=${DesayDec.marcha(marcha) ?: marcha} · velocidade=$vel km/h → ${if (parado) "parado em P ✅" else "NÃO está parado em P — testes de teto/vidro pulados"}")
+        // AR: item 18 — comando 1 liga / 2 desliga; status 1 = ligado
         try {
-            val antes = DesayBus.lerInt(app, DesayBus.M_HVAC, 18)
-            val alvo = if (antes == null || antes == 0) 1 else 0
-            DesayBus.escrever(app, DesayBus.M_HVAC, 18, alvo); SystemClock.sleep(3000)
+            val antes18 = DesayBus.lerInt(app, DesayBus.M_HVAC, 18)
+            val ligado = antes18 == 1
+            DesayBus.escrever(app, DesayBus.M_HVAC, 18, if (ligado) 2 else 1); SystemClock.sleep(3000)
             val depois = DesayBus.lerInt(app, DesayBus.M_HVAC, 18)
-            r.l("  Ar: antes=$antes → mandei $alvo → depois=$depois ${if (depois == alvo) "✅ obedeceu" else "❌ não mudou"}")
-            if (antes != null) { DesayBus.escrever(app, DesayBus.M_HVAC, 18, antes); SystemClock.sleep(2000) }
-            r.l("     voltou para: ${DesayBus.lerInt(app, DesayBus.M_HVAC, 18)}")
+            r.l("  Ar: antes=$antes18 → mandei ${if (ligado) "desligar (2)" else "ligar (1)"} → depois=$depois ${if ((depois == 1) != ligado) "✅ obedeceu" else "❌ não mudou"}")
+            DesayBus.escrever(app, DesayBus.M_HVAC, 18, if (ligado) 1 else 2); SystemClock.sleep(2500)
+            r.l("     voltou: ${DesayBus.lerInt(app, DesayBus.M_HVAC, 18)} · painel do ar: " + DesayBus.fecharPainelAr(app))
         } catch (t: Throwable) { r.l("  Ar: ${err(t)}") }
-        // TRAVA (CAR_SETTING / CAR_LOCK_ID 57) — testa os dois valores e lê de volta
-        for (id in listOf(57)) try {   // 169 (IVI_LOCK) só leitura: pode travar a própria central
-            val antes = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, id)
-            val seq = ArrayList<String>()
-            for (v in listOf(1, 0)) {
-                DesayBus.escrever(app, DesayBus.M_CAR_SETTING, id, v); SystemClock.sleep(2500)
-                seq += "$v→${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, id)}"
+        if (!parado) return
+        // TETO SOLAR (VR 123: 11 abre, 1 fecha — confirmado no Jaecoo 7) só se o carro tiver (CAR_SETTING 6 != 255)
+        try {
+            val teto = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)
+            if (teto == null || teto == 255 || teto == 0) r.l("  Teto solar: carro sem teto (posição=$teto) — pulado")
+            else {
+                DesayBus.escrever(app, DesayBus.M_VR, 123, 11); SystemClock.sleep(4000)
+                val ab = DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)
+                DesayBus.escrever(app, DesayBus.M_VR, 123, 1); SystemClock.sleep(6000)
+                r.l("  Teto solar: antes=$teto → abrir(11) → $ab → fechar(1) → ${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, 6)}  (veja se o teto se mexeu)")
             }
-            if (antes != null) { DesayBus.escrever(app, DesayBus.M_CAR_SETTING, id, antes); SystemClock.sleep(1500) }
-            r.l("  Trava id $id: antes=$antes · ${seq.joinToString(" · ")} · voltou=${DesayBus.lerInt(app, DesayBus.M_CAR_SETTING, id)}  (anote se o carro trancou/destrancou em algum passo)")
-        } catch (t: Throwable) { r.l("  Trava id $id: ${err(t)}") }
+        } catch (t: Throwable) { r.l("  Teto solar: ${err(t)}") }
+        // JANELA por comando de voz (VR 120) — códigos ainda desconhecidos: tenta os do teto (11 abre, 1 fecha)
+        try {
+            val vid = { (100..103).joinToString(",") { DesayBus.texto(DesayBus.ler(app, DesayBus.M_CAR_SETTING, it)) } }
+            val a0 = vid()
+            DesayBus.escrever(app, DesayBus.M_VR, 120, 11); SystemClock.sleep(3000)
+            val a1 = vid()
+            DesayBus.escrever(app, DesayBus.M_VR, 120, 1); SystemClock.sleep(5000)
+            r.l("  Vidros (VR 120): leitura 100..103 antes=[$a0] → abrir(11)=[$a1] → fechar(1)=[${vid()}]  (anote se algum vidro desceu/subiu)")
+        } catch (t: Throwable) { r.l("  Vidros: ${err(t)}") }
     }
 
     /** Lê as propriedades do carro pelo android.car (CarPropertyManager), uma a uma. */

@@ -514,6 +514,7 @@ class MonitorService : Service() {
             Thread { try { Checker.runOnce(applicationContext) } catch (_: Throwable) {} }.start()
             // v232: permissões de todos os apps + guardião sem shell + config pelo shell (com intervalo próprio)
             try { Autocura.rodarEmSegundoPlano(applicationContext) } catch (_: Throwable) {}
+            try { ClusterMusica.iniciar(applicationContext) } catch (_: Throwable) {}   // v235
             if (running) ui.postDelayed(this, 15 * 60_000L)
         }
     }

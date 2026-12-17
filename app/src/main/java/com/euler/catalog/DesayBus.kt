@@ -50,43 +50,70 @@ object DesayBus {
     /** Um item conhecido do CarInfo (nome amigável, módulo, id). */
     data class Item(val nome: String, val modulo: Int, val id: Int)
 
-    /** Tabela de IDs (vinda da SDK DesaySV que o JConfig usa). */
+    const val M_VR = 327696
+    const val M_METER_FAULT = 327697
+
+    /**
+     * v235: Tabela de itens (fonte: github.com/filpgame/jconfig-carbus, docs/carinfo-items.md —
+     * confirmados num Jaecoo 7 PHEV SOP6; o nosso pode ser outro firmware, por isso a varredura mostra o cru).
+     * Muitos itens têm VÁRIOS BYTES: ler o vetor inteiro (o 1º elemento sozinho é só o byte alto).
+     */
     val LEITURAS = listOf(
-        Item("Bateria % (SOC)", M_NEW_ENERGY, 0),
-        Item("Bateria % (mostrada)", M_NEW_ENERGY, 44),
-        Item("Bateria % (BMS)", M_NEW_ENERGY, 10),
-        Item("Odômetro total", M_NEW_ENERGY, 46),
-        Item("Quilometragem elétrica", M_NEW_ENERGY, 54),
-        Item("Quilometragem mostrada", M_NEW_ENERGY, 42),
-        Item("Modo de força (HCU)", M_NEW_ENERGY, 9),
-        Item("Regeneração", M_NEW_ENERGY, 64),
-        Item("Velocidade", M_READONLY, 0),
-        Item("Motor ligado", M_READONLY, 74),
-        Item("Autonomia (km)", M_READONLY, 72),
-        Item("Autonomia total", M_READONLY, 120),
-        Item("Gasolina %", M_READONLY, 68),
+        Item("Bateria % (BMS, igual ao painel)", M_NEW_ENERGY, 10),
+        Item("Bateria % do painel (2 bytes ÷100)", M_NEW_ENERGY, 44),
+        Item("Autonomia elétrica km (2 bytes)", M_NEW_ENERGY, 42),
+        Item("Saúde da bateria %", M_NEW_ENERGY, 25),
+        Item("Cabo de carga (0 solto, 1 plugado)", M_NEW_ENERGY, 26),
+        Item("Modo de condução (0 Eco,1 Normal,2 Sport)", M_NEW_ENERGY, 4),
+        Item("Fluxo de energia (0..20)", M_NEW_ENERGY, 8),
+        Item("Km elétricos (4 bytes)", M_NEW_ENERGY, 54),
+        Item("Km híbridos (4 bytes)", M_NEW_ENERGY, 50),
+        Item("Limite de carga %", M_NEW_ENERGY, 61),
+        Item("Regeneração (status)", M_NEW_ENERGY, 37),
+        Item("Potência entrando na bateria (0,1 kW)", M_NEW_ENERGY, 108),
+        Item("Velocidade km/h", M_READONLY, 0),
+        Item("Ignição (1 desl,2 ACC,4 pronto)", M_READONLY, 13),
+        Item("Marcha (1P 2R 3N 4D)", M_READONLY, 26),
+        Item("Freio de mão (1 puxado)", M_READONLY, 75),
+        Item("Motor ligado (1)", M_READONLY, 74),
+        Item("Autonomia gasolina km (2 bytes)", M_READONLY, 72),
+        Item("Gasolina % (2 bytes ÷10)", M_READONLY, 68),
+        Item("Odômetro km (4 bytes)", M_READONLY, 71),
+        Item("Bateria 12 V (2 bytes)", M_READONLY, 110),
+        Item("Pneus (4 bytes × 1,373 kPa)", M_READONLY, 140),
+        Item("Revisão km (bytes)", M_READONLY, 93),
+        Item("Revisão dias (bytes)", M_READONLY, 94),
+        Item("Velocímetro (2 bytes)", M_READONLY, 119),
         Item("Porta motorista", M_READONLY, 15),
         Item("Porta passageiro", M_READONLY, 16),
         Item("Porta traseira esq.", M_READONLY, 17),
         Item("Porta traseira dir.", M_READONLY, 18),
         Item("Porta-malas", M_READONLY, 19),
         Item("Pisca-alerta", M_READONLY, 79),
-        Item("Freio", M_READONLY, 80),
-        Item("Ar ligado", M_HVAC, 18),
-        Item("Temperatura externa", M_HVAC, 19),
-        Item("Temp. motorista", M_HVAC, 10),
-        Item("Temp. definida motorista", M_HVAC, 76),
-        Item("Ventilação", M_HVAC, 12),
-        Item("Ventilação definida", M_HVAC, 77),
-        Item("Trava (CAR_LOCK_ID)", M_CAR_SETTING, 57),
-        Item("Trava da central (IVI_LOCK)", M_CAR_SETTING, 169),
-        Item("Auto-trava", M_CAR_SETTING, 2),
+        Item("Ar: sistema (1 ligado)", M_HVAC, 18),
+        Item("Ar: compressor A/C (1 ligado)", M_HVAC, 1),
+        Item("Ar: automático (1)", M_HVAC, 4),
+        Item("Ar: recirculação (0 = recircula)", M_HVAC, 8),
+        Item("Ar: painel do ar aberto (bit 0)", M_HVAC, 9),
+        Item("Temp. motorista (cru +15 = °C)", M_HVAC, 10),
+        Item("Ventilação (1..10)", M_HVAC, 12),
+        Item("Temp. externa ((cru÷2)−55)", M_HVAC, 19),
+        Item("Chave em uso (1..4)", M_CAR_SETTING, 57),
+        Item("Auto-trava (config.)", M_CAR_SETTING, 2),
         Item("Posição das portas", M_CAR_SETTING, 29),
-        Item("Vidro diant. esq.", M_CAR_SETTING, 100),
-        Item("Vidro diant. dir.", M_CAR_SETTING, 101),
-        Item("Vidro tras. esq.", M_CAR_SETTING, 102),
-        Item("Vidro tras. dir.", M_CAR_SETTING, 103),
-        Item("Bloqueio de vidros", M_CAR_SETTING, 168)
+        Item("Bloqueio de vidros", M_CAR_SETTING, 168),
+        Item("Vidros combinados (175)", M_CAR_SETTING, 175),
+        Item("Vidro diant. esq. (100)", M_CAR_SETTING, 100),
+        Item("Vidro diant. dir. (101)", M_CAR_SETTING, 101),
+        Item("Vidro tras. esq. (102)", M_CAR_SETTING, 102),
+        Item("Vidro tras. dir. (103)", M_CAR_SETTING, 103),
+        Item("Teto solar posição (1 fechado, 255 não tem)", M_CAR_SETTING, 6),
+        Item("Tração (177: 2WD/4WD)", M_CAR_SETTING, 177),
+        Item("Banco motorista: aquecimento", M_CAR_SETTING, 95),
+        Item("Banco motorista: ventilação", M_CAR_SETTING, 93),
+        Item("Voz: janela (VR 120)", M_VR, 120),
+        Item("Voz: porta-malas (VR 121)", M_VR, 121),
+        Item("Voz: teto solar posição (VR 123)", M_VR, 123)
     )
 
     private val binders = ConcurrentHashMap<Svc, IBinder>()
@@ -189,6 +216,17 @@ object DesayBus {
         set(ctx, Svc.CAR_INFO, modulo, p)
     }
 
+    /** v235: o carro pode abrir o painel do ar dele depois de uma escrita; fecha gravando 2 no HVAC 9. */
+    fun fecharPainelAr(ctx: Context): String = try {
+        var fechou = false
+        repeat(6) {
+            val raw = lerInt(ctx, M_HVAC, 9)
+            if (raw != null && raw and 1 == 1) { escrever(ctx, M_HVAC, 9, 2); fechou = true }
+            Thread.sleep(500)
+        }
+        if (fechou) "fechei" else "não abriu"
+    } catch (t: Throwable) { "erro ${t.javaClass.simpleName}" }
+
     fun texto(v: IntArray?): String = when {
         v == null -> "sem resposta"
         v.isEmpty() -> "vazio"
@@ -199,47 +237,135 @@ object DesayBus {
     // ---------- Cluster (CarLan) ----------
 
     /**
-     * Pede ao cluster a área de navegação, como o JConfig faz antes de abrir um app na tela do painel.
-     * Usa as classes da própria central (VDNaviDisplayCluster), por reflexão.
+     * v235: Entrega (ou devolve) a área de navegação do painel de instrumentos, na mesma sequência do
+     * JConfig/jconfig-carbus: esconder → área 10 (NAVIGATION_DISPLAY_AREA) → mostrar. Para devolver: área 0.
+     * Usa as classes da própria central (VDNaviDisplayCluster/VDNaviDisplayArea), por reflexão.
      * Devolve "ok" ou o motivo da falha.
      */
-    fun clusterHandshake(ctx: Context, mostrar: Boolean): String = try {
-        val cls = Class.forName("com.desaysv.ivi.vdb.event.id.carlan.bean.VDNaviDisplayCluster")
-        val o = cls.getConstructor().newInstance()
-        fun s(m: String, v: Any) {
-            val mm = cls.methods.firstOrNull { it.name == m && it.parameterTypes.size == 1 } ?: return
+    const val EV_NAVI_AREA = 721702
+    const val AREA_CENTRO = 0
+    const val AREA_CLUSTER = 10
+
+    private fun evento(cls: String, id: Int, setters: Map<String, Any>): Parcelable {
+        val c = Class.forName(cls)
+        val o = c.getConstructor().newInstance()
+        for ((m, v) in setters) {
+            val mm = c.methods.firstOrNull { it.name == m && it.parameterTypes.size == 1 } ?: continue
             mm.invoke(o, if (mm.parameterTypes[0] == String::class.java) v.toString() else v)
         }
-        s("setNaviFrontDeskStatus", "true")
-        s("setDisplayCluster", if (mostrar) "true" else "false")
-        s("setPerspective", 0)
-        s("setPerspectiveResult", "false")
-        s("setRequestDisplayNaviArea", if (mostrar) "false" else "true")
-        val ev = cls.methods.first { it.name == "createEvent" && it.parameterTypes.size == 2 }
-            .invoke(null, EV_NAVI_TO_CLUSTER, o) as Parcelable
+        return c.methods.first { it.name == "createEvent" && it.parameterTypes.size == 2 }.invoke(null, id, o) as Parcelable
+    }
+
+    private fun sinalCluster(ctx: Context, mostrar: Boolean) = setParcelable(ctx, Svc.CAR_LAN, evento(
+        "com.desaysv.ivi.vdb.event.id.carlan.bean.VDNaviDisplayCluster", EV_NAVI_TO_CLUSTER, mapOf(
+            "setNaviFrontDeskStatus" to "true", "setDisplayCluster" to mostrar.toString(),
+            "setPerspective" to 0, "setPerspectiveResult" to "false", "setRequestDisplayNaviArea" to (!mostrar).toString())))
+
+    private fun sinalArea(ctx: Context, area: Int) = setParcelable(ctx, Svc.CAR_LAN, evento(
+        "com.desaysv.ivi.vdb.event.id.carlan.bean.VDNaviDisplayArea", EV_NAVI_AREA, mapOf(
+            "setNaviDisplayArea" to area, "setNaviDisplayAreaResult" to "true")))
+
+    @Volatile private var clusterAnunciado = false
+
+    fun clusterHandshake(ctx: Context, mostrar: Boolean): String = try {
         if (binder(ctx, Svc.CAR_LAN) == null) "CarLan indisponível"
-        else { setParcelable(ctx, Svc.CAR_LAN, ev); "ok" }
+        else {
+            if (mostrar) {
+                if (!clusterAnunciado) sinalCluster(ctx, false)
+                sinalArea(ctx, AREA_CLUSTER)
+                sinalCluster(ctx, true)
+                clusterAnunciado = true
+            } else {
+                sinalArea(ctx, AREA_CENTRO)
+            }
+            "ok"
+        }
     } catch (t: Throwable) { "${(t.cause ?: t).javaClass.simpleName}: ${(t.cause ?: t).message}" }
 }
 
-/** v232: telemetria do Chery pelo CarInfo — só preenche o que o android.car não trouxe. */
+/** v235: decodificadores dos itens de vários bytes (mesma regra do jconfig-carbus). */
+object DesayDec {
+    private fun b(v: Int) = v and 0xFF
+    /** 2 primeiros bytes big-endian; 1 elemento = ele mesmo. */
+    fun w16(v: IntArray?): Int? = when { v == null || v.isEmpty() -> null; v.size == 1 -> v[0]; else -> (b(v[0]) shl 8) or b(v[1]) }
+    /** todos os bytes big-endian (até 8); null se todos 0xFF (sem valor). */
+    fun tudo(v: IntArray?): Long? {
+        if (v == null || v.isEmpty() || v.size > 8) return null
+        if (v.all { b(it) == 0xFF }) return null
+        return v.fold(0L) { acc, x -> (acc shl 8) or b(x).toLong() }
+    }
+    fun socPainel(v: IntArray?): Double? = v?.takeIf { it.size >= 2 }?.let { w16(it) }?.takeIf { it in 0..10000 }?.let { it / 100.0 }
+    fun autonomiaGas(v: IntArray?): Int? = w16(v)?.takeIf { it != 0xF000 && it in 1..5000 }
+    fun autonomiaEle(v: IntArray?): Int? = w16(v)?.takeIf { it in 0 until 1023 }
+    fun gasPct(v: IntArray?): Double? = when {
+        v == null || v.isEmpty() -> null
+        v.size >= 2 -> w16(v)?.takeIf { it in 0..1000 }?.let { it / 10.0 }
+        else -> v[0].takeIf { it in 0..100 }?.toDouble()
+    }
+    fun odometro(v: IntArray?): Long? = v?.takeIf { it.size >= 4 }?.let { tudo(it.copyOf(4)) }?.takeIf { it in 1..2_000_000 }
+    fun v12(v: IntArray?): Double? = v?.takeIf { it.size == 2 }?.let { (b(it[0]) * 256 + b(it[1])) }?.takeIf { it != 0xFFFF }
+        ?.let { it / 1024.0 + 3.0 }?.takeIf { it in 6.0..20.0 }
+    fun tempExterna(raw: Int?): Int? = raw?.let { it / 2 - 55 }?.takeIf { it in -40..70 }
+    fun tempCabine(raw: Int?): Int? = raw?.let { it + 15 }?.takeIf { it in 15..31 }
+    fun pneusKpa(v: IntArray?): List<Double?>? = v?.takeIf { it.size >= 4 }?.take(4)?.map { r -> b(r).takeIf { it in 1..254 }?.let { Math.round(it * 1.373 * 10) / 10.0 } }
+    fun marcha(raw: Int?): String? = when (raw) { 1 -> "P"; 2 -> "R"; 3 -> "N"; 4 -> "D"; else -> null }
+    fun ignicao(raw: Int?): String? = when (raw) { 1 -> "desligado"; 2 -> "ACC"; 4 -> "pronto"; else -> null }
+
+    /** Texto amigável de um item (para a varredura). */
+    fun legivel(modulo: Int, id: Int, v: IntArray?): String {
+        if (v == null) return ""
+        val r = v.firstOrNull()
+        return when (modulo to id) {
+            DesayBus.M_NEW_ENERGY to 44 -> socPainel(v)?.let { "= $it %" }
+            DesayBus.M_NEW_ENERGY to 42 -> autonomiaEle(v)?.let { "= $it km" }
+            DesayBus.M_READONLY to 72 -> autonomiaGas(v)?.let { "= $it km" }
+            DesayBus.M_READONLY to 68 -> gasPct(v)?.let { "= $it %" }
+            DesayBus.M_READONLY to 71 -> odometro(v)?.let { "= $it km" }
+            DesayBus.M_NEW_ENERGY to 54, DesayBus.M_NEW_ENERGY to 50 -> tudo(v)?.let { "= $it km" }
+            DesayBus.M_READONLY to 93 -> tudo(v)?.let { "= $it km" }
+            DesayBus.M_READONLY to 94 -> tudo(v)?.let { "= $it dias" }
+            DesayBus.M_READONLY to 110 -> v12(v)?.let { "= ${Math.round(it * 100) / 100.0} V" }
+            DesayBus.M_READONLY to 140 -> pneusKpa(v)?.let { "= ${it.joinToString(" / ") { k -> k?.toString() ?: "—" }} kPa (DE/DD/TE/TD)" }
+            DesayBus.M_READONLY to 119 -> w16(v)?.let { "= $it km/h" }
+            DesayBus.M_READONLY to 26 -> marcha(r)?.let { "= $it" }
+            DesayBus.M_READONLY to 13 -> ignicao(r)?.let { "= $it" }
+            DesayBus.M_HVAC to 10 -> tempCabine(r)?.let { "= $it °C" }
+            DesayBus.M_HVAC to 19 -> tempExterna(r)?.let { "= $it °C" }
+            DesayBus.M_NEW_ENERGY to 108 -> w16(v)?.takeIf { it != 0xFFFF }?.let { "= ${it / 10.0} kW" }
+            else -> null
+        }?.let { " $it" } ?: ""
+    }
+}
+
+/**
+ * v235: telemetria do Chery/Jaecoo/Omoda pelo CarInfo, com os bytes decodificados.
+ * O CarInfo é a fonte do próprio painel do carro, então os valores dele SOBRESCREVEM os do android.car.
+ */
 fun DesayBus.telemetria(ctx: Context, o: org.json.JSONObject) {
     if (!disponivel(ctx)) return
-    fun pct(v: Int?): Double? = when {
-        v == null -> null
-        v in 0..100 -> v.toDouble()
-        v in 101..1000 -> v / 10.0
-        else -> null
-    }
-    if (!o.has("soc")) {
-        val s = pct(lerInt(ctx, M_NEW_ENERGY, 44)) ?: pct(lerInt(ctx, M_NEW_ENERGY, 0)) ?: pct(lerInt(ctx, M_NEW_ENERGY, 10))
-        s?.let { o.put("soc", it); o.put("socSrc", "desay") }
-    }
-    if (!o.has("odo")) lerInt(ctx, M_NEW_ENERGY, 46)?.let { if (it in 1 until 2_000_000) o.put("odo", it) }
-    if (!o.has("range")) lerInt(ctx, M_READONLY, 72)?.let { if (it in 0 until 2000) o.put("range", it) }
-    if (!o.has("rangeTot")) lerInt(ctx, M_READONLY, 120)?.let { if (it in 1 until 3000) o.put("rangeTot", it) }
-    if (!o.has("gas")) pct(lerInt(ctx, M_READONLY, 68))?.let { o.put("gas", it) }
-    if (!o.has("kmh")) lerInt(ctx, M_READONLY, 0)?.let { if (it in 0 until 300) o.put("kmh", it) }
-    lerInt(ctx, M_HVAC, 18)?.let { o.put("ac", if (it > 0) 1 else 0) }
+    val d = DesayDec
+    (lerInt(ctx, M_NEW_ENERGY, 10)?.takeIf { it in 1..100 }?.toDouble() ?: d.socPainel(ler(ctx, M_NEW_ENERGY, 44)))
+        ?.let { o.put("soc", it); o.put("socSrc", "desay") }
+    d.autonomiaEle(ler(ctx, M_NEW_ENERGY, 42))?.let { o.put("range", it) }
+    d.autonomiaGas(ler(ctx, M_READONLY, 72))?.let { o.put("grange", it) }
+    d.gasPct(ler(ctx, M_READONLY, 68))?.let { o.put("gas", Math.round(it * 10) / 10.0) }
+    d.odometro(ler(ctx, M_READONLY, 71))?.let { o.put("odo", it) }
+        ?: run {   // reserva: km elétricos + híbridos = odômetro (confirmado no carro do autor)
+            val e = d.tudo(ler(ctx, M_NEW_ENERGY, 54)); val h = d.tudo(ler(ctx, M_NEW_ENERGY, 50))
+            if (e != null && h != null && e + h in 1..2_000_000) o.put("odo", e + h)
+        }
+    lerInt(ctx, M_READONLY, 0)?.let { if (it in 0 until 300) o.put("kmh", it) }
+    lerInt(ctx, M_NEW_ENERGY, 25)?.let { if (it in 1..100) o.put("soh", it) }
+    lerInt(ctx, M_NEW_ENERGY, 26)?.let { if (it in 0..3) o.put("chg", if (it > 0) 1 else 0) }
+    d.v12(ler(ctx, M_READONLY, 110))?.let { o.put("v12", Math.round(it * 100) / 100.0) }
+    d.tempExterna(lerInt(ctx, M_HVAC, 19))?.let { o.put("otemp", it) }
+    val ign = lerInt(ctx, M_READONLY, 13)
+    if (ign in listOf(1, 2, 4)) { o.put("pwr", ign); o.put("acc", if (ign == 2 || ign == 4) 1 else 0); o.put("accSrc", "desay") }
+    d.marcha(lerInt(ctx, M_READONLY, 26))?.let { o.put("gear", it) }
+    lerInt(ctx, M_HVAC, 18)?.let { o.put("ac", if (it == 1) 1 else 0) }
+    d.tempCabine(lerInt(ctx, M_HVAC, 10))?.let { o.put("actemp", it) }
+    d.pneusKpa(ler(ctx, M_READONLY, 140))?.let { p -> if (p.any { it != null }) o.put("tpms", org.json.JSONArray(p.map { it ?: org.json.JSONObject.NULL })) }
+    val sk = d.tudo(ler(ctx, M_READONLY, 93)); val sd = d.tudo(ler(ctx, M_READONLY, 94))
+    if (sk != null && sd != null && !(sk == 1000L && sd == 0L) && sk in 0..50_000 && sd in 0..1_500) { o.put("revKm", sk); o.put("revDias", sd) }
     o.put("via", (o.optString("via", "").let { if (it.isBlank()) "" else "$it+" }) + "desay")
 }

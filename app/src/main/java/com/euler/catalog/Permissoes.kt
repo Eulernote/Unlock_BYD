@@ -110,10 +110,17 @@ object Permissoes {
     /** Libera pelo shell as operações especiais de vários apps num comando só. true se o shell respondeu. */
     private fun liberarPeloShell(ctx: Context, faltas: Map<String, List<String>>): Boolean {
         if (faltas.isEmpty()) return true
+        // v235: o ADB das centrais DesaySV (Chery) FECHA qualquer comando que contenha "install".
+        // Então: o app vai pelo uid quando o pacote tem "install" no nome, e a operação de instalar apps
+        // vai pelo número (66 = REQUEST_INSTALL_PACKAGES, fixo desde o Android 8).
+        val desay = DesayBus.isDesay() || Store.isChery(ctx)
+        val pm = ctx.packageManager
         val sb = StringBuilder()
         for ((pkg, ops) in faltas) for (op in ops) {
-            sb.append("appops set $pkg $op allow 2>/dev/null; ")
-            if (op == "MANAGE_EXTERNAL_STORAGE") sb.append("appops set --uid $pkg $op allow 2>/dev/null; ")
+            val alvo = if (pkg.contains("install", true)) (try { pm.getApplicationInfo(pkg, 0).uid.toString() } catch (_: Throwable) { continue }) else pkg
+            val opArg = if (op == "REQUEST_INSTALL_PACKAGES" && desay) "66" else op
+            sb.append("appops set $alvo $opArg allow 2>/dev/null; ")
+            if (op == "MANAGE_EXTERNAL_STORAGE" && alvo == pkg) sb.append("appops set --uid $pkg $op allow 2>/dev/null; ")
         }
         sb.append("echo UBYD_OK")
         val r = try { AdbShell.run(ctx, sb.toString(), 30000) } catch (_: Throwable) { null }
