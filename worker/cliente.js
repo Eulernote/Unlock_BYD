@@ -256,6 +256,20 @@ export async function handleClient(request, env, p, H){
     return env.CAR_HUB.get(env.CAR_HUB.idFromName(carId)).fetch(new Request(request.url, {headers: hdr}));
   }
 
+  // v244: clipe das gravações por HTTP (o navegador toca enquanto chega, avança/volta, e o download vai em
+  // segundo plano pelo gerenciador de downloads do celular). O link usa um tíquete curto (não o login).
+  if(p.indexOf('/c/rec/') === 0 && (request.method === 'GET' || request.method === 'HEAD')){
+    if(!env.CAR_HUB) return new Response('hub indisponível', {status: 503});
+    const k = p.split('/')[3] || '';
+    const tk = /^[a-f0-9]{24}$/.test(k) ? await env.KV.get('rt:' + k, {type:'json'}) : null;
+    if(!tk) return new Response('Link expirado. Abra o clipe de novo pelo painel.', {status: 403});
+    const u = new URL(request.url);
+    const hub = new URL('https://hub/recstream');
+    hub.searchParams.set('f', tk.f); if(u.searchParams.get('dl') === '1') hub.searchParams.set('dl', '1');
+    const hdr = new Headers(); const rg = request.headers.get('Range'); if(rg) hdr.set('Range', rg);
+    return env.CAR_HUB.get(env.CAR_HUB.idFromName(tk.car)).fetch(new Request(hub.toString(), {headers: hdr}));
+  }
+
   if(p.indexOf('/c/api/') !== 0) return H.json({error:'not found'}, 404);
 
   // --- vincular: código (gerado no painel) + cria/usa login ---
@@ -400,6 +414,21 @@ export async function handleClient(request, env, p, H){
   }
 
   // v176: ACESSO REMOTO — o cliente gera um código de uso único (10 min) e passa para a Upgrade Lab
+  // v244: tíquete para tocar/baixar um clipe por HTTP (vale 6 h, só aquele clipe daquele carro)
+  if(p === '/c/api/rec-ticket' && request.method === 'POST'){
+    const b = await request.json().catch(() => ({}));
+    const id = String(b.car || ''), f = String(b.f || '').slice(0, 80);
+    const m = await getMon(env, id);
+    if((cli.cars || []).indexOf(id) < 0 || (m.clients || []).indexOf(user) < 0) return H.json({error:'unauth'}, 401);
+    if(!m.on) return H.json({error:'Câmeras não liberadas para este carro'}, 403);
+    if(!/^(S\/)?\d{4}-\d{2}-\d{2}\/[\w.-]+\.mp4$/.test(f)) return H.json({error:'clipe inválido'}, 400);
+    const rnd = new Uint8Array(12); crypto.getRandomValues(rnd);
+    const k = [...rnd].map(x => x.toString(16).padStart(2, '0')).join('');
+    await env.KV.put('rt:' + k, JSON.stringify({car: id, f, u: user}), {expirationTtl: 21600});
+    const nome = 'Gravacao_' + f.replace(/^S\//, 'Sentinela_').replace(/\//g, '_');
+    return H.json({url: '/c/rec/' + k + '/' + encodeURIComponent(nome)});
+  }
+
   if((p === '/c/api/remote-code' || p === '/c/api/remote-cancel') && request.method === 'POST'){
     const b = await request.json().catch(() => ({}));
     const id = String(b.car || '');
@@ -593,7 +622,7 @@ const MANIFEST = {
 
 // Service worker: só guarda a "casca" (página + ícones) pra abrir rápido; a API sempre vai na rede.
 const SW_JS = `
-const V = 'ubyd-c-20';
+const V = 'ubyd-c-21';
 const SHELL = ['/c/', '/c/manifest.webmanifest', '/c/icon-192.png', '/c/icon-512.png', '/c/apple-touch-icon.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -609,7 +638,7 @@ self.addEventListener('notificationclick', e => {
 });
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.pathname.indexOf('/c/api/') === 0) return;
+  if (e.request.method !== 'GET' || u.pathname.indexOf('/c/api/') === 0 || u.pathname.indexOf('/c/rec/') === 0) return;   // v244: vídeo/download direto da rede
   // rede primeiro (pega atualização na hora), cache se estiver sem internet
   e.respondWith(fetch(e.request).then(r => { const cp = r.clone(); caches.open(V).then(c => c.put(e.request, cp)); return r; }).catch(() => caches.match(e.request)));
 });
@@ -793,10 +822,14 @@ function loadMe(){if(LIVE)stopLive();$('cars').innerHTML='<div class="card" styl
         '<div class="recx-hd"><div><div class="recx-tt">Gravações</div><div class="recx-sub">Dashcam do seu carro, guardada na memória da central</div></div><span class="recx-pill" id="recst-'+i+'">—</span></div>'+
         '<div class="recx-tabs" id="rectabs-'+i+'"><button type="button" class="on" onclick="recTab('+i+',0)">Carro ligado</button><button type="button" onclick="recTab('+i+',1)">Sentinela</button></div>'+
         '<div id="recpane0-'+i+'">'+
-          '<label class="recx-row"><span><b>Gravar com o carro ligado</b><br><span class="recx-mu">Contínuo, em clipes de 1 minuto</span></span><input type="checkbox" id="recon-'+i+'" onchange="recToggle('+i+',this.checked)" class="recx-sw"></label>'+
+          '<label class="recx-row"><span><b>Gravar com o carro ligado</b><br><span class="recx-mu" id="recsegtxt-'+i+'">Contínuo, em clipes de 1 minuto</span></span><input type="checkbox" id="recon-'+i+'" onchange="recToggle('+i+',this.checked)" class="recx-sw"></label>'+
+          '<label class="recx-row"><span><b>Gravar o áudio da cabine</b><br><span class="recx-mu">Som do microfone do carro junto com o vídeo</span></span><input type="checkbox" id="recaud-'+i+'" onchange="recAud('+i+',this.checked)" class="recx-sw" checked></label>'+
           '<details class="recx-adj"><summary>Ajustes da gravação</summary>'+
             '<div class="recx-mu" style="margin:10px 0 6px">Qualidade</div>'+
             '<div id="recq-'+i+'" style="display:flex;gap:5px"><button type="button" onclick="recQ('+i+',0)">Econômica</button><button type="button" onclick="recQ('+i+',1)">Alta</button><button type="button" onclick="recQ('+i+',2)">Máxima</button></div>'+
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin:14px 0 6px" class="recx-mu"><span>Duração de cada clipe</span>'+
+             '<select id="recseg-'+i+'" onchange="recSeg('+i+',this.value)" style="background:var(--s2);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:6px 8px">'+
+             [1,2,3,4,5,6,7,8,9,10].map(function(n){return '<option value="'+n+'">'+n+' min</option>';}).join('')+'</select></div>'+
             '<div style="display:flex;justify-content:space-between;margin:14px 0 6px" class="recx-mu"><span>Espaço reservado no carro</span><span id="recgbv-'+i+'">16 GB</span></div>'+
             '<input type="range" min="2" max="128" step="2" value="16" id="recgb-'+i+'" style="width:100%" oninput="recGbLbl('+i+',this.value)" onchange="recGb('+i+',this.value)">'+
             '<div class="mut" id="recgbmax-'+i+'" style="font-size:11px;margin-top:2px"></div>'+
@@ -1235,6 +1268,9 @@ function sendCarCmd(i,cmd,elId,okMsg,n){var c=CARS[i];if(!c)return;var st=elId?$
 /* Gravações (v189): controla o RecCam no carro pelo painel. */
 /* v242: o limite de armazenamento nunca passa do espaço que o carro tem livre (+ o que as gravações já ocupam), deixando 1 GB de folga */
 function recGbMax(i,j){var gb=$('recgb-'+i);if(!gb||j.freeMb==null)return;var cab=Math.floor(((j.freeMb||0)+(j.mb||0))/1024)-1;cab=Math.max(2,Math.min(128,cab-(cab%2)));gb.max=cab;var e=$('recgbmax-'+i);if(e)e.textContent='Máximo neste carro: '+cab+' GB (espaço livre na central)';}
+function recAud(i,on){sendCarCmd(i,'rec_audio','recmsg-'+i,on?'Áudio ligado nas gravações.':'Áudio desligado nas gravações.',on?1:0);}
+function recSeg(i,v){var n=Math.max(1,Math.min(10,Math.round(v)));recSegTxt(i,n);sendCarCmd(i,'rec_seg','recmsg-'+i,'Clipes de '+n+' min (vale a partir do próximo clipe).',n);}
+function recSegTxt(i,n){var e=$('recsegtxt-'+i);if(e)e.textContent='Contínuo, em clipes de '+n+(n===1?' minuto':' minutos');}
 function recGbLbl(i,v){var e=$('recgbv-'+i);if(e)e.textContent=Math.round(v)+' GB';recEst(i);}
 function recActiveQ(i,n){RECQ[i]=n;var box=$('recq-'+i);if(!box)return;var bs=box.getElementsByTagName('button');for(var k=0;k<bs.length;k++){bs[k].style.cssText='flex:1;padding:7px;border-radius:7px;font-size:12px;cursor:pointer;'+(k===n?'background:var(--ac);color:#04201D;font-weight:600;border:1px solid var(--ac)':'background:transparent;color:var(--mu);border:1px solid var(--bd)');}recEst(i);}
 var RECMODE={};
@@ -1249,7 +1285,7 @@ function recRefresh(i){var c=CARS[i];if(!c)return;recActiveQ(i,0);var s=$('recst
  var to=setTimeout(function(){if(!done&&s)s.textContent='';try{ws.close();}catch(e){}},12000);
  ws.onmessage=function(e){var m;try{m=JSON.parse(e.data);}catch(x){return;}
   if(m.t==='hello'){if(!m.online){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}return;}ws.send(JSON.stringify({t:'ctl',cmd:'rec_get',n:0}));}
-  else if(m.t==='ctlres'){done=true;clearTimeout(to);try{var j=JSON.parse(m.msg);var cb=$('recon-'+i);if(cb)cb.checked=!!j.on;var sb=$('senton-'+i);if(sb)sb.checked=!!j.sent;if(j.sentSens!=null)sentActive(i,j.sentSens);if(j.freeMb!=null||j.totalMb!=null)RECFREE[i]={free:j.freeMb,total:j.totalMb};recActiveQ(i,j.q==='MAXIMA'?2:(j.q==='ALTA'?1:0));var gb=$('recgb-'+i);if(gb){recGbMax(i,j);gb.value=Math.min(j.gb,gb.max);}recGbLbl(i,gb?gb.value:j.gb);if(s){s.textContent=j.running?('Gravando · '+(j.clips||0)+' clipes · '+(j.mb||0)+' MB'):'Parada';s.className='recx-pill'+(j.running?' rec':'');}}catch(x){if(s)s.textContent='';}try{ws.close();}catch(e){}}
+  else if(m.t==='ctlres'){done=true;clearTimeout(to);try{var j=JSON.parse(m.msg);var cb=$('recon-'+i);if(cb)cb.checked=!!j.on;var sb=$('senton-'+i);if(sb)sb.checked=!!j.sent;if(j.sentSens!=null)sentActive(i,j.sentSens);if(j.freeMb!=null||j.totalMb!=null)RECFREE[i]={free:j.freeMb,total:j.totalMb};recActiveQ(i,j.q==='MAXIMA'?2:(j.q==='ALTA'?1:0));var au=$('recaud-'+i);if(au&&j.audio!=null)au.checked=!!j.audio;var sg=$('recseg-'+i);if(sg&&j.seg){sg.value=j.seg;recSegTxt(i,j.seg);}var gb=$('recgb-'+i);if(gb){recGbMax(i,j);gb.value=Math.min(j.gb,gb.max);}recGbLbl(i,gb?gb.value:j.gb);if(s){s.textContent=j.running?('Gravando · '+(j.clips||0)+' clipes · '+(j.mb||0)+' MB'):'Parada';s.className='recx-pill'+(j.running?' rec':'');}}catch(x){if(s)s.textContent='';}try{ws.close();}catch(e){}}
   else if(m.t==='offline'){if(s)s.textContent='carro offline';try{ws.close();}catch(e){}}};
  ws.onerror=function(){if(s)s.textContent='';try{ws.close();}catch(e){}};}
 function recWS(c){return new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/c/ws?car='+encodeURIComponent(c.id)+'&t='+encodeURIComponent(T));}
@@ -1294,7 +1330,19 @@ function recDrawPage(i){var box=$('reclist-'+i);if(!box)return;var arr=RECARR[i]
  h+=pgr(i,cur,total,'recPage');
  box.innerHTML=h;
  recThumbs(i,slice);}
-function recGet(i,idx,mode){var c=CARS[i];if(!c)return;var f=(RECCLIPS[i]||[])[idx];if(!f)return;var down=(mode===1||mode==='down');recModalClose();recModal('<div style="color:var(--mu)">⏳ Preparando… 0%</div>');
+/* v244: tocar/baixar por HTTP — o vídeo começa em segundos (toca enquanto chega) e o download vai para o
+   gerenciador de downloads do celular (dá para sair do painel). Carro em versão antiga: cai no jeito anterior. */
+function recGet(i,idx,mode){var c=CARS[i];if(!c)return;var f=(RECCLIPS[i]||[])[idx];if(!f)return;var down=(mode===1||mode==='down');
+ recModalClose();recModal('<div style="color:var(--mu)">⏳ '+(down?'Preparando o download…':'Abrindo o vídeo…')+'</div>');
+ var velho=function(){recGetWs(i,idx,mode);};
+ api('/c/api/rec-ticket',{car:c.id,f:f}).then(function(r){if(!r||!r.url)throw 0;
+  var ac=new AbortController();var to=setTimeout(function(){ac.abort();},12000);
+  return fetch(r.url,{headers:{Range:'bytes=0-1'},signal:ac.signal}).then(function(x){clearTimeout(to);if(x.status!==206&&x.status!==200)throw 0;try{x.body&&x.body.cancel();}catch(e){}
+   if(down){var a=document.createElement('a');a.href=r.url+'?dl=1';a.download=decodeURIComponent(r.url.split('/').pop());document.body.appendChild(a);a.click();a.remove();
+    recModal('<div style="color:var(--gr);line-height:1.5">✓ Download iniciado.<br><span style="color:var(--mu);font-size:13px">Ele continua no gerenciador de downloads do celular — pode sair do painel e usar outros apps.</span></div>');setTimeout(recModalClose,4000);}
+   else recModal('<video src="'+r.url+'" controls autoplay playsinline preload="auto" style="width:100%;border-radius:10px;background:#000;max-height:70vh"></video><div style="color:var(--mu);font-size:12px;margin-top:6px">O vídeo toca enquanto chega do carro; a velocidade depende da internet dele.</div>');});
+ }).catch(velho);}
+function recGetWs(i,idx,mode){var c=CARS[i];if(!c)return;var f=(RECCLIPS[i]||[])[idx];if(!f)return;var down=(mode===1||mode==='down');recModalClose();recModal('<div style="color:var(--mu)">⏳ Preparando… 0%</div>');
  var ws=recWS(c);RECX={ws:ws};var chunks=null,name='gravacao.mp4',nchunks=0,got=0,done=false;
  var fail=function(t){if(done)return;done=true;recModal('<div style="color:var(--am)">✕ '+esc(t)+'</div>');try{ws.close();}catch(e){}if(RECX&&RECX.ws===ws)RECX=null;};
  var to=setTimeout(function(){fail('O carro não respondeu.');},30000);

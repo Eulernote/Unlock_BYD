@@ -192,6 +192,7 @@ export class CarHub {
       if(rows.length > 800){ const step = rows.length / 800, out = []; for(let i = 0; i < 800; i++) out.push(rows[Math.floor(i * step)]); out.push(rows[rows.length - 1]); rows = out; }
       return Response.json({last: this.lastTele(), rows, vig: (await this.ctx.storage.get('vig')) || null});
     }
+    if(url.pathname === '/recstream') return this.recStream(request, url);
     if(request.headers.get('Upgrade') !== 'websocket') return new Response('esperava websocket', {status: 426});
 
     const role = request.headers.get('X-Role');
@@ -219,6 +220,63 @@ export class CarHub {
     return new Response(null, {status: 101, webSocket: client});
   }
 
+  /** v244: entrega um clipe da memória do carro por HTTP, com Range — o navegador toca enquanto chega e
+   *  pode avançar/voltar; com dl=1 vira download normal (em segundo plano no celular). O carro manda pedaços
+   *  de 512 KB (recrange → recpart), 3 de cada vez em paralelo. */
+  async recStream(request, url){
+    const car = this.car();
+    if(!car) return new Response('O carro está offline.', {status: 503});
+    const f = String(url.searchParams.get('f') || '').slice(0, 80);
+    const dl = url.searchParams.get('dl') === '1';
+    const CH = 512 * 1024, JANELA = 8 * 1024 * 1024;
+    if(!this._parts) this._parts = new Map();
+    const ask = (off) => new Promise((res, rej) => {
+      const rnd = new Uint8Array(6); crypto.getRandomValues(rnd);
+      const rid = [...rnd].map(x => x.toString(16).padStart(2, '0')).join('');
+      const c = this.car();
+      if(!c) return rej(new Error('offline'));
+      const tm = setTimeout(() => { this._parts.delete(rid); rej(new Error('timeout')); }, 30000);
+      this._parts.set(rid, {res: (m) => { clearTimeout(tm); res(m); }});
+      send(c, {t: 'recrange', v: 'http', f, rid, off, len: CH});
+    });
+    const dec = (b64) => { const s = atob(b64 || ''); const u = new Uint8Array(s.length); for(let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+    const rg = /bytes=(\d+)-(\d*)/.exec(request.headers.get('Range') || '');
+    const start = rg ? Number(rg[1]) : 0;
+    let first;
+    try{ first = await ask(start); }catch(e){ return new Response('O carro não respondeu.', {status: 504}); }
+    if(first.err) return new Response(String(first.err), {status: 404});
+    const size = Number(first.size) || 0;
+    if(start >= size) return new Response(null, {status: 416, headers: {'Content-Range': 'bytes */' + size}});
+    let end = size - 1;
+    if(rg && rg[2]) end = Math.min(Number(rg[2]), size - 1);
+    else if(rg && !dl) end = Math.min(size - 1, start + JANELA - 1);    // tocando: 8 MB por resposta, o navegador pede o resto
+    const len = end - start + 1;
+    const h = {'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600'};
+    if(dl) h['Content-Disposition'] = 'attachment; filename="' + String(first.name || 'gravacao.mp4').replace(/[^\w.-]/g, '_') + '"';
+    if(rg) h['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
+    if(request.method === 'HEAD') return new Response(null, {status: rg ? 206 : 200, headers: Object.assign(h, {'Content-Length': String(len)})});
+    const fs = new FixedLengthStream(len);
+    const w = fs.writable.getWriter();
+    const fim = end + 1;
+    (async () => {
+      try{
+        const cortar = (u, o) => u.subarray(0, Math.max(0, Math.min(u.length, fim - o)));
+        let u0 = cortar(dec(first.d), start); await w.write(u0);
+        let prox = start + CH;
+        const fila = [];
+        while(fila.length < 3 && prox < fim){ fila.push({o: prox, p: ask(prox)}); prox += CH; }
+        while(fila.length){
+          const it = fila.shift(); const m = await it.p;
+          if(m.err) throw new Error(m.err);
+          await w.write(cortar(dec(m.d), it.o));
+          if(prox < fim){ fila.push({o: prox, p: ask(prox)}); prox += CH; }
+        }
+        await w.close();
+      }catch(e){ try{ await w.abort(e); }catch(x){} }
+    })();
+    return new Response(fs.readable, {status: rg ? 206 : 200, headers: h});
+  }
+
   async webSocketMessage(ws, msg){
     if(typeof msg !== 'string') return;
     let m; try{ m = JSON.parse(msg); }catch(e){ return; }
@@ -240,6 +298,8 @@ export class CarHub {
         return;
       }
       if(m && m.t === 'ac'){ try{ this.ctx.storage.put('ac', {on: m.on, temp: m.temp, fan: m.fan, ts: Date.now()}); }catch(e){} for(const v of this.viewers()) send(v, m); return; }
+      // v244: pedaço de clipe pedido pelo streaming HTTP (recStream)
+      if(m && m.t === 'recpart' && m.rid && this._parts && this._parts.has(m.rid)){ const pp = this._parts.get(m.rid); this._parts.delete(m.rid); pp.res(m); return; }
       // carro → celular específico
       if(!m || !m.v) return;
       for(const v of this.ctx.getWebSockets('v:' + m.v)) send(v, m);
@@ -256,9 +316,9 @@ export class CarHub {
         const ok = {lock:1, unlock:1, flash:1, find:1, ac_on:1, ac_off:1, car_on:1, car_off:1, mic_reset:1, reboot_unit:1,
                     review_on:1, review_off:1, wallpaper:1, wallpaper_reset:1, perms_repair:1, loc_fix:1,
                     stats:1, rec_on:1, rec_off:1, rec_get:1, sent_on:1, sent_off:1,
-                    win_open:1, win_close:1, win_stop:1, win_vent:1, trunk_open:1, trunk_close:1, trunk_stop:1, roof_open:1, roof_close:1, shade_open:1, shade_close:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3) || (cmd === 'rec_q' && n >= 0 && n <= 2) || (cmd === 'rec_gb' && n >= 1 && n <= 512) || (cmd === 'sent_sens' && n >= 0 && n <= 2);
+                    win_open:1, win_close:1, win_stop:1, win_vent:1, trunk_open:1, trunk_close:1, trunk_stop:1, roof_open:1, roof_close:1, shade_open:1, shade_close:1}[cmd] || (cmd === 'temp' && n >= 17 && n <= 33) || (cmd === 'fan' && n >= 1 && n <= 7) || (cmd === 'win' && n >= 1 && n <= 3) || (cmd === 'rec_q' && n >= 0 && n <= 2) || (cmd === 'rec_gb' && n >= 1 && n <= 512) || (cmd === 'sent_sens' && n >= 0 && n <= 2) || (cmd === 'rec_audio' && (n === 0 || n === 1)) || (cmd === 'rec_seg' && n >= 1 && n <= 10);
         if(!ok) return send(ws, {t: 'ctlres', ok: false, msg: 'comando inválido'});
-        return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win' || cmd === 'rec_q' || cmd === 'rec_gb' || cmd === 'sent_sens') ? n : 0});
+        return send(car, {t: 'ctl', v: a.vid, cmd, n: (cmd === 'temp' || cmd === 'fan' || cmd === 'win' || cmd === 'rec_q' || cmd === 'rec_gb' || cmd === 'sent_sens' || cmd === 'rec_audio' || cmd === 'rec_seg') ? n : 0});
       }
       // Gravações (v190): listar/baixar clipes — liberado com permissão de CÂMERA. As respostas do carro
       // (reclist/recmeta/recchunk) voltam pelo repasse genérico carro→viewer.
