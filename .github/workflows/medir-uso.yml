@@ -1,0 +1,76 @@
+name: medir-uso
+# Só leitura: mede quanto o R2 (por pasta), o KV (por tipo de chave) e os Durable Objects ocupam.
+# Não altera nada no Cloudflare.
+on:
+  workflow_dispatch:
+jobs:
+  medir:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.parse, datetime, collections
+          acc, tok = os.environ["CLOUDFLARE_ACCOUNT_ID"], os.environ["CLOUDFLARE_API_TOKEN"]
+          H = {"Authorization": "Bearer " + tok}
+          def get(url, raw=False):
+              r = urllib.request.urlopen(urllib.request.Request(url, headers=H), timeout=60)
+              return r.read() if raw else json.load(r)
+          def mb(n): return f"{n/1048576:,.1f} MB"
+          # ---- R2 por pasta
+          print("===== R2 (bucket unlock-byd) =====")
+          tot = collections.Counter(); cnt = collections.Counter(); cursor = None
+          while True:
+              q = {"per_page": "1000"}
+              if cursor: q["cursor"] = cursor
+              r = get(f"https://api.cloudflare.com/client/v4/accounts/{acc}/r2/buckets/unlock-byd/objects?" + urllib.parse.urlencode(q))
+              for o in r.get("result", []):
+                  k = o["key"]; top = k.split("/")[0] + ("/" if "/" in k else "")
+                  tot[top] += int(o.get("size") or 0); cnt[top] += 1
+              info = r.get("result_info") or {}
+              cursor = info.get("cursor")
+              if not info.get("is_truncated"): break
+          for k, v in tot.most_common(): print(f"{k:30s} {cnt[k]:6d} arquivos  {mb(v)}")
+          print(f"TOTAL R2: {sum(cnt.values())} arquivos, {mb(sum(tot.values()))}")
+          # ---- KV
+          print("\n===== KV =====")
+          ns = get(f"https://api.cloudflare.com/client/v4/accounts/{acc}/storage/kv/namespaces?per_page=100")["result"]
+          for n in ns:
+              nid = n["id"]; keys = []; cursor = ""
+              while True:
+                  r = get(f"https://api.cloudflare.com/client/v4/accounts/{acc}/storage/kv/namespaces/{nid}/keys?limit=1000" + ("&cursor=" + urllib.parse.quote(cursor) if cursor else ""))
+                  keys += [k["name"] for k in r["result"]]
+                  cursor = (r.get("result_info") or {}).get("cursor") or ""
+                  if not cursor: break
+              pc = collections.Counter(k.split(":")[0] for k in keys)
+              print(f"-- namespace {n['title']} ({nid}): {len(keys)} chaves")
+              by = collections.Counter(); big = []
+              if len(keys) <= 6000:
+                  for k in keys:
+                      try:
+                          b = len(get(f"https://api.cloudflare.com/client/v4/accounts/{acc}/storage/kv/namespaces/{nid}/values/" + urllib.parse.quote(k, safe=""), raw=True))
+                      except Exception as e:
+                          b = 0
+                      by[k.split(":")[0]] += b; big.append((b, k))
+              for p, c in pc.most_common(): print(f"   {p:12s} {c:6d} chaves  {mb(by[p]) if by else ''}")
+              if by:
+                  print(f"   TOTAL: {mb(sum(by.values()))}")
+                  print("   maiores:", ", ".join(f"{k}={mb(b)}" for b, k in sorted(big, reverse=True)[:8]))
+          # ---- Durable Objects / KV / R2 pela Analytics (se o token permitir)
+          print("\n===== Analytics (últimos 30 dias) =====")
+          d1 = datetime.date.today(); d0 = d1 - datetime.timedelta(days=30)
+          q = """query($a:String!,$d0:Date!,$d1:Date!){viewer{accounts(filter:{accountTag:$a}){
+            dos:durableObjectsStorageGroups(limit:5,filter:{date_geq:$d0,date_leq:$d1},orderBy:[date_DESC]){dimensions{date} max{storedBytes}}
+            doi:durableObjectsInvocationsAdaptiveGroups(limit:1,filter:{date_geq:$d0,date_leq:$d1}){sum{requests}}
+            dop:durableObjectsPeriodicGroups(limit:1,filter:{date_geq:$d0,date_leq:$d1}){sum{activeTime cpuTime}}
+            wk:workersInvocationsAdaptive(limit:5,filter:{date_geq:$d0,date_leq:$d1}){dimensions{scriptName} sum{requests}}
+          }}}"""
+          try:
+              body = json.dumps({"query": q, "variables": {"a": acc, "d0": str(d0), "d1": str(d1)}}).encode()
+              r = json.load(urllib.request.urlopen(urllib.request.Request("https://api.cloudflare.com/client/v4/graphql", data=body, headers={**H, "Content-Type": "application/json"}), timeout=60))
+              print(json.dumps(r, indent=1)[:6000])
+          except Exception as e:
+              print("analytics indisponível:", e)
+          PY
