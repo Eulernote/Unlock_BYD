@@ -1,0 +1,527 @@
+{
+  "_como_usar": "Cada app: name, package, url (link do arquivo no R2: painel > Arquivos > Copiar link). Para atualizar um app, suba a versao nova pelo painel com o MESMO nome de arquivo e aumente o build dele aqui.",
+  "_instalador": "Entrada com lock_url = instalador do Android. url = Unlock (libera terceiros); lock_url = instalador original da BYD, instalado por cima quando o carro é travado/revogado (app v13+). Nunca é apagado nem atualizado sozinho.",
+  "_extras_e_tutorial": "Opcional (app v13+). extras: arquivos baixados antes do APK para Download/<pasta>/<nome>, ex.: \"extras\": [{\"url\": \"https://.../f/extras/re4/Disco1.bin\", \"pasta\": \"Resident Evil 4\", \"nome\": \"Disco 1.bin\"}]. tutorial: texto que aparece ao tocar no nome do app (use \\n para quebrar linha).",
+  "apps": [
+    {
+      "name": "Aurora Store",
+      "package": "com.aurora.store",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/AuroraStore-4.8.6.apk",
+      "desc": "Loja de aplicativos Android",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/aurora.png",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery"
+      ],
+      "build": 2,
+      "tamanho": 10003920
+    },
+    {
+      "name": "MicroG",
+      "package": "app.revanced.android.gms",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/MicroG.apk",
+      "desc": "Serviços de base para outros apps",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/microg.png",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 13303175
+    },
+    {
+      "name": "Equalizer",
+      "package": "com.jazibkhan.equalizer",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Equalizer.apk",
+      "desc": "Equalizador de áudio com presets",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/equalizer.png",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 25477377
+    },
+    {
+      "name": "Cx File Explorer",
+      "package": "com.cxinventor.file.explorer",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Cxfile.apk",
+      "desc": "Gerenciador de arquivos",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/cxfile.png",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 19400716
+    },
+    {
+      "name": "HMS Core",
+      "package": "com.huawei.hwid",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Hms.apk",
+      "desc": "Serviços de base para outros apps",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/com.huawei.hwid.png?v=1794974984624",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples"
+      ],
+      "build": 2,
+      "tamanho": 52202172
+    },
+    {
+      "name": "Gbox",
+      "package": "com.gbox.android",
+      "desc": "Simulador de serviços google",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Gbox.apk",
+      "build": 1,
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/com.gbox.android.png?v=1795614779535",
+      "tamanho": 132586528
+    },
+    {
+      "name": "Youtube",
+      "package": "app.revanced.android.youtube",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/YouTube_ReVanced_Optional(%252221.35.448%2522).apk",
+      "desc": "YouTube sem propagandas",
+      "icon": "https://painel.upgradelab.com.br/f/icons/app.revanced.android.youtube.png?v=1797341606351",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 2,
+      "tamanho": 116392023,
+      "url_a9": "https://painel.upgradelab.com.br/f/apps/a9_YouTube%20v20.14.43.apk",
+      "build_a9": 1
+    },
+    {
+      "name": "Youtube Music",
+      "package": "app.revanced.android.apps.youtube.music",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/YouTube.Music.apk",
+      "desc": "Youtube Music sem propaganda",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/YouTube.Music.png",
+      "plano": "intermediario",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 78762579
+    },
+    {
+      "name": "Cineverse",
+      "package": "com.cineverse.app",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Cineverse.apk",
+      "desc": "Filmes e Series mais completo",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Cineverse.png",
+      "plano": "intermediario",
+      "grupos": [
+        "byd_simples",
+        "chery"
+      ],
+      "build": 1,
+      "tamanho": 36023817
+    },
+    {
+      "name": "Every Cine (Celular)",
+      "package": "com.android.everycine.mob",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Everycine.celular-1.0.4.apk",
+      "desc": "App para TV, Filmes e Series",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/EveryCine.png",
+      "plano": "intermediario",
+      "grupos": [
+        "byd_simples",
+        "chery"
+      ],
+      "build": 2,
+      "tamanho": 26529006
+    },
+    {
+      "name": "Every Cine (TV)",
+      "package": "com.android.everycine.tv",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Everycine.TV.apk",
+      "desc": "App para TV, Filmes e Series",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/EveryCine.png",
+      "plano": "intermediario",
+      "grupos": [
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 27255920
+    },
+    {
+      "name": "Max Net",
+      "package": "com.exploudapps.maxnettv",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Maxnet.apk",
+      "desc": "Serviço de Tv Aberta e Fechada",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Maxnet.png",
+      "plano": "Basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 6880991
+    },
+    {
+      "name": "Nuvix",
+      "package": "com.elegant.nuvix",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Nuvix.apk",
+      "desc": "Filmes e Series mais completo",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Nuvix.png",
+      "plano": "premium",
+      "grupos": [
+        "byd_simples",
+        "chery"
+      ],
+      "build": 1,
+      "tamanho": 65108284
+    },
+    {
+      "name": "Velo Play",
+      "package": "com.global.veloplaytv",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/VeloPlay_1.4.apk",
+      "desc": "App para TV, Filmes e Series",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Velo.png",
+      "plano": "intermediario",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 40528196
+    },
+    {
+      "name": "Taskbar",
+      "package": "com.farmerbb.taskbar",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Taskbar.apk",
+      "desc": "Video em movimento nos carros com sistema Google",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Taskbar.png",
+      "plano": "basico",
+      "grupos": [
+        "byd_google"
+      ],
+      "build": 1,
+      "tamanho": 2756990
+    },
+    {
+      "name": "Motor",
+      "package": "com.mdemetrio.evsoundbyd",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Motor.apk",
+      "desc": "Simulação de som de motor",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Motor.png",
+      "plano": "premium",
+      "grupos": [
+        "byd_simples",
+        "byd_google"
+      ],
+      "build": 1,
+      "tamanho": 15936853
+    },
+    {
+      "name": "Sapo Central",
+      "package": "com.ex.auto",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Sapo.apk",
+      "desc": "App Completo para seu Geely Ex2",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/com.ex.auto.png?v=1794975018200",
+      "plano": "basico",
+      "grupos": [
+        "geely"
+      ],
+      "build": 2,
+      "tamanho": 12475537
+    },
+    {
+      "name": "Revanced Manager",
+      "package": "com.revanced.net.revancedmanager",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/ReVanced.apk",
+      "desc": "Gerenciador de Atualizações do Youtube",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Revanced.png",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery"
+      ],
+      "build": 1,
+      "tamanho": 2569363
+    },
+    {
+      "name": "Waze",
+      "package": "com.waze",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Waze.xapk",
+      "desc": "GPS mais utilizado",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Waze.png",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 94284379,
+      "url_a9": "https://painel.upgradelab.com.br/f/apps/a9_com-waze-1030440-66834572-2e13e4f1f11bfa7b2832a85afd1bd218.apk",
+      "build_a9": 1
+    },
+    {
+      "name": "Radarbot",
+      "package": "com.vialsoft.radarbot_free",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Radarbot.apk",
+      "desc": "GPS com foco em detecção de radar",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/radarbot.png",
+      "plano": "premium",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 149090894
+    },
+    {
+      "name": "Electro",
+      "package": "br.com.rory.electro",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Electro.apk",
+      "desc": "Aplicativo de monitoramento das Cameras",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Electro.png",
+      "plano": "intermediario",
+      "grupos": [
+        "byd_simples",
+        "byd_google"
+      ],
+      "build": 1,
+      "tamanho": 11232558
+    },
+    {
+      "name": "Sentry",
+      "package": "com.byd.monitor",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Sentry.apk",
+      "desc": "Monitoramento do veículo (SentryEv)",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Sentry.png",
+      "plano": "premium",
+      "grupos": [
+        "byd_simples",
+        "byd_google"
+      ],
+      "build": 1,
+      "tamanho": 44027920
+    },
+    {
+      "name": "Whatsapp",
+      "package": "com.whatsapp",
+      "desc": "",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/WhatsApp_2.26.45.99.xapk",
+      "build": 1,
+      "tamanho": 93242880
+    },
+    {
+      "name": "Emulador de jogos",
+      "package": "com.actduck.videogame",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Games.apk",
+      "desc": "Emulador de consoles retro + Biblioteca de jogos",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/Games.png",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 146303923
+    },
+    {
+      "name": "Resident Evil 4",
+      "package": "com.ast.cubeevil4",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/CubeEvil4.apk",
+      "desc": "Clássico de ação e terror (2 discos)",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/com.ast.cubeevil4.jpeg?v=1796863535590",
+      "plano": "premium",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 3,
+      "extras": [
+        {
+          "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/extras/Re4/Resident%20Evil%204(Disc%201)PT-BR.rvz",
+          "pasta": "Resident Evil 4",
+          "nome": "Resident Evil 4(Disc 1)PT-BR.rvz"
+        },
+        {
+          "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/extras/Re4/Resident%20Evil%204(Disc%202)PT-BR.rvz",
+          "pasta": "Resident Evil 4",
+          "nome": "Resident Evil 4(Disc 2)PT-BR.rvz"
+        }
+      ],
+      "tutorial": "Ao instalar o Resident Evil 4, aparecerá no seu carro um aplicativo chamado Cube Evil.\n\n1. Abra o Cube Evil e toque em Inserir disco 1.\n2. Abra a pasta Downloads → Resident Evil 4 e escolha o disco 1.\n3. Quando o jogo pedir, volte, toque em Inserir disco 2 e escolha o disco 2 na mesma pasta.",
+      "tamanho": 2255707590
+    },
+    {
+      "name": "Fifa 23",
+      "package": "cct.com.football.soccer.league",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Fifa.23.apk",
+      "desc": "Fifa 23 versao de celular",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/cct.com.football.soccer.league.jpeg?v=1796863326899",
+      "plano": "intermediario",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "build": 1,
+      "tamanho": 133445117
+    },
+    {
+      "name": "Fifa 26",
+      "package": "com.ea.gp.fifaworld",
+      "desc": "Futebol com times e campeonatos atualizados",
+      "plano": "premium",
+      "grupos": [
+        "byd_simples",
+        "chery",
+        "geely"
+      ],
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/DFL.apk",
+      "build": 1,
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/com.ea.gp.fifaworld.jpeg?v=1796863390899",
+      "extras": [
+        {
+          "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/extras/com.ea.gp.fifaworld/OBB%20DFL.zip",
+          "pasta": "Fifa 26",
+          "nome": "OBB DFL.zip",
+          "destino": "obb"
+        },
+        {
+          "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/extras/com.ea.gp.fifaworld/Data%20DFL.zip",
+          "pasta": "Fifa 26",
+          "nome": "Data DFL.zip",
+          "destino": "data"
+        }
+      ],
+      "tamanho": 5425886094
+    },
+    {
+      "name": "GTA: SA",
+      "package": "com.rockstargames.gtasa",
+      "desc": "Clássico de ação em mundo aberto da Rockstar",
+      "plano": "premium",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/GTA_San_Andreas_2.11.277_%40alx_apx%20(1).apk",
+      "build": 1,
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/com.rockstargames.gtasa.webp?v=1794982177629",
+      "tamanho": 2646449635
+    },
+    {
+      "name": "Hollow Knight Silksong",
+      "package": "com.TeamCherry.HollowKnightSilksong",
+      "desc": "",
+      "plano": "premium",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "tutorial": "Necessário aplicativo de mapeamento de botões para usar com controle.",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Hollow%20Knight%20Silksong%20-%201.0.1.0.apk",
+      "build": 1,
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/com.TeamCherry.HollowKnightSilksong.png?v=1795233332729",
+      "tamanho": 2387605978
+    },
+    {
+      "name": "Need For Speed Underground 2",
+      "package": "com.nfsu2.androidevolved",
+      "desc": "",
+      "plano": "premium",
+      "grupos": [
+        "byd_simples",
+        "byd_google",
+        "chery",
+        "geely"
+      ],
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/NFSU2%20Android%20Evolved_0.14.17.apk",
+      "build": 2,
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/com.nfsu2.androidevolved.png?v=1795681036958",
+      "extras": [
+        {
+          "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/extras/com.nfsu2.androidevolved/nfsu2.zip",
+          "pasta": "nfsu2",
+          "nome": "nfsu2.zip",
+          "destino": "raiz"
+        }
+      ],
+      "tamanho": 2356097055
+    },
+    {
+      "name": "Unlock",
+      "package": "com.android.packageinstaller",
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Unlock.apk",
+      "lock_url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/Package%20Installer%20Lock.apk",
+      "desc": "Permissão de instalação para Apps de terceiros",
+      "icon": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/icons/unlock.png",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples"
+      ],
+      "build": 1,
+      "tamanho": 1990846
+    },
+    {
+      "name": "CoopGO",
+      "package": "br.com.daki.taxi.drivermachine",
+      "desc": "",
+      "plano": "basico",
+      "grupos": [
+        "byd_simples"
+      ],
+      "url": "https://euler-catalog.eulerfilhogontijodamata.workers.dev/f/apps/COOPGO%20-%20Motorista_25.17.xapk",
+      "build": 1,
+      "tamanho": 23761074
+    }
+  ]
+}
