@@ -583,9 +583,46 @@ async function handle(request, env){
       return json({ok:true});
     }
 
+    // v245: carregamento em 2 fases. /api/cars?lite=1 lê SÓ o cadastro (car:*) de cada carro — 1 leitura por carro
+    // em vez de 6 — e responde rápido (aprovar/revogar já funciona). Os extras (visto, versão, Device Owner,
+    // comando pendente, canal de teste) vêm depois por /api/cars-extra, em lotes, e o painel vai preenchendo.
+    if(p === '/api/cars-extra' && request.method === 'POST'){
+      if(!user) return json({error:'unauth'}, 401);
+      const b = await request.json().catch(()=>({}));
+      const ids = (Array.isArray(b.ids) ? b.ids : []).map(x => String(x||'').trim()).filter(Boolean).slice(0, 60);
+      const out = {};
+      await Promise.all(ids.map(async (id) => {
+        const [sv, ver, doSt, cmd, testOn] = await Promise.all([
+          getSeen(env, id), getVer(env, id), getDo(env, id), getCmd(env, id), getTestFlag(env, id)
+        ]);
+        out[id] = {
+          seenTs: sv || 0, seen: sv ? fmt(sv) : null,
+          vc: ver ? ver.vc : 0, sdk: ver ? ver.sdk : 0,
+          au: ver && Array.isArray(ver.au) ? ver.au.map(x => ({p:x.p, when: fmt(x.t)})) : null,
+          deviceOwner: doSt ? !!doSt.owner : null, doWhen: doSt ? fmt(doSt.at) : null, doDetail: doSt ? (doSt.detail||'') : '', doInfo: doSt ? (doSt.info||'') : '',
+          cmdPending: cmd ? cmd.type : null, test: testOn
+        };
+      }));
+      return json({extra: out});
+    }
+
     if(p === '/api/cars' && request.method === 'GET'){
       if(!user) return json({error:'unauth'}, 401);
-      const list = await env.KV.list({prefix:'car:'});
+      // KV.list devolve no máximo 1000 chaves por chamada: segue o cursor para a frota poder passar de 1000.
+      const list = {keys: []};
+      { let cur; do { const r = await env.KV.list({prefix:'car:', cursor: cur}); list.keys.push(...r.keys); cur = r.list_complete ? null : r.cursor; } while(cur); }
+      if(url.searchParams.get('lite') === '1'){
+        const base = (await Promise.all(list.keys.map(async (k) => {
+          const c = await env.KV.get(k.name, {type:'json'});
+          if(!c) return null;
+          return {
+            id:c.id, nome:c.nome, status:c.status, owner:c.owner, plan: c.plan||'basico', grupo: c.grupo||'byd_simples', ask: !!c.ask, wipe:!!c.wipe,
+            reg: fmt(c.reg), regTs: Number(c.reg)||0, seen: fmt(c.seen || c.reg), seenTs: Number(c.seen || c.reg)||0, log: c.log||[], allowRemove: !!c.allowRemove
+          };
+        }))).filter(Boolean);
+        const tb0 = await testBuild(env);
+        return json({cars: base, lite: true, me: cap(user), latest: await latestVc(env), testLatest: tb0 ? tb0.vc : 0, files: FILE_ADMINS.indexOf(user) >= 0});
+      }
       // Monta cada carro EM PARALELO (Promise.all) em vez de em fila — e as 5 leituras extras de cada
       // carro também em paralelo. Mesma quantidade de leituras, mas o tempo cai de minutos p/ segundos.
       const cars = (await Promise.all(list.keys.map(async (k) => {
@@ -960,7 +997,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <div class="filters"><div class="chip on" data-f="all" onclick="setF(this)">Todos</div><div class="chip" data-f="mine" onclick="setF(this)">Meus</div>
 <div class="chip" data-f="pending" onclick="setF(this)">Pendentes</div><div class="chip" data-f="active" onclick="setF(this)">Ativos</div>
 <div class="chip" data-f="revoked" onclick="setF(this)">Revogados</div><div class="chip" data-f="old" onclick="setF(this)">Desatualizados</div></div></div>
-<div id="pending-sec"></div><div class="sec-title">Todos os veículos</div><div id="list" class="list"></div></div>
+<div id="pending-sec"></div><div id="owner-sum"></div><div class="sec-title" id="all-title">Todos os veículos</div><div id="list" class="list"></div></div>
 <div id="modal" class="modal-ov" style="display:none"><div class="modal"><div class="mtop">
 <div class="warn"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg></div>
 <div><h3>Revogar acesso</h3><p class="sub" id="modal-sub">Veículo: —</p></div></div>
@@ -1018,8 +1055,8 @@ function planName(p){return p==='premium'?'Premium':p==='intermediario'?'Interme
 function grupoName(g){return g==='byd_google'?'BYD · Google':g==='chery'?'Chery':g==='geely'?'Geely':'BYD · Simples';}
 function grupoBadge(g){var m={byd_simples:['BYD Simples','#8793a6'],byd_google:['BYD Google','#34c759'],chery:['Chery','#ff8f4f'],geely:['Geely','#b57bff']};var x=m[g]||m.byd_simples;return '<span class="pbadge" style="color:'+x[1]+';background:'+x[1]+'22">'+x[0]+'</span>';}
 /* versão do app / Android */
-function isOld(c){return latest>0&&(c.vc||0)<latest;}
-function verBadge(c){var col=!c.vc?'#f5a623':(isOld(c)?'#f5a623':'#27c08a');var t=c.vc?('v'+c.vc):'v12 ou anterior';
+function isOld(c){return !!c._x&&latest>0&&(c.vc||0)<latest;}
+function verBadge(c){if(!c._x)return '<span class="pbadge" title="Carregando versão..." style="color:#8793a6;background:#8793a622">…</span>';var col=!c.vc?'#f5a623':(isOld(c)?'#f5a623':'#27c08a');var t=c.vc?('v'+c.vc):'v12 ou anterior';
  return '<span class="pbadge" title="Versão do app Upgrade Lab" style="color:'+col+';background:'+col+'22">'+t+'</span>';}
 function androidName(s){var m={24:'7',25:'7.1',26:'8',27:'8.1',28:'9',29:'10',30:'11',31:'12',32:'12L',33:'13',34:'14',35:'15',36:'16'};return s?('Android '+(m[s]||('API '+s))):'';}
 function androidBadge(c){if(!c.sdk)return '';return '<span class="pbadge" style="color:#8fb3ff;background:#8fb3ff22">'+androidName(c.sdk)+'</span>';}
@@ -1029,6 +1066,13 @@ function carHtml(c){var resp=c.owner?'<span class="sep">·</span> Responsável: 
  return '<div class="car '+(c.status==="pending"?"pending":"")+'" onclick="openDetail(\\''+c.id+'\\')"><div class="ico">'+carSvg()+'</div>'
   +'<div class="info"><div class="name">'+c.nome+' '+badge(c.status)+pb+' '+verBadge(c)+' '+androidBadge(c)+'</div><div class="meta">ID <code>'+c.id+'</code> '+resp+' <span class="sep">·</span> visto '+c.seen+extra+'</div></div>'
   +'<div class="actions">'+actionsFor(c)+'</div></div>';}
+/* v245: ao buscar um responsável, mostra quantos carros ele tem (ativos/pendentes/revogados) */
+function ownerSummary(q){var el=document.getElementById('owner-sum');if(!el)return;if(!q){el.innerHTML='';return;}
+ var m={};cars.forEach(function(c){if(!c.owner||c.owner.toLowerCase().indexOf(q)<0)return;var k=c.owner;m[k]=m[k]||{t:0,a:0,p:0,r:0};m[k].t++;if(c.status==='active')m[k].a++;else if(c.status==='pending')m[k].p++;else m[k].r++;});
+ var ks=Object.keys(m);if(!ks.length){el.innerHTML='';return;}
+ el.innerHTML='<div class="list" style="margin-bottom:14px">'+ks.map(function(n){var x=m[n],col=userColor(n);
+  return '<div class="car" style="cursor:default;border-color:'+col+'55"><div class="info"><div class="name">'+respChip(n)+' <b style="font-size:20px;margin-left:6px">'+x.t+'</b> '+(x.t===1?'veículo':'veículos')+'</div>'
+   +'<div class="meta">'+x.a+' ativo'+(x.a===1?'':'s')+' <span class="sep">·</span> '+x.p+' pendente'+(x.p===1?'':'s')+' <span class="sep">·</span> '+x.r+' revogado'+(x.r===1?'':'s')+'</div></div></div>';}).join('')+'</div>';}
 function setF(el){var cs=document.querySelectorAll('.chip');for(var i=0;i<cs.length;i++)cs[i].classList.remove('on');el.classList.add('on');filter=el.dataset.f;render();}
 function isMine(c){return c.owner&&currentUser&&c.owner.toLowerCase()===currentUser.toLowerCase();}
 function render(){var q=(document.getElementById('q').value||"").toLowerCase();
@@ -1038,7 +1082,12 @@ function render(){var q=(document.getElementById('q').value||"").toLowerCase();
  var rows=cars.filter(function(c){if(filter==="mine"){if(!isMine(c))return false;}else if(filter==="old"){if(!isOld(c))return false;}else if(filter!=="all"&&c.status!==filter)return false;
   if(q){var hay=(c.nome+' '+c.id+' '+(c.owner||'')).toLowerCase();if(hay.indexOf(q)<0)return false;}
   if((filter==="all"||filter==="pending")&&c.status==="pending")return false;return true;});
- var l=document.getElementById('list');l.innerHTML=rows.length?rows.map(carHtml).join(''):'<div class="empty">Nenhum veículo nesta visão.</div>';
+ var l=document.getElementById('list'),gen=++rGen;
+ if(!rows.length){l.innerHTML='<div class="empty">Nenhum veículo nesta visão.</div>';}
+ else{l.innerHTML=rows.slice(0,50).map(carHtml).join('');var k=50;
+  (function mais(){if(gen!==rGen||k>=rows.length)return;setTimeout(function(){if(gen!==rGen)return;l.insertAdjacentHTML('beforeend',rows.slice(k,k+50).map(carHtml).join(''));k+=50;mais();},30);})();}
+ document.getElementById('all-title').textContent=(q||filter!=="all")?('Veículos nesta visão ('+rows.length+')'):('Todos os veículos ('+rows.length+')');
+ ownerSummary(q);
  document.getElementById('s-total').textContent=cars.length;
  document.getElementById('s-pend').textContent=cars.filter(function(c){return c.status==="pending";}).length;
  document.getElementById('s-act').textContent=cars.filter(function(c){return c.status==="active";}).length;
@@ -1046,7 +1095,23 @@ function render(){var q=(document.getElementById('q').value||"").toLowerCase();
  var old=cars.filter(isOld).length;document.getElementById('s-old').textContent=latest?old:'—';
  document.getElementById('s-old-l').textContent=latest?('Abaixo da v'+latest):'Desatualizados';
  document.getElementById('s-old-box').className='stat old'+(latest&&!old?' ok':'');}
-function loadCars(){api('/api/cars').then(function(res){cars=res.cars||[];latest=res.latest||0;testLatest=res.testLatest||0;canFiles=!!res.files;document.getElementById('files-btn').style.display=canFiles?'':'none';document.getElementById('cat-btn').style.display=canFiles?'':'none';document.getElementById('tec-btn').style.display='';if(res.me){currentUser=res.me;setWho();}render();}).catch(function(){});}
+var CARS_CACHE='ubyd_cars_v1',xGen=0,rGen=0;
+function cacheCars(){try{localStorage.setItem(CARS_CACHE,JSON.stringify({latest:latest,testLatest:testLatest,cars:cars}));}catch(e){}}
+function paintFromCache(){if(cars.length)return;try{var c=JSON.parse(localStorage.getItem(CARS_CACHE)||'null');if(c&&c.cars&&c.cars.length){cars=c.cars;cars.forEach(function(x){x._stale=true;});latest=c.latest||0;testLatest=c.testLatest||0;render();}}catch(e){}}
+/* pendentes primeiro, depois os vistos mais recentemente */
+function sortCars(a){return a.sort(function(x,y){var px=x.status==='pending'?1:0,py=y.status==='pending'?1:0;if(px!==py)return py-px;return (y.seenTs||y.regTs||0)-(x.seenTs||x.regTs||0);});}
+var XKEYS=['vc','sdk','au','deviceOwner','doWhen','doDetail','doInfo','cmdPending','test'];
+function mergeExtra(c,e){XKEYS.forEach(function(k){if(k in e)c[k]=e[k];});if(e.seenTs&&e.seenTs>=(c.seenTs||0)){c.seenTs=e.seenTs;c.seen=e.seen;}c._x=true;c._stale=false;}
+/* v245: fase 1 = só o cadastro (rápido, já dá para aprovar); fase 2 = extras em lotes de 50, preenchendo aos poucos */
+function loadCars(){paintFromCache();var gen=++xGen;
+ api('/api/cars?lite=1').then(function(res){if(gen!==xGen)return;var old={};cars.forEach(function(c){old[c.id]=c;});
+  cars=sortCars((res.cars||[]).map(function(c){var o=old[c.id];if(o&&o._x){mergeExtra(c,o);c._stale=true;}return c;}));
+  latest=res.latest||0;testLatest=res.testLatest||0;canFiles=!!res.files;document.getElementById('files-btn').style.display=canFiles?'':'none';document.getElementById('cat-btn').style.display=canFiles?'':'none';document.getElementById('tec-btn').style.display='';if(res.me){currentUser=res.me;setWho();}render();loadExtras(gen);}).catch(function(){});}
+function loadExtras(gen){var ids=cars.map(function(c){return c.id;}),i=0;
+ function next(){if(gen!==xGen)return;if(i>=ids.length){cacheCars();return;}var lote=ids.slice(i,i+50);i+=50;
+  api('/api/cars-extra',{method:'POST',body:{ids:lote}}).then(function(r){if(gen!==xGen)return;var ex=(r&&r.extra)||{};
+   cars.forEach(function(c){if(ex[c.id])mergeExtra(c,ex[c.id]);});render();next();}).catch(function(){next();});}
+ next();}
 function abrirModoTecnico(){var started=Date.now();var t=setTimeout(function(){if(Date.now()-started<2000){alert('Abra no celular do técnico, com o app Upgrade Lab instalado. Se não abrir, instale o app e tente de novo.');}},700);window.addEventListener('blur',function(){clearTimeout(t);},{once:true});location.href='upgradelab://tec';}
 
 /* Calculadora da senha do menu de engenharia (Chery/Jaecoo/Omoda, DesaySV). Cálculo 100% no navegador.
@@ -1139,6 +1204,7 @@ function rmBind(){var v=document.getElementById('rm-v'),d=null;if(!v||v._rm)retu
 function closeModal(){document.getElementById('modal').style.display='none';revokeTarget=null;}
 function doRevoke(wipe){api('/api/revoke',{method:'POST',body:{id:revokeTarget,wipe:wipe}}).then(function(){toast(wipe?"✕ Revogado — apps serão removidos":"✕ Revogado");closeModal();loadCars();}).catch(function(){});}
 function openDetail(id){var c=cars.filter(function(x){return x.id===id;})[0];if(!c)return;
+ if(!c._x||c._stale){var cc=c;api('/api/cars-extra',{method:'POST',body:{ids:[id]}}).then(function(r){var e=r&&r.extra&&r.extra[id];if(e){mergeExtra(cc,e);render();}if(!cc._x)cc._x=true;openDetail(id);}).catch(function(){cc._x=true;openDetail(id);});return;}
  document.getElementById('d-name').textContent=c.nome;
  document.getElementById('d-id').textContent='ID '+c.id+'  ·  registrado '+c.reg+'  ·  visto '+c.seen;
  document.getElementById('d-head').innerHTML=badge(c.status)+(c.status==="active"?' '+planBadge(c.plan)+' '+grupoBadge(c.grupo):'')+' '+verBadge(c)+' '+androidBadge(c)+' '+(c.owner?('Responsável: '+respChip(c.owner)):'<span style="color:var(--faint);font-size:12px">sem responsável</span>');
@@ -1672,7 +1738,7 @@ function doLogin(e){e.preventDefault();var u=(document.getElementById('lu').valu
   TOKEN=res.j.token;currentUser=res.j.user;try{localStorage.setItem('ubyd_token',TOKEN);localStorage.setItem('ubyd_user',currentUser);}catch(e){}
   setWho();document.getElementById('login').style.display='none';document.getElementById('lp').value='';loadCars();
  }).catch(function(){err.textContent='Falha de conexão.';});}
-function doLogout(){TOKEN=null;currentUser=null;try{localStorage.removeItem('ubyd_token');localStorage.removeItem('ubyd_user');}catch(e){}
+function doLogout(){TOKEN=null;currentUser=null;try{localStorage.removeItem('ubyd_token');localStorage.removeItem('ubyd_user');localStorage.removeItem(CARS_CACHE);}catch(e){}cars=[];
  document.getElementById('lu').value='';document.getElementById('lp').value='';document.getElementById('login-err').textContent='';document.getElementById('login').style.display='flex';}
 function logout(){doLogout();}
 function showForgot(){document.getElementById('form-login').style.display='none';document.getElementById('form-forgot').style.display='';document.getElementById('fg-a').style.display='';document.getElementById('fg-b').style.display='none';document.getElementById('fg-btn').textContent='Enviar código';document.getElementById('fg-err').textContent='';document.getElementById('fu').value='';document.getElementById('fc').value='';document.getElementById('fp').value='';window._fgPhase='a';}
