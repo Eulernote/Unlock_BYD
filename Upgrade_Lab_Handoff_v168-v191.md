@@ -779,4 +779,12 @@ Painel (no ar desde 15/12): gravações redesenhadas (abas Carro ligado/Sentinel
 
 ---
 
+## AB. Painel v245 (18/12, só worker, sobre o main 2e16e66 / v244) — publicado no main
+- **Abertura rápida do painel de ativação:** `/api/cars?lite=1` lê só `car:*` (1 leitura por carro, antes 6) e responde já com pendentes; `/api/cars-extra` (POST `{ids}`, até 60) devolve visto/versão/Android/DO/comando/teste e o painel preenche em lotes de 50. `/api/cars` sem `lite` continua igual (compatível). `KV.list` agora segue o cursor (frota > 1000).
+- **Cliente:** cache da última lista em `localStorage` (`ubyd_cars_v1`, apagado no logout) pinta na hora; ordem = pendentes primeiro e depois vistos mais recentes; lista desenhada 50 de cada vez; selo de versão "…" enquanto os extras não chegam (não conta como desatualizado); abrir o detalhe antes dos extras busca os daquele carro.
+- **Responsável:** seletor "Responsável" (pelo campo owner, nunca pelo nome do carro) + cartão com total/ativos/pendentes/revogados; a busca por texto mostra o cartão quando bate com um responsável e o botão "Ver só os carros dele" troca para o filtro exato. O admin está gravado como **Luis** (com S).
+- Histórico de deslocamentos (sem mudança): já tem retenção de 7 dias / 100 percursos / 600 pontos em `trips:<id>` no KV — Euler pediu manter.
+
+---
+
 *Fim da continuação. Boa, próximo Claude — confira o estado vivo e não sobrescreva trabalho alheio. Atualize este arquivo a cada mudança.*
