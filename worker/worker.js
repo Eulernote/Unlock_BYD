@@ -996,7 +996,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <input id="q" placeholder="Buscar por apelido, ID ou responsável..." oninput="render()"></div>
 <div class="filters"><div class="chip on" data-f="all" onclick="setF(this)">Todos</div><div class="chip" data-f="mine" onclick="setF(this)">Meus</div>
 <div class="chip" data-f="pending" onclick="setF(this)">Pendentes</div><div class="chip" data-f="active" onclick="setF(this)">Ativos</div>
-<div class="chip" data-f="revoked" onclick="setF(this)">Revogados</div><div class="chip" data-f="old" onclick="setF(this)">Desatualizados</div></div></div>
+<div class="chip" data-f="revoked" onclick="setF(this)">Revogados</div><div class="chip" data-f="old" onclick="setF(this)">Desatualizados</div><select id="ownerSel" onchange="ownerF=this.value;render()" style="background:var(--surface);border:1px solid var(--border);color:var(--text);padding:7px 10px;border-radius:999px;font-size:13px"><option value="">Responsável: todos</option></select></div></div>
 <div id="pending-sec"></div><div id="owner-sum"></div><div class="sec-title" id="all-title">Todos os veículos</div><div id="list" class="list"></div></div>
 <div id="modal" class="modal-ov" style="display:none"><div class="modal"><div class="mtop">
 <div class="warn"><svg viewBox="0 0 24 24" fill="none" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg></div>
@@ -1037,7 +1037,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Ar
 <div id="cat-msg" style="font-size:12.5px;color:var(--muted);margin-top:10px"></div><div class="bar" id="cat-bar"><div></div></div></div></div>
 <div id="toast"></div>
 <script>
-var TOKEN=null,currentUser=null,cars=[],filter="all",revokeTarget=null,latest=0,testLatest=0,canFiles=false,files=[],uploading=false;
+var TOKEN=null,currentUser=null,cars=[],filter="all",ownerF="",revokeTarget=null,latest=0,testLatest=0,canFiles=false,files=[],uploading=false;
 try{TOKEN=localStorage.getItem('ubyd_token');currentUser=localStorage.getItem('ubyd_user');}catch(e){}
 function grabToken(r){var t=r.headers.get('X-Token');if(t){TOKEN=t;try{localStorage.setItem('ubyd_token',t);}catch(e){}}}
 function api(path,opts){opts=opts||{};opts.headers=opts.headers||{};if(TOKEN)opts.headers['Authorization']='Bearer '+TOKEN;
@@ -1067,26 +1067,34 @@ function carHtml(c){var resp=c.owner?'<span class="sep">·</span> Responsável: 
   +'<div class="info"><div class="name">'+c.nome+' '+badge(c.status)+pb+' '+verBadge(c)+' '+androidBadge(c)+'</div><div class="meta">ID <code>'+c.id+'</code> '+resp+' <span class="sep">·</span> visto '+c.seen+extra+'</div></div>'
   +'<div class="actions">'+actionsFor(c)+'</div></div>';}
 /* v245: ao buscar um responsável, mostra quantos carros ele tem (ativos/pendentes/revogados) */
-function ownerSummary(q){var el=document.getElementById('owner-sum');if(!el)return;if(!q){el.innerHTML='';return;}
- var m={};cars.forEach(function(c){if(!c.owner||c.owner.toLowerCase().indexOf(q)<0)return;var k=c.owner;m[k]=m[k]||{t:0,a:0,p:0,r:0};m[k].t++;if(c.status==='active')m[k].a++;else if(c.status==='pending')m[k].p++;else m[k].r++;});
+function fillOwnerSel(){var sel=document.getElementById('ownerSel');if(!sel)return;var m={},sem=0;cars.forEach(function(c){if(c.owner)m[c.owner.toLowerCase()]=c.owner;else sem++;});
+ var ks=Object.keys(m).sort(),sig=ks.join(',')+'|'+sem;if(sel.dataset.sig===sig)return;sel.dataset.sig=sig;
+ sel.innerHTML='<option value="">Responsável: todos</option>'+ks.map(function(k){return '<option value="'+k+'">'+m[k]+'</option>';}).join('')+(sem?'<option value="-">Sem responsável</option>':'');sel.value=ownerF;}
+function pickOwner(n){ownerF=n;document.getElementById('q').value='';var sel=document.getElementById('ownerSel');if(sel)sel.value=n;render();}
+/* v245: quantos carros cada responsável tem (pelo campo Responsável, não pelo nome do carro) */
+function ownerSummary(q){var el=document.getElementById('owner-sum');if(!el)return;
+ var m={};cars.forEach(function(c){if(!c.owner)return;var k=c.owner.toLowerCase();
+  if(ownerF){if(k!==ownerF)return;}else if(!q||k.indexOf(q)<0)return;
+  m[k]=m[k]||{n:c.owner,t:0,a:0,p:0,r:0};m[k].t++;if(c.status==='active')m[k].a++;else if(c.status==='pending')m[k].p++;else m[k].r++;});
  var ks=Object.keys(m);if(!ks.length){el.innerHTML='';return;}
- el.innerHTML='<div class="list" style="margin-bottom:14px">'+ks.map(function(n){var x=m[n],col=userColor(n);
-  return '<div class="car" style="cursor:default;border-color:'+col+'55"><div class="info"><div class="name">'+respChip(n)+' <b style="font-size:20px;margin-left:6px">'+x.t+'</b> '+(x.t===1?'veículo':'veículos')+'</div>'
-   +'<div class="meta">'+x.a+' ativo'+(x.a===1?'':'s')+' <span class="sep">·</span> '+x.p+' pendente'+(x.p===1?'':'s')+' <span class="sep">·</span> '+x.r+' revogado'+(x.r===1?'':'s')+'</div></div></div>';}).join('')+'</div>';}
+ el.innerHTML='<div class="list" style="margin-bottom:14px">'+ks.map(function(k){var x=m[k],col=userColor(x.n),on=ownerF===k;
+  return '<div class="car" style="border-color:'+col+'55"'+(on?'':' data-n="'+k+'" onclick="pickOwner(this.dataset.n)"')+'><div class="info"><div class="name">Responsável: '+respChip(x.n)+' <b style="font-size:20px;margin-left:6px">'+x.t+'</b> '+(x.t===1?'veículo':'veículos')+'</div>'
+   +'<div class="meta">'+x.a+' ativo'+(x.a===1?'':'s')+' <span class="sep">·</span> '+x.p+' pendente'+(x.p===1?'':'s')+' <span class="sep">·</span> '+x.r+' revogado'+(x.r===1?'':'s')+'</div></div>'
+   +'<div class="actions">'+(on?'<button class="btn btn-ghost" onclick="pickOwner(&quot;&quot;)">Limpar</button>':'<button class="btn btn-ghost">Ver só os carros dele</button>')+'</div></div>';}).join('')+'</div>';}
 function setF(el){var cs=document.querySelectorAll('.chip');for(var i=0;i<cs.length;i++)cs[i].classList.remove('on');el.classList.add('on');filter=el.dataset.f;render();}
 function isMine(c){return c.owner&&currentUser&&c.owner.toLowerCase()===currentUser.toLowerCase();}
 function render(){var q=(document.getElementById('q').value||"").toLowerCase();
- var pend=cars.filter(function(c){return c.status==="pending";});
+ var pend=cars.filter(function(c){return c.status==="pending"&&(!ownerF||(ownerF==='-'?!c.owner:(c.owner||'').toLowerCase()===ownerF));});
  var ps=document.getElementById('pending-sec');
  if(pend.length&&(filter==="all"||filter==="pending")){ps.innerHTML='<div class="sec-title" style="color:var(--amber)">Aguardando aprovação ('+pend.length+')</div><div class="list">'+pend.map(carHtml).join('')+'</div>';}else ps.innerHTML='';
- var rows=cars.filter(function(c){if(filter==="mine"){if(!isMine(c))return false;}else if(filter==="old"){if(!isOld(c))return false;}else if(filter!=="all"&&c.status!==filter)return false;
+ var rows=cars.filter(function(c){if(ownerF){if(ownerF==='-'){if(c.owner)return false;}else if((c.owner||'').toLowerCase()!==ownerF)return false;}if(filter==="mine"){if(!isMine(c))return false;}else if(filter==="old"){if(!isOld(c))return false;}else if(filter!=="all"&&c.status!==filter)return false;
   if(q){var hay=(c.nome+' '+c.id+' '+(c.owner||'')).toLowerCase();if(hay.indexOf(q)<0)return false;}
   if((filter==="all"||filter==="pending")&&c.status==="pending")return false;return true;});
  var l=document.getElementById('list'),gen=++rGen;
  if(!rows.length){l.innerHTML='<div class="empty">Nenhum veículo nesta visão.</div>';}
  else{l.innerHTML=rows.slice(0,50).map(carHtml).join('');var k=50;
   (function mais(){if(gen!==rGen||k>=rows.length)return;setTimeout(function(){if(gen!==rGen)return;l.insertAdjacentHTML('beforeend',rows.slice(k,k+50).map(carHtml).join(''));k+=50;mais();},30);})();}
- document.getElementById('all-title').textContent=(q||filter!=="all")?('Veículos nesta visão ('+rows.length+')'):('Todos os veículos ('+rows.length+')');
+ fillOwnerSel();document.getElementById('all-title').textContent=(q||ownerF||filter!=="all")?('Veículos nesta visão ('+rows.length+')'):('Todos os veículos ('+rows.length+')');
  ownerSummary(q);
  document.getElementById('s-total').textContent=cars.length;
  document.getElementById('s-pend').textContent=cars.filter(function(c){return c.status==="pending";}).length;
