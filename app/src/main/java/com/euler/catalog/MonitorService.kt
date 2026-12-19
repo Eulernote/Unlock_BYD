@@ -574,6 +574,7 @@ class MonitorService : Service() {
                     "recack" -> if (v.isNotEmpty()) RecXfer.ack(v, m.optInt("seq", -1))
                     "recthumb" -> if (v.isNotEmpty()) RecXfer.thumb(applicationContext, v, m.optString("f"), send)
                     "recrange" -> if (v.isNotEmpty()) RecXfer.range(applicationContext, v, m.optString("f"), m.optString("rid"), m.optLong("off", 0L), m.optInt("len", 512 * 1024), send)
+                    "recpush" -> RecXfer.push(applicationContext, m.optString("f"), m.optLong("off", 0L), m.optLong("len", 0L), m.optString("url"))
                     "recstop" -> if (v.isNotEmpty()) RecXfer.cancel(v)
                     "apk_list" -> if (v.isNotEmpty()) ApkXfer.list(applicationContext, v, send)
                     "apkfetch" -> if (v.isNotEmpty()) ApkXfer.fetch(applicationContext, v, m.optString("pkg"), send)

@@ -99,10 +99,41 @@ object RecXfer {
                 val buf = ByteArray(n.coerceAtLeast(0))
                 java.io.RandomAccessFile(f, "r").use { raf -> raf.seek(o); var lido = 0; while (lido < n) { val r = raf.read(buf, lido, n - lido); if (r <= 0) break; lido += r } }
                 send(JSONObject().put("t", "recpart").put("v", v).put("rid", rid).put("off", o).put("size", total)
-                    .put("name", f.name).put("d", Base64.encodeToString(buf, Base64.NO_WRAP)))
+                    .put("name", f.name).put("push", 1).put("d", Base64.encodeToString(buf, Base64.NO_WRAP)))
             } catch (e: Throwable) {
                 send(JSONObject().put("t", "recpart").put("v", v).put("rid", rid).put("err", e.message ?: "erro"))
             }
+        }
+    }
+
+    /** v245: manda os bytes [off, off+len) do clipe num POST HTTP SEPARADO do websocket (o hub liga direto na
+     *  resposta do celular). Assim o vídeo não entope câmera/telemetria/comandos, como acontecia na v244. */
+    private val poolPush = java.util.concurrent.Executors.newFixedThreadPool(2)
+    fun push(ctx: Context, rel: String, off: Long, len: Long, caminho: String) {
+        if (!caminho.startsWith("/hub/push/")) return
+        poolPush.execute {
+            var con: java.net.HttpURLConnection? = null
+            try {
+                val (root, r2) = raiz(ctx, rel)
+                val f = File(root, r2)
+                if (!f.canonicalPath.startsWith(root.canonicalPath + File.separator) || !f.isFile || !f.name.endsWith(".mp4")) return@execute
+                val n = minOf(len, f.length() - off)
+                if (off < 0 || n <= 0) return@execute
+                con = (java.net.URL(Store.SERVER + caminho).openConnection() as java.net.HttpURLConnection).apply {
+                    requestMethod = "POST"; doOutput = true; connectTimeout = 15000; readTimeout = 60000
+                    setRequestProperty("Content-Type", "application/octet-stream")
+                    setFixedLengthStreamingMode(n)
+                }
+                java.io.RandomAccessFile(f, "r").use { raf ->
+                    raf.seek(off)
+                    con.outputStream.use { out ->
+                        val b = ByteArray(64 * 1024); var falta = n
+                        while (falta > 0) { val r = raf.read(b, 0, minOf(b.size.toLong(), falta).toInt()); if (r <= 0) break; out.write(b, 0, r); falta -= r }
+                    }
+                }
+                try { con.responseCode } catch (_: Throwable) {}
+            } catch (_: Throwable) {   // celular cancelou/avançou o vídeo → o hub derruba o POST: normal
+            } finally { try { con?.disconnect() } catch (_: Throwable) {} }
         }
     }
 
