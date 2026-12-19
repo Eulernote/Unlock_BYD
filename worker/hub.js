@@ -193,6 +193,7 @@ export class CarHub {
       return Response.json({last: this.lastTele(), rows, vig: (await this.ctx.storage.get('vig')) || null});
     }
     if(url.pathname === '/recstream') return this.recStream(request, url);
+    if(url.pathname === '/push') return this.recPush(request, url);
     if(request.headers.get('Upgrade') !== 'websocket') return new Response('esperava websocket', {status: 426});
 
     const role = request.headers.get('X-Role');
@@ -220,61 +221,88 @@ export class CarHub {
     return new Response(null, {status: 101, webSocket: client});
   }
 
-  /** v244: entrega um clipe da memória do carro por HTTP, com Range — o navegador toca enquanto chega e
-   *  pode avançar/voltar; com dl=1 vira download normal (em segundo plano no celular). O carro manda pedaços
-   *  de 512 KB (recrange → recpart), 3 de cada vez em paralelo. */
+  /** v245: entrega um clipe da memória do carro por HTTP, com Range — o navegador toca enquanto chega e pode
+   *  avançar/voltar; com dl=1 vira download normal (em segundo plano no celular).
+   *  O VÍDEO NÃO PASSA PELO WEBSOCKET (na v244 passava e entupia câmera/telemetria/comandos): pelo websocket vai
+   *  só um pedido curto (recpush); o carro abre um POST HTTP separado (/hub/push/<carro>/<rid>) com os bytes, que
+   *  é ligado direto na resposta do celular. Se o celular cancelar, o POST do carro cai junto.
+   *  Carro sem suporte (v244 ou antes): 501 → o painel usa o jeito antigo. */
   async recStream(request, url){
     const car = this.car();
     if(!car) return new Response('O carro está offline.', {status: 503});
     const f = String(url.searchParams.get('f') || '').slice(0, 80);
+    const carId = String(url.searchParams.get('car') || '');
     const dl = url.searchParams.get('dl') === '1';
-    const CH = 512 * 1024, JANELA = 8 * 1024 * 1024;
     if(!this._parts) this._parts = new Map();
-    const ask = (off) => new Promise((res, rej) => {
-      const rnd = new Uint8Array(6); crypto.getRandomValues(rnd);
-      const rid = [...rnd].map(x => x.toString(16).padStart(2, '0')).join('');
-      const c = this.car();
-      if(!c) return rej(new Error('offline'));
-      const tm = setTimeout(() => { this._parts.delete(rid); rej(new Error('timeout')); }, 30000);
+    if(!this._push) this._push = new Map();
+    const rid6 = () => { const r = new Uint8Array(12); crypto.getRandomValues(r); return [...r].map(x => x.toString(16).padStart(2, '0')).join(''); };
+    // 1) pergunta o tamanho (resposta de 1 byte pelo websocket — não pesa)
+    const info = await new Promise((res) => {
+      const rid = rid6();
+      const tm = setTimeout(() => { this._parts.delete(rid); res(null); }, 12000);
       this._parts.set(rid, {res: (m) => { clearTimeout(tm); res(m); }});
-      send(c, {t: 'recrange', v: 'http', f, rid, off, len: CH});
+      send(car, {t: 'recrange', v: 'http', f, rid, off: 0, len: 1});
     });
-    const dec = (b64) => { const s = atob(b64 || ''); const u = new Uint8Array(s.length); for(let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; };
+    if(!info) return new Response('O carro não respondeu.', {status: 504});
+    if(info.err) return new Response(String(info.err), {status: 404});
+    if(!info.push) return new Response('carro sem suporte (atualizar o app)', {status: 501});
+    const size = Number(info.size) || 0;
     const rg = /bytes=(\d+)-(\d*)/.exec(request.headers.get('Range') || '');
     const start = rg ? Number(rg[1]) : 0;
-    let first;
-    try{ first = await ask(start); }catch(e){ return new Response('O carro não respondeu.', {status: 504}); }
-    if(first.err) return new Response(String(first.err), {status: 404});
-    const size = Number(first.size) || 0;
     if(start >= size) return new Response(null, {status: 416, headers: {'Content-Range': 'bytes */' + size}});
     let end = size - 1;
     if(rg && rg[2]) end = Math.min(Number(rg[2]), size - 1);
-    else if(rg && !dl) end = Math.min(size - 1, start + JANELA - 1);    // tocando: 8 MB por resposta, o navegador pede o resto
     const len = end - start + 1;
-    const h = {'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600'};
-    if(dl) h['Content-Disposition'] = 'attachment; filename="' + String(first.name || 'gravacao.mp4').replace(/[^\w.-]/g, '_') + '"';
+    const h = {'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600', 'Content-Length': String(len)};
+    if(dl) h['Content-Disposition'] = 'attachment; filename="' + String(info.name || 'gravacao.mp4').replace(/[^\w.-]/g, '_') + '"';
     if(rg) h['Content-Range'] = 'bytes ' + start + '-' + end + '/' + size;
-    if(request.method === 'HEAD') return new Response(null, {status: rg ? 206 : 200, headers: Object.assign(h, {'Content-Length': String(len)})});
+    const st = rg ? 206 : 200;
+    if(request.method === 'HEAD') return new Response(null, {status: st, headers: h});
+    // pedidos minúsculos (o teste do painel pede 2 bytes): responde já, pelo websocket
+    if(len <= 1024){
+      const m = await new Promise((res) => {
+        const rid = rid6();
+        const tm = setTimeout(() => { this._parts.delete(rid); res(null); }, 12000);
+        this._parts.set(rid, {res: (x) => { clearTimeout(tm); res(x); }});
+        send(car, {t: 'recrange', v: 'http', f, rid, off: start, len: len});
+      });
+      if(!m || m.err) return new Response('O carro não respondeu.', {status: 504});
+      const sb = atob(m.d || ''); const u = new Uint8Array(sb.length); for(let i = 0; i < sb.length; i++) u[i] = sb.charCodeAt(i);
+      return new Response(u.subarray(0, len), {status: st, headers: h});
+    }
     const fs = new FixedLengthStream(len);
-    const w = fs.writable.getWriter();
-    const fim = end + 1;
+    const SEG = 32 * 1024 * 1024;   // cada POST do carro leva no máximo 32 MB (limite de corpo do Worker)
     (async () => {
       try{
-        const cortar = (u, o) => u.subarray(0, Math.max(0, Math.min(u.length, fim - o)));
-        let u0 = cortar(dec(first.d), start); await w.write(u0);
-        let prox = start + CH;
-        const fila = [];
-        while(fila.length < 3 && prox < fim){ fila.push({o: prox, p: ask(prox)}); prox += CH; }
-        while(fila.length){
-          const it = fila.shift(); const m = await it.p;
-          if(m.err) throw new Error(m.err);
-          await w.write(cortar(dec(m.d), it.o));
-          if(prox < fim){ fila.push({o: prox, p: ask(prox)}); prox += CH; }
+        for(let off = start; off <= end; off += SEG){
+          const n = Math.min(SEG, end - off + 1);
+          const rid = rid6();
+          const chegou = new Promise((res, rej) => {
+            const tm = setTimeout(() => { this._push.delete(rid); rej(new Error('o carro não enviou')); }, 30000);
+            this._push.set(rid, {n, res: (x) => { clearTimeout(tm); res(x); }});
+          });
+          const c = this.car(); if(!c) throw new Error('offline');
+          send(c, {t: 'recpush', v: 'http', f, rid, off, len: n, url: '/hub/push/' + encodeURIComponent(carId) + '/' + rid});
+          const p = await chegou;                      // {body, fim(ok)}
+          try{ await p.body.pipeTo(fs.writable, {preventClose: true}); p.fim(true); }
+          catch(e){ p.fim(false); throw e; }
         }
-        await w.close();
-      }catch(e){ try{ await w.abort(e); }catch(x){} }
+        await fs.writable.close();
+      }catch(e){ try{ await fs.writable.abort(e); }catch(x){} }
     })();
-    return new Response(fs.readable, {status: rg ? 206 : 200, headers: h});
+    return new Response(fs.readable, {status: st, headers: h});
+  }
+
+  /** v245: o POST do carro com os bytes do clipe (ver recStream). */
+  async recPush(request, url){
+    const rid = String(url.searchParams.get('rid') || '');
+    const e = this._push && this._push.get(rid);
+    if(!e || request.method !== 'POST' || !request.body) return new Response('pedido desconhecido', {status: 404});
+    this._push.delete(rid);
+    let fimRes; const fim = new Promise(r => { fimRes = r; });
+    e.res({body: request.body, fim: (ok) => fimRes(ok)});
+    const ok = await fim;
+    return new Response(ok ? 'ok' : 'cancelado', {status: ok ? 200 : 499});
   }
 
   async webSocketMessage(ws, msg){

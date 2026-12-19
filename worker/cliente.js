@@ -130,6 +130,14 @@ export async function handleMonitorStaff(request, env, p, user, H){
 //  Conexão do CARRO com o hub (sem login, como o /api/register): só se o monitoramento estiver liberado
 // ---------------------------------------------------------------------------
 export async function handleCarWs(request, env, p, H){
+  // v245: o carro envia os bytes de um clipe num POST separado (fora do websocket) — ver hub.recStream.
+  // A autorização é o próprio rid (12 bytes aleatórios, uso único, vale 30 s), pedido pelo hub ao carro.
+  if(p.indexOf('/hub/push/') === 0 && request.method === 'POST'){
+    if(!env.CAR_HUB) return new Response('hub indisponível', {status: 503});
+    const pp = p.split('/'); const id = decodeURIComponent(pp[3] || ''); const rid = pp[4] || '';
+    if(!id || !/^[a-f0-9]{24}$/.test(rid)) return new Response('pedido inválido', {status: 400});
+    return env.CAR_HUB.get(env.CAR_HUB.idFromName(id)).fetch(new Request('https://hub/push?rid=' + rid, {method: 'POST', body: request.body, headers: {'Content-Type': 'application/octet-stream'}}));
+  }
   if(p !== '/ws/car') return null;
   if(!env.CAR_HUB) return H.json({error:'hub indisponível'}, 503);
   if(request.headers.get('Upgrade') !== 'websocket') return H.json({error:'websocket'}, 426);
@@ -265,7 +273,7 @@ export async function handleClient(request, env, p, H){
     if(!tk) return new Response('Link expirado. Abra o clipe de novo pelo painel.', {status: 403});
     const u = new URL(request.url);
     const hub = new URL('https://hub/recstream');
-    hub.searchParams.set('f', tk.f); if(u.searchParams.get('dl') === '1') hub.searchParams.set('dl', '1');
+    hub.searchParams.set('f', tk.f); hub.searchParams.set('car', tk.car); if(u.searchParams.get('dl') === '1') hub.searchParams.set('dl', '1');
     const hdr = new Headers(); const rg = request.headers.get('Range'); if(rg) hdr.set('Range', rg);
     return env.CAR_HUB.get(env.CAR_HUB.idFromName(tk.car)).fetch(new Request(hub.toString(), {headers: hdr}));
   }
