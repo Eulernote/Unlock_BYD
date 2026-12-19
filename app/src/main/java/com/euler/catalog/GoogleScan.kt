@@ -86,7 +86,7 @@ object GoogleScan {
         }.start()
     }
 
-    private fun enviarEmPartes(app: Context, titulo: String, txt: String) {
+    fun enviarEmPartes(app: Context, titulo: String, txt: String) {
         val max = 8600
         val partes = ArrayList<String>()
         var i = 0
@@ -123,6 +123,7 @@ object GoogleScan {
         etapa("TELEMETRIA") { telemetria(r, car) }
         etapa("CÂMERAS") { cameras(r, varredura, shellOk[0]) }
         etapa("PORTA DE CARREGAMENTO / TAMPA (sensor, v246)") { r.l(PortaVarredura.porNome(r.app)) }
+        etapa("SENHA PARA DIRIGIR (v247, só leitura)") { r.l(SenhaVarredura.porNome(r.app)) }
         etapa("MICROFONE") { microfone(r) }
         etapa("LOCALIZAÇÃO (serve p/ mapa ao vivo?)") { localizacao(r, varredura, shellOk[0]) }
         etapa("CLUSTER / TELAS") { telas(r) }

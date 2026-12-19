@@ -50,6 +50,7 @@ object FullDiag {
                 (if (r == null) "nenhuma (registrar no menu oculto › Porta de carregamento)" else "${r.fonte} pedaço ${r.seg}/${r.nSeg} lado ${r.lado}") +
                 "\nMarcha agora: ${Marcha.ler(app) ?: "?"}\nÚltima verificação: ${TampaAviso.ultimo}\nSensor do modelo: ${TampaRef.sensorDesc(app)}\n\nVARREDURA POR NOME\n" + PortaVarredura.porNome(app)
         }
+        secao("SENHA PARA DIRIGIR (v247, só leitura)") { SenhaVarredura.porNome(app) }
         secao("FUNÇÕES GERAIS") { gerais(app) }
 
         sb.append("\n================ FIM ================\n")

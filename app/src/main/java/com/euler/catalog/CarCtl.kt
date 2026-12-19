@@ -210,7 +210,7 @@ object CarCtl {
                 if (v is Number || v is Boolean || v is String) ok.append(m.name.removePrefix("get")).append('=').append(v).append(' ')
             } catch (t: Throwable) { val c = t.cause ?: t; val k = c.javaClass.simpleName + (if (c.message?.contains("permission", true) == true) "(permissão)" else ""); erros[k] = (erros[k] ?: 0) + 1 }
         }
-        return "OK[" + ok.toString().trim().take(2400) + "] ERROS" + erros.entries.joinToString(",", "{", "}") { it.key + "×" + it.value }
+        return "OK[" + ok.toString().trim().take(9000) + "] ERROS" + erros.entries.joinToString(",", "{", "}") { it.key + "×" + it.value }
     }
 
     private fun sentinela(v: Double): Boolean { val x = Math.abs(v); return v == -1.0 || x == 65535.0 || x == 1048575.0 || x == 16777215.0 || x == 2147483647.0 || x == 4294967295.0 || x == 2.147482645E9 }

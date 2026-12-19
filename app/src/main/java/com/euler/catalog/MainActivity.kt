@@ -538,6 +538,27 @@ class MainActivity : Activity() {
 
     private fun showHiddenToolsMenu() {
         val items = listOf(
+            "🔐 SENHA PARA DIRIGIR: achar a função no carro (só leitura)" to {
+                val opc = arrayOf("Procurar pelo nome (manda ao painel)", "Diferença 1: senha DESLIGADA — ler tudo", "Diferença 2: senha LIGADA — comparar e mandar ao painel")
+                android.app.AlertDialog.Builder(this).setTitle("Senha para dirigir").setItems(opc) { _, w ->
+                    val app = applicationContext
+                    when (w) {
+                        0 -> { toast("Procurando… leva até 2 min"); Thread {
+                            val t = try { SenhaVarredura.porNome(app) } catch (e: Throwable) { "falhou: ${e.javaClass.simpleName} ${e.message}" }
+                            GoogleScan.enviarEmPartes(app, "SENHA PARA DIRIGIR — POR NOME", t)
+                            runOnUiThread { showDiagnostic(t, true) } }.start() }
+                        1 -> { toast("Lendo tudo 2 vezes (senha desligada)… não mexa em nada"); Thread {
+                            val a = SenhaVarredura.coletar(app); Thread.sleep(3000); val b = SenhaVarredura.coletar(app)
+                            SenhaVarredura.leituraDesligada1 = a; SenhaVarredura.leituraDesligada2 = b
+                            runOnUiThread { toast("Pronto (${a.size} sinais). Agora LIGUE a senha para dirigir na multimídia e rode a Diferença 2.") } }.start() }
+                        else -> { toast("Lendo com a senha ligada…"); Thread {
+                            val t = try { SenhaVarredura.comparar(SenhaVarredura.coletar(app)) } catch (e: Throwable) { "falhou: ${e.message}" }
+                            GoogleScan.enviarEmPartes(app, "SENHA PARA DIRIGIR — DIFERENÇA", t)
+                            runOnUiThread { showDiagnostic(t, true) } }.start() }
+                    }
+                }.show()
+                Unit
+            },
             "🔌 PORTA DE CARREGAMENTO: registrar tampa fechada/aberta do modelo" to {
                 startActivity(android.content.Intent(this, TampaCalibActivity::class.java))
             },
