@@ -113,6 +113,12 @@
         <uses-library android:name="android.car" android:required="false" />
 
 
+        <!-- v246: registrar as referências da tampa de carregamento (menu oculto) -->
+        <activity
+            android:name=".TampaCalibActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <!-- v176: pede a gravação de tela do acesso remoto (invisível) -->
         <activity
             android:name=".RemoteCaptureActivity"

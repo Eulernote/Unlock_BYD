@@ -42,7 +42,7 @@ object Telemetry5 {
     }
 
     /** Abre (e cacheia) o CarPropertyManager pela API android.car. null se a base não tiver. */
-    private fun manager(ctx: Context): Any? {
+    fun manager(ctx: Context): Any? {
         cpm?.let { return it }
         return try {
             val carCls = Class.forName("android.car.Car")
@@ -53,7 +53,7 @@ object Telemetry5 {
     }
 
     /** Lê uma propriedade (área global 0). Devolve o número ou null. */
-    private fun ler(m: Any, id: Int): Double? = try {
+    fun ler(m: Any, id: Int): Double? = try {
         val v = m.javaClass.getMethod("getProperty", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType).invoke(m, id, 0)
         (v?.javaClass?.getMethod("getValue")?.invoke(v) as? Number)?.toDouble()
     } catch (_: Throwable) { null }

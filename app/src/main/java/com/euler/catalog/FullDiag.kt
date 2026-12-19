@@ -44,7 +44,12 @@ object FullDiag {
         secao("PAPEL DE PAREDE / LAUNCHER") { wallpaperDiag(app) }
         secao("SERVIÇO ONLINE / PROTEÇÃO (v228)") { vidaServico(app) }
         secao("GRAVAÇÕES (v233)") { gravacoes(app) }
-        secao("PORTA DE CARREGAMENTO (v246)") { PortaCarga.diag(app) }
+        secao("PORTA DE CARREGAMENTO (v246)") {
+            val r = try { TampaRef.obter(app, internet = false) } catch (_: Throwable) { null }
+            "SENSOR\n" + PortaCarga.diag(app) + "\nCÂMERA\nModelo: ${TampaRef.modelo(app)} · referência: " +
+                (if (r == null) "nenhuma (registrar no menu oculto › Porta de carregamento)" else "${r.fonte} pedaço ${r.seg}/${r.nSeg} lado ${r.lado}") +
+                "\nMarcha agora: ${Marcha.ler(app) ?: "?"}\nÚltima verificação: ${TampaAviso.ultimo}\n"
+        }
         secao("FUNÇÕES GERAIS") { gerais(app) }
 
         sb.append("\n================ FIM ================\n")

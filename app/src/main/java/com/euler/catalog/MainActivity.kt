@@ -538,6 +538,9 @@ class MainActivity : Activity() {
 
     private fun showHiddenToolsMenu() {
         val items = listOf(
+            "🔌 PORTA DE CARREGAMENTO: registrar tampa fechada/aberta do modelo" to {
+                startActivity(android.content.Intent(this, TampaCalibActivity::class.java))
+            },
             "🧪 DIAGNÓSTICO COMPLETO (testa tudo e manda ao painel)" to {
                 android.app.AlertDialog.Builder(this)
                     .setTitle("Diagnóstico completo")

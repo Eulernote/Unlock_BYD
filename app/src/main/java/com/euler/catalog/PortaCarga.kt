@@ -32,6 +32,9 @@ object PortaCarga {
     private val ui = Handler(Looper.getMainLooper())
     @Volatile private var rodando = false
     @Volatile var ultimo = "sem leitura"; private set
+    @Volatile private var estado: Boolean? = null
+    /** v246: true = sensor diz tampa aberta (sem carregador) · false = fechada · null = carro sem sensor confirmado. */
+    fun sensor(): Boolean? = estado
     private var dispensado = false
     private var aviso: View? = null
     private var wmAviso: WindowManager? = null
@@ -93,6 +96,7 @@ object PortaCarga {
         val conectado = gun != null && gun >= 2
         val ed = p.edit()
         var aberta = false
+        var algumSensor = false
         val txt = StringBuilder("conector=${gun ?: "?"} tampa=")
         for (a in 0..3) {
             val v = caps.getOrNull(a)
@@ -103,14 +107,13 @@ object PortaCarga {
             if (conectado) ed.putInt("aberta_$a", v!!)
             val av = p.getInt("aberta_$a", Int.MIN_VALUE)
             val sensor = vistos.size >= 2 && av != Int.MIN_VALUE
+            if (sensor) algumSensor = true
             if (sensor && !conectado && v == av) aberta = true
         }
         ed.apply()
         ultimo = txt.toString() + if (aberta) " → ABERTA (sem carregador)" else ""
-        if (aberta) {
-            if (!abertaAntes) { dispensado = false; try { VLog.add(ctx, "porta de carregamento aberta sem carregador ($txt)") } catch (_: Throwable) {} }
-            if (!dispensado) ui.post { mostrar(ctx) }
-        } else ui.post { esconder() }
+        // v246: quem mostra o aviso é o TampaAviso, ao engatar D/R (com a câmera). Aqui só o estado do sensor.
+        estado = if (algumSensor) aberta else null
         abertaAntes = aberta
     }
 
