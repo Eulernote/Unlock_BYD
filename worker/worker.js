@@ -372,6 +372,46 @@ async function handle(request, env){
     }
 
     // --- pedido de remoção de Device Owner pelo carro (sem login) ---
+    // --- v246: referências da tampa de carregamento POR MODELO (registradas no menu oculto do carro) ---
+    if(p === '/api/tampa-ref'){
+      const slug = (m) => String(m || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+      if(request.method === 'GET'){
+        const k = slug(new URL(request.url).searchParams.get('modelo'));
+        if(!k) return json({ref: null});
+        const ref = await env.KV.get('tampa:' + k, {type: 'json'});
+        const sensor = await env.KV.get('tampasensor:' + k, {type: 'json'});
+        return json({ref: ref || null, sensor: sensor || null});
+      }
+      if(request.method === 'POST'){
+        const b = await request.json().catch(() => ({}));
+        const c = await getCar(env, String(b.id || ''));
+        if(!c || c.status !== 'active') return json({ok: false, error: 'carro'}, 403);
+        const k = slug(b.modelo);
+        // sensor da tampa achado pela varredura por diferença (chave do sinal + valores fechada/aberta)
+        if(b.sensor && !b.ref){
+          const s = b.sensor;
+          if(!k || typeof s.chave !== 'string' || s.chave.length > 120 || s.fechada == null || s.aberta == null) return json({ok: false, error: 'dados'}, 400);
+          const sv = {chave: s.chave, nome: String(s.nome || '').slice(0, 120), fechada: String(s.fechada).slice(0, 80), aberta: String(s.aberta).slice(0, 80), por: c.id, em: Date.now()};
+          const antesS = await env.KV.get('tampasensor:' + k);
+          if(antesS) await env.KV.put('tampasensor_bak:' + k, antesS);
+          await env.KV.put('tampasensor:' + k, JSON.stringify(sv));
+          (c.log = c.log || []).push({acao: 'Sensor da tampa (' + sv.nome.slice(0, 50) + ') salvo para ' + String(b.modelo).slice(0, 40), by: 'carro', when: fmt(Date.now()), cls: 'a-rev'});
+          await putCar(env, c);
+          return json({ok: true});
+        }
+        const r = b.ref || {};
+        if(!k || !r.fonte || !Array.isArray(r.roi) || r.roi.length !== 4 || typeof r.fechada !== 'string' || typeof r.aberta !== 'string') return json({ok: false, error: 'dados'}, 400);
+        if(r.fechada.length > 200000 || r.aberta.length > 200000) return json({ok: false, error: 'grande'}, 413);
+        const antes = await env.KV.get('tampa:' + k);
+        if(antes) await env.KV.put('tampa_bak:' + k, antes);
+        r.por = c.id; r.em = Date.now();
+        await env.KV.put('tampa:' + k, JSON.stringify(r));
+        (c.log = c.log || []).push({acao: 'Referência da tampa de carregamento salva para ' + String(b.modelo).slice(0, 40), by: 'carro', when: fmt(Date.now()), cls: 'a-rev'});
+        await putCar(env, c);
+        return json({ok: true});
+      }
+    }
+
     if(p === '/api/removal' && request.method === 'POST'){
       const b = await request.json().catch(()=>({}));
       const c = await getCar(env, String(b.id||''));
