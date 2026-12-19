@@ -121,6 +121,7 @@ object TampaAviso {
         val ok = adicionar(ctx, raiz, lp)
         if (!ok) { ultimo += " · não consegui desenhar na tela"; return }
         visivel = mostrar
+        if (mostrar) { val t0 = tela; ui.postDelayed({ if (tela === t0) fechar() }, 45_000L) }
         if (r == null) return
         // câmera: abre quando a superfície da tela existir
         tex?.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
