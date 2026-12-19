@@ -120,7 +120,7 @@ object CheryScan {
 
         // ───── SERVIÇOS DESAYSV (ServiceManager) ─────
         r.sec("PORTA DE CARREGAMENTO / TAMPA (sensor, v246)")
-        try { r.l(PortaVarredura.porNome(ctx)) } catch (e: Throwable) { r.l("falhou: ${e.message}") }
+        try { r.l(PortaVarredura.porNome(app)) } catch (e: Throwable) { r.l("falhou: ${e.message}") }
         r.sec("SERVIÇOS NO ServiceManager (filtro desaysv/hvac/car/vehicle/engineering)")
         try {
             val sm = Class.forName("android.os.ServiceManager")
