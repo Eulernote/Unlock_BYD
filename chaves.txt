@@ -1,0 +1,3 @@
+extracts/2737-AC48/com.byd.carsettings__v10401212__base.apk
+extracts/2737-AC48/com.byd.byddevelopmenttools__v10402031__base.apk
+extracts/2737-AC48/com.byd.bydlogtool__v1__base.apk

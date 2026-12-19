@@ -1,0 +1,24 @@
+name: baixar-r2
+# Copia objetos do R2 (lista em chaves.txt) para a branch r2-baixado, para análise.
+on:
+  push:
+    branches: [r2-baixar]
+jobs:
+  baixar:
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p out
+          while read -r k; do
+            [ -z "$k" ] && continue
+            curl -fsSL -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -o "out/$(basename "$k")" \
+              "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/unlock-byd/objects/$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1],safe=""))' "$k")"
+            ls -la "out/$(basename "$k")"
+          done < chaves.txt
+          cd out && git init -q && git checkout -q -b r2-baixado && git add -A && git -c user.name=ci -c user.email=ci@x commit -qm "R2 baixado" && \
+          git push -q --force "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" r2-baixado
