@@ -31,7 +31,8 @@ import kotlin.math.min
  * v246 — aviso "Tampa aberta" (proposta D aprovada): painel escuro de 1/3 da tela nas cores da Upgrade Lab
  * + câmera lateral AO VIVO nos outros 2/3, com uma mira vermelha em volta da tampa.
  *
- * Quando: ao engatar D ou R (vindo de P/N). Em P não avisa.
+ * Quando: ao engatar D (vindo de P/N/R). Em P não avisa; em R nunca (a câmera de ré do carro precisa ficar visível).
+ * Some sozinho: tampa fechou, "Entendi", voltou para P/R ou 45 s.
  * Como decide:
  *  1) sensor da tampa (PortaCarga), se o carro tiver e já estiver confirmado;
  *  2) câmera: abre a câmera registrada para o modelo SEM MOSTRAR, compara 3 quadros com as referências
@@ -63,7 +64,9 @@ object TampaAviso {
                         if (nRef++ % 600 == 0) try { TampaRef.atualizarSeVelha(app) } catch (_: Throwable) {}
                         val g = Marcha.ler(app)
                         if (g != null) {
-                            if ((g == 'D' || g == 'R') && (antes == 'P' || antes == 'N')) verificar(app, "engatou $g")
+                            // só no D: no R o carro mostra a câmera de ré, e o aviso em tela cheia não pode cobri-la
+                            if (g == 'D' && (antes == 'P' || antes == 'N' || antes == 'R')) verificar(app, "engatou D")
+                            if (g == 'R') ui.post { fechar() }
                             if (g == 'P') ui.post { fechar() }
                             antes = g
                         } else espera = 1500L
@@ -176,6 +179,8 @@ object TampaAviso {
             wmTela?.updateViewLayout(t, lp)
         } catch (_: Throwable) {}
         try { VLog.add(t.context, "tampa aberta ao engatar — aviso na tela") } catch (_: Throwable) {}
+        // nunca fica parado na tela: some sozinho em 45 s (o motorista já viu)
+        ui.postDelayed({ if (tela === t) fechar() }, 45_000L)
     }
 
     private fun mostrarSemCamera() { tex?.visibility = View.INVISIBLE; tela?.findViewWithTag<View>("mira")?.visibility = View.GONE; tela?.findViewWithTag<View>("semcam")?.visibility = View.VISIBLE }
