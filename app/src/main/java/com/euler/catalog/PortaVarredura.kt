@@ -101,8 +101,10 @@ object PortaVarredura {
     fun nome(k: String) = nomes[k] ?: k
 
     /** Lê UMA chave (para usar como sensor do modelo). null = não deu. */
-    fun lerChave(ctx: Context, k: String): String? = try {
-        when {
+    fun lerChave(ctx: Context, k: String): String? = try { lerChave0(ctx, k) } catch (_: Throwable) { null }
+
+    private fun lerChave0(ctx: Context, k: String): String? {
+        return when {
             k.startsWith("car.") -> {
                 val m = Telemetry5.manager(ctx) ?: return null
                 val id = java.lang.Long.decode(k.substringAfter("car.").substringBefore("@")).toInt()
@@ -132,7 +134,7 @@ object PortaVarredura {
             k.startsWith("set.") -> { val p = k.removePrefix("set.").split('.', limit = 2); AdbShell.run(ctx, "settings get ${p[0]} ${p[1]}", 8000).output.trim().lines().firstOrNull() }
             else -> null
         }
-    } catch (_: Throwable) { null }
+    }
 
     /** Relatório por NOME (vai no diagnóstico completo de todo carro). */
     fun porNome(ctx: Context): String {
