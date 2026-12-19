@@ -216,6 +216,7 @@ class MonitorService : Service() {
         try { ModoRevisao.curarIcone(this) } catch (_: Throwable) {}
         // v241: reserva da acessibilidade (acesso ao uso) e "liberar todas as permissões" 1x por versão
         try { AppNaTela.iniciar(this) } catch (_: Throwable) {}
+        try { PortaCarga.iniciar(this) } catch (_: Throwable) {}   // v246: aviso de tampa de carregamento aberta
         try { LiberarTudo.automatico(this) } catch (_: Throwable) {}
         try { val app = applicationContext; Thread { try { Thread.sleep(40_000); VLog.add(app, PortaMalas.descobrir(app)) } catch (_: Throwable) {} }.start() } catch (_: Throwable) {}
         try {
@@ -401,6 +402,7 @@ class MonitorService : Service() {
         try { scrRx?.let { unregisterReceiver(it) } } catch (_: Exception) {}
         try { pkgRx?.let { unregisterReceiver(it) } } catch (_: Exception) {}
         try { AppNaTela.parar() } catch (_: Exception) {}
+        try { PortaCarga.parar() } catch (_: Exception) {}
         ui.removeCallbacksAndMessages(null)
         try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Exception) {}
         try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Exception) {}

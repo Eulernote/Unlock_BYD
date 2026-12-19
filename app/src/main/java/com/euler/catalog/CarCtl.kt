@@ -297,6 +297,13 @@ object CarCtl {
                         .map { it.name + "(" + it.parameterTypes.joinToString(",") { t -> t.simpleName } + ")" }.distinct().sorted().joinToString(" ").ifBlank { "(nenhum)" }
                 }
             }
+            // v246: tampa de carregamento (como o Electro): conector + getChargingCapState(0..3)
+            "porta_carga" -> {
+                val ch = dev(ctx, "charging")
+                val gun = numCall(ch, "getChargingGunState")?.toInt()
+                val caps = (0..3).map { ar -> numCall(ch, "getChargingCapState", ar)?.toInt()?.toString() ?: "x" }
+                "gun=${gun ?: -1} cap=${caps.joinToString(",")}"
+            }
             // v241: porta-malas elétrico (igual ao Connect Pulse): voiceCtlBackDoor 1 abre · 2 para · 3 fecha
             "trunk" -> { val st = dev(ctx, "setting"); call(st, "voiceCtlBackDoor", ints.firstOrNull() ?: 1) }
             // v241: o carro tem porta-malas elétrico? lê os getters do porta-malas (sem acionar nada)

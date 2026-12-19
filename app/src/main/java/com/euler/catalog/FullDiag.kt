@@ -44,6 +44,7 @@ object FullDiag {
         secao("PAPEL DE PAREDE / LAUNCHER") { wallpaperDiag(app) }
         secao("SERVIÇO ONLINE / PROTEÇÃO (v228)") { vidaServico(app) }
         secao("GRAVAÇÕES (v233)") { gravacoes(app) }
+        secao("PORTA DE CARREGAMENTO (v246)") { PortaCarga.diag(app) }
         secao("FUNÇÕES GERAIS") { gerais(app) }
 
         sb.append("\n================ FIM ================\n")
