@@ -122,6 +122,7 @@ object GoogleScan {
         etapa("AR-CONDICIONADO") { ar(r, car, atuar) }
         etapa("TELEMETRIA") { telemetria(r, car) }
         etapa("CÂMERAS") { cameras(r, varredura, shellOk[0]) }
+        etapa("PORTA DE CARREGAMENTO / TAMPA (sensor, v246)") { r.l(PortaVarredura.porNome(r.app)) }
         etapa("MICROFONE") { microfone(r) }
         etapa("LOCALIZAÇÃO (serve p/ mapa ao vivo?)") { localizacao(r, varredura, shellOk[0]) }
         etapa("CLUSTER / TELAS") { telas(r) }

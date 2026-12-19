@@ -32,6 +32,9 @@ import kotlin.math.min
  * + câmera lateral AO VIVO nos outros 2/3, com uma mira vermelha em volta da tampa.
  *
  * Quando: ao engatar D (vindo de P/N/R). Em P não avisa; em R nunca (a câmera de ré do carro precisa ficar visível).
+ * Rapidez (< 1 s): a marcha é lida a cada 200 ms, e parado (P/N) a tampa já é PRÉ-CONFERIDA (ao ligar o carro,
+ * ao tirar o carregador, a cada 4 s se estava aberta e a cada 40 s se estava fechada). No D, se a pré-conferência
+ * ou o sensor dizem "aberta", o aviso sai na hora e a câmera só confirma depois.
  * Some sozinho: tampa fechou, "Entendi", voltou para P/R ou 45 s.
  * Como decide:
  *  1) sensor da tampa (PortaCarga), se o carro tiver e já estiver confirmado;
@@ -56,18 +59,44 @@ object TampaAviso {
         Thread({
             var antes: Char? = null
             var nRef = 0
+            var desligadoAntes = true
+            var gunAntes = 0
+            var ultPre = 0L
             while (rodando) {
-                var espera = 700L
+                // v246: marcha lida a cada 200 ms (leitura local, barata) — o aviso tem que sair em < 1 s depois do D
+                var espera = 200L
                 try {
-                    if (Store.carroDesligado(app)) { espera = 5000L; antes = null }
+                    if (Store.carroDesligado(app)) { espera = 5000L; antes = null; desligadoAntes = true }
                     else {
-                        if (nRef++ % 600 == 0) try { TampaRef.atualizarSeVelha(app) } catch (_: Throwable) {}
+                        if (nRef++ % 3000 == 0) try { TampaRef.atualizarSeVelha(app) } catch (_: Throwable) {}
+                        // sensor do modelo (varredura por diferença): lido a cada ~1 s em paralelo, para estar pronto no D
+                        if (nRef % 5 == 0 && !lendoSensor && TampaRef.sensorDoModelo(app) != null) {
+                            lendoSensor = true
+                            Thread { try { sensorModelo = TampaRef.lerSensorDoModelo(app) } catch (_: Throwable) {} finally { lendoSensor = false } }.start()
+                        }
                         val g = Marcha.ler(app)
                         if (g != null) {
                             // só no D: no R o carro mostra a câmera de ré, e o aviso em tela cheia não pode cobri-la
                             if (g == 'D' && (antes == 'P' || antes == 'N' || antes == 'R')) verificar(app, "engatou D")
                             if (g == 'R') ui.post { fechar() }
-                            if (g == 'P') ui.post { fechar() }
+                            if (g == 'P') ui.post { if (!preConferindo) fechar() }
+                            // PRÉ-CONFERÊNCIA parado (P/N): já deixa a resposta pronta para o D ser instantâneo.
+                            // Quando: ao ligar o carro, ao tirar o carregador e a cada 40 s parado.
+                            if (g == 'P' || g == 'N') {
+                                val gun = PortaCarga.gun()
+                                val agora = System.currentTimeMillis()
+                                val motivo = when {
+                                    desligadoAntes -> "carro ligou"
+                                    gunAntes >= 2 && gun in 0..1 -> "tirou o carregador"
+                                    // aberta da última vez → confere de novo a cada 4 s (o motorista pode estar fechando agora)
+                                    agora - ultPre > (if (preAberta == true) 4_000L else 40_000L) -> "parado"
+                                    else -> null
+                                }
+                                if (gun >= 2) { preAberta = true; preQuando = agora }   // carregador ligado = tampa aberta
+                                else if (motivo != null && agora - ultPre > 4_000L) { ultPre = agora; preConferir(app, motivo) }
+                                gunAntes = gun
+                            }
+                            desligadoAntes = false
                             antes = g
                         } else espera = 1500L
                     }
@@ -88,21 +117,50 @@ object TampaAviso {
     @Volatile private var visivel = false
     private var verificando = false
 
+    @Volatile private var lendoSensor = false
+    @Volatile private var sensorModelo: Boolean? = null
+    /** Sensor da tampa: o da BYD (PortaCarga) ou o do modelo achado pela varredura. */
+    private fun sensorAgora(): Boolean? = PortaCarga.sensor() ?: sensorModelo
+
+    // pré-conferência: resultado guardado (aberta?, quando)
+    @Volatile private var preAberta: Boolean? = null
+    @Volatile private var preQuando = 0L
+    @Volatile private var preConferindo = false
+    private const val PRE_VALIDA_MS = 120_000L
+
+    /** Confere a tampa parado, sem mostrar nada, e guarda o resultado para o D. */
+    fun preConferir(ctx: Context, motivo: String) {
+        val app = ctx.applicationContext
+        ui.post {
+            if (verificando || tela != null) return@post
+            val r = try { TampaRef.obter(app, internet = false) } catch (_: Throwable) { null } ?: return@post
+            preConferindo = true
+            ultimo = "pré-conferência ($motivo)"
+            montar(app, r, mostrar = false)
+            if (tela == null) preConferindo = false
+        }
+    }
+
     /** Também usado pelo botão "Testar o aviso" do menu oculto. */
     fun verificar(ctx: Context, motivo: String, forcarMostrar: Boolean = false) {
         val app = ctx.applicationContext
         ui.post {
+            // uma pré-conferência em andamento vira a conferência do D (a câmera já está aberta)
+            if (preConferindo && tela != null) { preConferindo = false; ultimo = "$motivo (câmera já aberta)" ; return@post }
             if (verificando || tela != null) return@post
             verificando = true
-            val sensor = PortaCarga.sensor()
+            val sensor = sensorAgora()
             val r = try { TampaRef.obter(app, internet = false) } catch (_: Throwable) { null }
-            ultimo = "$motivo · sensor=${sensor ?: "sem"} · referência=${if (r != null) "sim (${r.fonte} seg ${r.seg})" else "não"}"
+            val pre = if (System.currentTimeMillis() - preQuando < PRE_VALIDA_MS) preAberta else null
+            ultimo = "$motivo · sensor=${sensor ?: "sem"} · pré=${pre ?: "-"} · referência=${if (r != null) "sim (${r.fonte} seg ${r.seg})" else "não"}"
             if (sensor == false && !forcarMostrar) { verificando = false; return@post }
             if (r == null) {
                 if (sensor == true || forcarMostrar) montar(app, null, mostrar = true)
                 verificando = false; return@post
             }
-            montar(app, r, mostrar = sensor == true || forcarMostrar)
+            // já sabe que está aberta (sensor ou pré-conferência) → aviso NA HORA; a câmera confirma depois
+            montar(app, r, mostrar = sensor == true || pre == true || forcarMostrar)
+            if (visivel) try { VLog.add(app, "tampa aberta ao engatar — aviso na tela (${if (sensor == true) "sensor" else if (pre == true) "pré-conferência" else "teste"})") } catch (_: Throwable) {}
             verificando = false
         }
     }
@@ -160,14 +218,19 @@ object TampaAviso {
             ultimo = ultimo.substringBefore(" · última:") + " · última: ${TampaRef.ultimaComparacao} → ${when (res) { true -> "ABERTA"; false -> "fechada"; null -> "?" }}"
             if (!visivel) {
                 val v = votosAberta + if (res == true) 1 else 0
-                if (faltam - 1 > 0) conferir(ctx, faltam - 1, v, 0)
-                else if (v >= 2 || PortaCarga.sensor() == true) { mostrarAgora(); conferir(ctx, 0, 0, 0) }
-                else fechar()
+                val fechadas = (3 - faltam + 1) - v
+                if (preConferindo) {
+                    // parado: 2 quadros, guarda e fecha a câmera
+                    if (faltam - 1 > 1) conferir(ctx, faltam - 1, v, 0)
+                    else { preAberta = when (v) { 2 -> true; 0 -> false; else -> null }; preQuando = System.currentTimeMillis(); ultimo += " · pré: ${when (preAberta) { true -> "ABERTA"; false -> "fechada"; null -> "dúvida" }}"; fechar() }
+                } else if (v >= 2 || sensorAgora() == true) { mostrarAgora(); conferir(ctx, 0, 0, 0) }
+                else if (faltam - 1 > 0 && fechadas < 2) conferir(ctx, faltam - 1, v, 0)
+                else { preAberta = false; preQuando = System.currentTimeMillis(); fechar() }
             } else {
-                val f = if (res == false || PortaCarga.sensor() == false) seguidasFechada + 1 else 0
+                val f = if (res == false || sensorAgora() == false) seguidasFechada + 1 else 0
                 if (f >= 2) fechar() else conferir(ctx, 0, 0, f)
             }
-        }, if (!visivel && faltam == 3) 900L else if (!visivel) 350L else 1500L)
+        }, if (!visivel && faltam == 3) 350L else if (!visivel) 150L else 1000L)
     }
 
     private fun mostrarAgora() {
@@ -189,6 +252,7 @@ object TampaAviso {
     fun fechar() {
         try { cam?.close() } catch (_: Throwable) {}
         cam = null
+        preConferindo = false
         val t = tela ?: return
         try { wmTela?.removeView(t) } catch (_: Throwable) {}
         tela = null; wmTela = null; tex = null; visivel = false

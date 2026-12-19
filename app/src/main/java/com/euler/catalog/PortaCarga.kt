@@ -35,6 +35,9 @@ object PortaCarga {
     @Volatile private var estado: Boolean? = null
     /** v246: true = sensor diz tampa aberta (sem carregador) · false = fechada · null = carro sem sensor confirmado. */
     fun sensor(): Boolean? = estado
+    /** v246: último estado do conector (0/1 sem carregador · 2+ carregador ligado). */
+    @Volatile var gunUlt = 0
+    fun gun(): Int = gunUlt
     private var dispensado = false
     private var aviso: View? = null
     private var wmAviso: WindowManager? = null
@@ -58,7 +61,7 @@ object PortaCarga {
                     if (google && !ligado && ultimoGun < 2) espera = 30_000L
                     else {
                         val l = if (google) lerShell(app) else lerDireto(app)
-                        if (l != null) { ultimoGun = l.first ?: 0; avaliar(app, l.first, l.second) }
+                        if (l != null) { ultimoGun = l.first ?: 0; gunUlt = ultimoGun; avaliar(app, l.first, l.second) }
                         if (google) espera = 8000L
                         else if (!ligado && ultimoGun < 2) espera = 15_000L
                     }

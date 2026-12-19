@@ -48,7 +48,7 @@ object FullDiag {
             val r = try { TampaRef.obter(app, internet = false) } catch (_: Throwable) { null }
             "SENSOR\n" + PortaCarga.diag(app) + "\nCÂMERA\nModelo: ${TampaRef.modelo(app)} · referência: " +
                 (if (r == null) "nenhuma (registrar no menu oculto › Porta de carregamento)" else "${r.fonte} pedaço ${r.seg}/${r.nSeg} lado ${r.lado}") +
-                "\nMarcha agora: ${Marcha.ler(app) ?: "?"}\nÚltima verificação: ${TampaAviso.ultimo}\n"
+                "\nMarcha agora: ${Marcha.ler(app) ?: "?"}\nÚltima verificação: ${TampaAviso.ultimo}\nSensor do modelo: ${TampaRef.sensorDesc(app)}\n\nVARREDURA POR NOME\n" + PortaVarredura.porNome(app)
         }
         secao("FUNÇÕES GERAIS") { gerais(app) }
 

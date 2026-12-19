@@ -43,6 +43,11 @@ class TampaCalibActivity : Activity() {
     private var aberta: Bitmap? = null
     private var roi: FloatArray? = null
 
+    private lateinit var sStatus: TextView
+    private lateinit var candRow: LinearLayout
+    private var lidaF1: Map<String, String>? = null
+    private var lidaF2: Map<String, String>? = null
+
     private fun dp(v: Float) = (v * resources.displayMetrics.density).toInt()
 
     override fun onCreate(b: Bundle?) {
@@ -79,6 +84,46 @@ class TampaCalibActivity : Activity() {
         col.addView(btn("Testar o aviso agora") { TampaAviso.verificar(this, "teste do menu", forcarMostrar = true) })
         status = txt("Escolha a câmera.", 16f, Color.parseColor("#C4CDD3"), top = 12f)
         col.addView(status)
+
+        // v246: sensor da tampa — procura em todos os sinais que o carro expõe (BYD, android.car, DesaySV, settings)
+        col.addView(txt("4. Sensor da tampa (opcional, mais rápido que a câmera)", 18f, TEAL, true, top = 22f))
+        col.addView(txt("Sensor atual do modelo: ${TampaRef.sensorDesc(this)}", 14f, Color.parseColor("#C4CDD3")))
+        col.addView(btn("Procurar sensor pelo NOME") {
+            sStatus.text = "Lendo todos os sinais do carro…"
+            Thread { val t = try { PortaVarredura.porNome(applicationContext) } catch (e: Throwable) { "falhou: ${e.message}" }; runOnUiThread { sStatus.text = t } }.start()
+        })
+        col.addView(btn("Diferença 1: tampa FECHADA → ler sinais") {
+            sStatus.text = "Lendo (2 vezes, para descartar o que muda sozinho)… não mexa em nada."
+            candRow.removeAllViews()
+            Thread {
+                val a = PortaVarredura.coletar(applicationContext); Thread.sleep(2500); val b = PortaVarredura.coletar(applicationContext)
+                runOnUiThread { lidaF1 = a; lidaF2 = b; sStatus.text = "Fechada: ${a.size} sinais lidos. Agora ABRA a tampa e toque em Diferença 2." }
+            }.start()
+        })
+        col.addView(btn("Diferença 2: tampa ABERTA → comparar") {
+            val f1 = lidaF1; val f2 = lidaF2
+            if (f1 == null || f2 == null) { sStatus.text = "Faça a Diferença 1 primeiro (tampa fechada)."; return@btn }
+            sStatus.text = "Lendo com a tampa aberta…"
+            Thread {
+                val ab = PortaVarredura.coletar(applicationContext)
+                val dif = PortaVarredura.diferenca(f1, f2, ab)
+                runOnUiThread {
+                    candRow.removeAllViews()
+                    if (dif.isEmpty()) sStatus.text = "Nenhum sinal mudou só por abrir a tampa. Este modelo não expõe o sensor — fica a câmera."
+                    else {
+                        sStatus.text = "Mudaram ${dif.size} sinal(is) ao abrir a tampa. Toque no que é a tampa para salvar como sensor do modelo (feche e abra de novo para conferir o valor na tela):"
+                        for ((k, vf, va) in dif.take(10)) candRow.addView(btn("${PortaVarredura.nome(k)}: $vf → $va") {
+                            sStatus.text = "Salvando…"
+                            Thread { val msg = TampaRef.salvarSensor(applicationContext, PortaVarredura.sensorJson(k, vf, va)); runOnUiThread { sStatus.text = msg } }.start()
+                        })
+                    }
+                }
+            }.start()
+        })
+        candRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(candRow)
+        sStatus = txt("", 14f, Color.parseColor("#C4CDD3"), top = 8f)
+        col.addView(sStatus)
         setContentView(raiz)
 
         tex.surfaceTextureListener = object : TextureView.SurfaceTextureListener {

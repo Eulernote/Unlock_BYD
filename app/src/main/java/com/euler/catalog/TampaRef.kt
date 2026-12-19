@@ -163,6 +163,7 @@ object TampaRef {
         val mod = modelo(ctx); if (mod.isBlank()) return null
         val resp = try { Store.httpGet(Store.SERVER + "/api/tampa-ref?modelo=" + java.net.URLEncoder.encode(mod, "UTF-8")) } catch (_: Throwable) { null } ?: return null
         val j = try { JSONObject(resp) } catch (_: Throwable) { return null }
+        guardarSensor(ctx, j.optJSONObject("sensor"))
         val r = j.optJSONObject("ref")?.let { deJson(it) } ?: return null
         p.edit().putString("ref", j.getJSONObject("ref").toString()).putLong("ref_t", System.currentTimeMillis()).apply()
         cache = r
@@ -172,11 +173,13 @@ object TampaRef {
     /** Busca de novo no servidor 1x por dia (o técnico pode ter registrado o modelo depois). */
     fun atualizarSeVelha(ctx: Context) {
         val p = pf(ctx)
-        if (System.currentTimeMillis() - p.getLong("ref_t", 0) < 24 * 3600_000L && p.contains("ref")) return
+        if (System.currentTimeMillis() - p.getLong("ref_t", 0) < 24 * 3600_000L && (p.contains("ref") || p.contains("sensor"))) return
         p.edit().putLong("ref_t", System.currentTimeMillis()).apply()
         val mod = modelo(ctx); if (mod.isBlank()) return
         val resp = try { Store.httpGet(Store.SERVER + "/api/tampa-ref?modelo=" + java.net.URLEncoder.encode(mod, "UTF-8")) } catch (_: Throwable) { null } ?: return
-        val ref = try { JSONObject(resp).optJSONObject("ref") } catch (_: Throwable) { null } ?: return
+        val jr = try { JSONObject(resp) } catch (_: Throwable) { null } ?: return
+        guardarSensor(ctx, jr.optJSONObject("sensor"))
+        val ref = jr.optJSONObject("ref") ?: return
         deJson(ref)?.let { cache = it; p.edit().putString("ref", ref.toString()).apply() }
     }
 
@@ -189,6 +192,33 @@ object TampaRef {
         val resp = try { Store.httpPostJson(Store.SERVER + "/api/tampa-ref", body) } catch (_: Throwable) { null }
         return if (resp != null && resp.contains("\"ok\":true")) "Salvo neste carro e no servidor para todos os ${r.modelo}."
                else "Salvo neste carro. Não consegui mandar ao servidor (${resp?.take(80) ?: "sem internet"}) — tente salvar de novo."
+    }
+
+    // ---------------- sensor do modelo (achado pela varredura por diferença) ----------------
+    @Volatile private var sensorCache: JSONObject? = null
+    private fun guardarSensor(ctx: Context, s: JSONObject?) {
+        if (s == null || !s.has("chave")) return
+        sensorCache = s; pf(ctx).edit().putString("sensor", s.toString()).apply()
+    }
+    fun sensorDoModelo(ctx: Context): JSONObject? = sensorCache ?: pf(ctx).getString("sensor", null)?.let { try { JSONObject(it) } catch (_: Throwable) { null } }?.also { sensorCache = it }
+    fun sensorDesc(ctx: Context): String = sensorDoModelo(ctx)?.let { "${it.optString("nome", it.optString("chave"))} (fechada=${it.optString("fechada")} · aberta=${it.optString("aberta")})" } ?: "nenhum"
+
+    /** true = aberta, false = fechada, null = sem sensor / leitura não bate com nenhum dos dois. Pode usar o shell: fora da thread principal. */
+    fun lerSensorDoModelo(ctx: Context): Boolean? {
+        val s = sensorDoModelo(ctx) ?: return null
+        val v = PortaVarredura.lerChave(ctx, s.optString("chave")) ?: return null
+        return when (v) { s.optString("aberta") -> true; s.optString("fechada") -> false; else -> null }
+    }
+
+    /** Salva o sensor no carro e no servidor para o modelo inteiro. */
+    fun salvarSensor(ctx: Context, sensor: JSONObject): String {
+        guardarSensor(ctx, sensor)
+        val mod = modelo(ctx)
+        if (mod.isBlank()) return "Salvo só neste carro (sem modelo cadastrado)."
+        val body = JSONObject().put("id", Store.carId(ctx)).put("modelo", mod).put("sensor", sensor).toString()
+        val resp = try { Store.httpPostJson(Store.SERVER + "/api/tampa-ref", body) } catch (_: Throwable) { null }
+        return if (resp != null && resp.contains("\"ok\":true")) "Sensor salvo neste carro e no servidor para todos os $mod."
+               else "Sensor salvo neste carro. Não consegui mandar ao servidor (${resp?.take(80) ?: "sem internet"})."
     }
 
     fun apagarLocal(ctx: Context) { pf(ctx).edit().remove("ref").remove("ref_t").apply(); cache = null }

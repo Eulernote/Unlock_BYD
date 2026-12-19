@@ -146,6 +146,8 @@ object GeelyDiag {
 
         sb.append("\n================ FIM ================\n")
         // a lista completa vai DEPOIS do resumo (o envio ao painel quebra em partes)
+        sb.append("\n──────── PORTA DE CARREGAMENTO / TAMPA (sensor, v246) ────────\n")
+        try { sb.append(PortaVarredura.porNome(ctx)) } catch (e: Throwable) { sb.append("falhou: ").append(e.message).append("\n") }
         sb.append(LISTA_MARCA).append(lista)
         return sb.toString()
     }
